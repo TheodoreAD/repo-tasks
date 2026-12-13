@@ -217,13 +217,18 @@ a base in a "package" directory and a consumer beside it, run with `pyrefly dump
 
 - **pyrefly `extends` works, with the pyright traps still in it.** A child that only says
   `extends =
-  "../pkg/base.toml"` **checks zero files and exits green**, because the base's
-  `project-includes` resolve inside the package directory. A child that sets its own
-  `project-includes` fixes that, but the base's `[[sub-config]]` tests tier **did not apply** to the
-  consumer's `tests/` (also not with `matches = "**/tests/**"`), because `matches` also resolves
-  against the base's directory. A child that declares any `[[sub-config]]` replaces the base's list,
-  so the tests tier is lost the same way. With the base file **in the same directory as the child**,
-  everything inherited: includes, tiers, `[errors]` and `python-version`.
+  "../pkg/base.toml"` **resolves the base's `project-includes` inside the package
+  directory** (measured with a base that declares them; the shipped `pyrefly-base.toml` declares
+  none, so what that file loses in another directory is the tests tier below, not the file list). A
+  child that sets its own `project-includes` fixes the first, but the base's `[[sub-config]]` tests
+  tier **did not apply** to the consumer's `tests/` (also not with `matches = "**/tests/**"`),
+  because `matches` also resolves against the base's directory. A child that declares any
+  `[[sub-config]]` replaces the base's list, so the tests tier is lost the same way. With the base
+  file **in the same directory as the child**, everything inherited: includes, tiers, `[errors]` and
+  `python-version`. `python-platform` is not allowed inside a `[[sub-config]]`, and pyrefly checks
+  one platform per run (no "All", no `sys.platform` early-return narrowing); `explicit-any-use`
+  flags every value whose type contains `Any` (75 findings against 0 on one repo), so the shipped
+  profile uses `explicit-any` plus `no-any-return` for `reportAny`.
 - **ty's only merge is the user-level file** (`%APPDATA%\ty\ty.toml` on Windows,
   `$XDG_CONFIG_HOME/ty/ty.toml` elsewhere). It does what pyright cannot: arrays concatenate, so
   `src.include`, `src.exclude` and `[[overrides]]` from a shared file **add** to a project's rather

@@ -51,15 +51,27 @@ ships an `Any` rule and match exhaustiveness (ty#1060). Not recommended: ty for 
 pyrefly for the gate, which recreates the "IDE and CI disagree" problem basedpyright's own
 maintainer left pyright over.
 
+## Status of the pyrefly path (branch `pyrefly`, unpushed)
+
+Built: the shipped `pyrefly-base.toml` and its 74-test suite; `typecheck.adopt` and
+`typecheck.check-config` (the floor, tests-tier and include checks); `quality.type_check` choosing
+the checker by the repo's config; `configs.check_include` reading `project-includes`; `configs.pull`
+writing LF bytes. repo-tasks itself runs pyrefly, and `power-user-linux-setup` (branch
+`try-pyrefly`, local) passes both checkers. Not built: Ruff additions (item 7), `verify-types` has
+no pyrefly counterpart and stays on basedpyright (so the manifest carries both until it is dropped),
+scaffoldapy, the CI workflow, a typed fixture to remove the 67 `MockContext` suppressions, and the
+language-server settings. Items 1 to 6 below are the design as built, with `typecheck.py` as the
+seeding step instead of `configs.pull` writing the file (it is repo-owned).
+
 ## Design for pyrefly (the recommended path)
 
 1. **Two files in the consumer, one shipped and one owned.** `configs.pull` writes a byte-identical
    `pyrefly-base.toml` at the repo root beside the consumer's `pyrefly.toml`, which holds
    `extends = "pyrefly-base.toml"`. The base **must sit in the same directory**: measured, a base in
-   another directory silently drops `project-includes` (zero files, green) and the `tests`
-   sub-config. `pyrefly.toml` is created once when absent and never rewritten, so it is the
-   consumer-editable override the family has not had: `[errors]` tables merge by key, so a repo
-   lowers one rule locally without forking the profile.
+   another directory silently drops the base's `[[sub-config]]` tests tier (the shipped base
+   declares no `project-includes`, so there is nothing else to drop). `pyrefly.toml` is created once
+   when absent and never rewritten, so it is the consumer-editable override the family has not had:
+   `[errors]` tables merge by key, so a repo lowers one rule locally without forking the profile.
 2. **The base carries** the preset (`strict`, or `default` plus an explicit `[errors]` list; decide
    with the experiment), the tests tier as a `[[sub-config]] matches = "tests/**"` (the
    `executionEnvironments` equivalent), `use-ignore-files = true`, and `required-version` pinning

@@ -46,4 +46,5 @@ When one submodule needs a sibling's task (e.g. `dev_env.py` composing `venv.cre
 own `__init__.py`, those other two forms both trigger a `reportImportCycles` false positive in
 basedpyright (the submodule ends up depending on `__init__.py` itself, which already depends on it).
 `from .sibling import name` targets the submodule file directly and avoids it — see
-`version.py`/`gitflow.py` for the existing pattern.
+`version.py`/`gitflow.py` for the existing pattern. pyrefly 1.5.3 has no import-cycle check, and
+1.6's `import-cycle` counts the same imports, so keep the pattern after the move.

@@ -4,6 +4,34 @@ The shipped `pyrightconfig.json` carries most of this as inline comments — tha
 authority on what each setting _is_. This one answers why the profile has the shape it has, what was
 rejected on the way, and the traps that only showed up by hitting them.
 
+## Two checkers during the move to pyrefly
+
+basedpyright went into maintenance mode on 2026-11-24 and the family is moving to pyrefly
+([`type-checker-selection.md`](type-checker-selection.md) has the measurements and why not ty). A
+repo is on **pyrefly** when it has a `pyrefly.toml`, and on **basedpyright** otherwise;
+`quality.type-check` picks by that file, so each repo moves in its own commit and a package release
+never moves one. Everything below this section describes the basedpyright profile and stays correct
+for a repo that has not moved. What differs for pyrefly:
+
+- **Two files, one shipped and one owned.** `configs.pull` writes `pyrefly-base.toml` byte-identical
+  (preset `strict`, `min-severity = "warn"` so a warning fails the run, an `[errors]` table, the
+  tests tier, a `required-version` pin). The repo's own `pyrefly.toml` is created once by
+  `inv typecheck.adopt`, `extends` the base, and is never rewritten: it carries the repo's trees,
+  its Python floor and any kind it lowers locally. That is the consumer override the copied
+  `pyrightconfig.json` never had.
+- **The two files must sit in the same directory**, and a repo that declares its own
+  `[[sub-config]]` replaces the base's list, losing the tests tier. Both fail silently, so
+  `typecheck.check-config` (run first by `quality.type-check`) reports them, along with a
+  `python-version` that disagrees with `requires-python`, which pyrefly never reads.
+- **Suppressions are `# pyrefly: ignore[kind]`**, bulk-written by `pyrefly suppress`. A
+  `# pyright: ignore` comment is not read, and neither is basedpyright's `reportAny`:
+  `explicit-any-use` was measured 75 findings against 0, so the profile uses `explicit-any` and
+  `no-any-return`.
+- **What pyrefly 1.5.3 cannot enforce** is pinned as strict xfails in
+  `tests/unit/test_pyrefly_profile.py` (unused functions and classes, import cycles, property type
+  mismatch, `sys.platform` narrowing, untyped installed libraries), so the release that closes one
+  turns the test red. `verify-types` has no counterpart and stays on basedpyright.
+
 ## Strictness is tiered by what the code is, not relaxed globally
 
 Three tiers, one config:
