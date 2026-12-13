@@ -763,8 +763,10 @@ def _report_uncovered_in_owned_list(uncovered: dict[str, int]) -> NoReturn:
 
 @task(name="check-include")
 def check_include(c: Context):
-    """Report tracked Python that no pyrightconfig.json `include` entry covers — code basedpyright
-    never checks, and nothing else says so. Reads only; exits nonzero when anything is uncovered.
+    """Report tracked Python that no type-checker include entry covers — code the checker never
+    reads, and nothing else says so. Reads pyrefly.toml's `project-includes` where this repo has
+    adopted pyrefly, pyrightconfig.json's `include` otherwise. Reads only; exits nonzero when
+    anything is uncovered.
 
     `include` is a list of top-level globs by decision (contributing/file-discovery.md), so a new
     top-level tree is silently unchecked until someone adds it. Found twice: `examples/` here until
