@@ -106,10 +106,14 @@ copy).
 
 ## Gaps either way, and who could own them
 
-- [DEFERRED: import cycles, unused functions and classes, property type mismatch and the
-  `reportUnknown*` family have no owner under either tool. The shipped config downgrades
-  `reportImportCycles` to a warning today and carries one file-level opt-out. Evaluate a dead-code
-  and an import-cycle tool separately; do not block the migration on them.]
+- [DEFERRED: unused functions and classes, property type mismatch and the `reportUnknown*` family
+  have no owner under either tool. Evaluate a dead-code tool separately; do not block the migration
+  on them.]
+- [DEFERRED: import cycles. **ty has no rule** (tracked in ty#3647; a two-module cycle passed
+  `--error all`). **pyrefly 1.6.0 adds `import-cycle`**, same semantics as basedpyright's
+  `reportImportCycles`, default severity `ignore`, so the shipped base would set it to `warn` the
+  way `reportImportCycles` is a warning today (with a file-level opt-out). Under pyrefly this closes
+  once 1.6 is released and re-measured; under ty it needs a separate tool.]
 - [DEFERRED: `reportMissingTypeStubs` has no equivalent in either tool (ty and pyrefly stay silent
   on an installed untyped library). Candidate: a `repo-tasks` check that lists imported third-party
   packages without `py.typed` and without a `types-*` or `-stubs` distribution, run from the gate.]
