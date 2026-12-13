@@ -27,16 +27,16 @@ _MOVED_MEMBER_RE = re.compile(r"Failed to generate package metadata for `(?P<nam
 @task(
     help={
         "upgrade": "Fully re-resolve every dependency",
-        "package": "Upgrade one package deliberately (--upgrade-package)",
-    }
+        "package": "Upgrade this package deliberately (--upgrade-package); repeat for several",
+    },
+    iterable=["package"],
 )
-def lock(c: Context, upgrade: bool = False, package: str | None = None):
+def lock(c: Context, upgrade: bool = False, package: list[str] | None = None):
     """Write/update uv.lock. The only task in this package that ever runs `uv lock`."""
     cmd = "uv lock"
     if upgrade:
         cmd += " --upgrade"
-    if package:
-        cmd += f" --upgrade-package {package}"
+    cmd += "".join(f" --upgrade-package {name}" for name in package or [])
     result = c.run(cmd, echo=True, warn=True)
     if result.ok:
         return
@@ -261,7 +261,7 @@ def check_currency(c: Context):
 
     behind.extend(name for name in _report_advisories(c) if name not in behind)
     if behind:
-        next_steps(*(f"inv deps.lock --package {name}" for name in behind))
+        next_steps("inv deps.lock " + " ".join(f"--package {name}" for name in behind))
 
 
 def _report_advisories(c: Context) -> builtins.list[str]:

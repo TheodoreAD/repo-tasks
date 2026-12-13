@@ -21,8 +21,8 @@ def test_lock_upgrade(c):
 
 
 def test_lock_upgrade_package(c):
-    deps.lock.body(c, package="repo-tasks")
-    c.run.assert_called_once_with("uv lock --upgrade-package repo-tasks", echo=True, warn=True)
+    deps.lock.body(c, package=["repo-tasks", "ruff"])
+    c.run.assert_called_once_with("uv lock --upgrade-package repo-tasks --upgrade-package ruff", echo=True, warn=True)
 
 
 def test_lock_names_the_moved_member_and_the_retry_on_a_stale_editable_path(capsys):
@@ -253,10 +253,10 @@ def test_check_currency_sends_a_runtime_advisory_to_the_same_next_steps(tmp_cwd,
     deps.check_currency.body(c)
     out = capsys.readouterr().out
     assert "aiohttp 3.14.3  2 advisories — fixed in 3.14.4" in out
-    assert "inv deps.lock --package aiohttp" in out
-    # Listed, but no command for it: there is no release to move to yet.
+    assert "--package aiohttp" in out
+    # Listed, but not in the command: there is no release to move to yet.
     assert "certifi 2026.7.22  1 advisory — no fixed release yet" in out
-    assert "inv deps.lock --package certifi" not in out
+    assert "--package certifi" not in out
 
 
 def test_check_currency_says_when_the_locked_set_is_clean(tmp_cwd, monkeypatch, capsys):
