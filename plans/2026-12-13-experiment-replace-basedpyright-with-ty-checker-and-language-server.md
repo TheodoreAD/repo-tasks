@@ -238,6 +238,63 @@ and 8 deliberate misuses (wrong attribute, wrong assignment, wrong arguments).
   several `pyproject.toml` files, and the 10M-line `ataraxia` tree, whose layout was not inspected,
   so the large-repo claim above rests on agent-skills at 86k lines.
 
+### Inheritance and override, the repo-tasks tension (measured 2026-12-13)
+
+The tension: one shipped profile, per-consumer deltas (extra trees, unchecked trees, a rule or two,
+the Python floor), and today a copy that cannot be edited locally because `configs.pull` rewrites
+it. `contributing/file-discovery.md` records why pyright's `extends` failed (paths resolve against
+the base, `include` and `executionEnvironments` not inherited, silent-green). Scratch projects with
+a base in a "package" directory and a consumer beside it, run with `pyrefly dump-config` and
+`ty check`.
+
+| **Question**                            | **pyrefly 1.5.3**                                       | **ty 1.4.0**                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Config inheritance**                  | `extends = "<path>"` (since 1.4.0)                      | **none** (no `extends` in the source)                                                                        |
+| **Scalars and tables**                  | child overrides; tables merge by key (`[errors]` works) | user-level file merged under project; project wins                                                           |
+| **Lists** (includes, per-path tiers)    | **child replaces**                                      | user-level and project **concatenate**, project last                                                         |
+| **Relative paths in the base**          | resolve against the **base's** directory                | resolve against the project root                                                                             |
+| **Broken or missing base**              | fatal, exit 1, message names the path                   | n/a                                                                                                          |
+| **Explicit config file**                | `-c`: that file only                                    | `--config-file`, `TY_CONFIG_FILE`, editor `configurationFile`: **replace** every discovered config, no merge |
+| **Python floor from `requires-python`** | **no** (a 3.12-only syntax passed under `>=3.11`)       | **yes**, with no config (flagged under `>=3.11`)                                                             |
+| **Respects `.gitignore`**               | yes (`use-ignore-files`)                                | yes (`respect-ignore-files`)                                                                                 |
+| **Include-shaped file selection**       | `project-includes`                                      | `src.include`                                                                                                |
+
+- **pyrefly `extends` works, with the pyright traps still in it.** A child that only says
+  `extends =
+  "../pkg/base.toml"` **checks zero files and exits green**, because the base's
+  `project-includes` resolve inside the package directory. A child that sets its own
+  `project-includes` fixes that, but the base's `[[sub-config]]` tests tier **did not apply** to the
+  consumer's `tests/` (also not with `matches = "**/tests/**"`), because `matches` also resolves
+  against the base's directory. A child that declares any `[[sub-config]]` replaces the base's list,
+  so the tests tier is lost the same way. With the base file **in the same directory as the child**,
+  everything inherited: includes, tiers, `[errors]` and `python-version`.
+- **ty's only merge is the user-level file** (`%APPDATA%\ty\ty.toml` on Windows,
+  `$XDG_CONFIG_HOME/ty/ty.toml` elsewhere). It does what pyright cannot: arrays concatenate, so
+  `src.include`, `src.exclude` and `[[overrides]]` from a shared file **add** to a project's rather
+  than replace them, and an `extra-include` is a plain project-level append. But it is per machine,
+  so CI, a fresh clone and any agent without that file get default ty, which defeats a gate reaching
+  every consumer through a pinned dependency. It suits editors, not the gate.
+- **Migration is mechanical for both**: on a scratch copy of repo-tasks, `ty check --add-ignore`
+  added 47 `# ty: ignore[...]` comments and the next run was clean; `pyrefly suppress` added 68 and
+  reported `0 errors (68 suppressed)`. Neither honours the 84 `# pyright: ignore` comments, which
+  would be deleted and re-derived rather than translated one by one.
+
+Sketch of the two integrations (not a decision, to be filed as its own plan once the other probes
+are in):
+
+- **pyrefly**: `configs.pull` writes a byte-identical `pyrefly-base.toml` **beside** the consumer's
+  `pyrefly.toml`, and the consumer owns that second file: `extends = "pyrefly-base.toml"`, its own
+  `project-includes` (so `configs.check-include` keeps its job), local `[errors]` overrides, and
+  nothing derived by regex. This gives the first consumer-editable override the family has had. The
+  cost is two files, a consumer restating the tests tier if it adds a `[[sub-config]]`, and a
+  derived `python-version` still being needed.
+- **ty**: no native route. `configs.pull` would generate one complete `ty.toml` by merging the
+  shipped base with `repo-tasks.toml` deltas as TOML (not regex line edits), committed and
+  drift-checked like today. Gains: the Python floor needs no derived line, `src.include` exists, and
+  `unused-ignore-comment` replaces `reportUnnecessaryTypeIgnoreComment`. A user-level `ty.toml`
+  carrying the family profile could additionally be deployed to dev machines through the
+  machine-setup repos, for editors only.
+
 ### What this suggests, not yet a decision
 
 - On raw usefulness on this family's code, **the three candidates find the same real issues**; the
