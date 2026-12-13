@@ -315,6 +315,17 @@ def test_check_actions_reports_an_action_that_publishes_no_releases(tmp_path, ca
     assert "publishes no releases" in capsys.readouterr().out
 
 
+def test_check_actions_stops_when_gh_cannot_answer(tmp_path):
+    c = _workflow_repo(tmp_path, "      - uses: actions/checkout@v7\n")
+    c.set_result_for(
+        "run",
+        "gh api repos/actions/checkout/releases/latest --jq .tag_name",
+        Result(stderr="To get started with GitHub CLI, please run:  gh auth login", exited=4),
+    )
+    with pytest.raises(Exit, match="gh auth login"):
+        ci.check_actions.body(c, path=str(tmp_path))
+
+
 _CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 _OTHER_SHA = "11d5960a326750d5838078e36cf38b85af677262"
 

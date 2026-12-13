@@ -279,11 +279,22 @@ def reusable_pins(text: str, path_suffix: str) -> list[str]:
     return pins
 
 
+def _ask_github(c: Context, endpoint: str, field: str, absent: str) -> str | None:
+    """`field` of a GitHub API response, or None when GitHub says there is no such thing (`absent`
+    is that status). Any other failure stops the task: read as "there is none", a `gh` that is not
+    logged in reported every action as publishing no releases and none as behind."""
+    result = c.run(f"gh api repos/{endpoint} --jq {field}", hide=True, warn=True)
+    if result.ok:
+        return result.stdout.strip() or None
+    if absent in result.stderr:
+        return None
+    raise Exit(f"[ci.check-actions] gh could not answer for {endpoint}: {result.stderr.strip()}", code=1)
+
+
 def _latest_tag(c: Context, action: str) -> str | None:
     """The action's latest release tag, or None when it publishes no releases at all — several
     popular actions tag without releasing, and that is not an error to report as one."""
-    result = c.run(f"gh api repos/{action}/releases/latest --jq .tag_name", hide=True, warn=True)
-    return result.stdout.strip() if result.ok else None
+    return _ask_github(c, f"{action}/releases/latest", ".tag_name", "HTTP 404")
 
 
 def _tag_commit(c: Context, action: str, tag: str) -> str | None:
@@ -296,8 +307,7 @@ def _tag_commit(c: Context, action: str, tag: str) -> str | None:
     tag: `git/ref` answered the tag object `7f25271a`, `commits/` the commit `76f52bc8`, and
     `git ls-remote` agrees with the second as `v1.12.4^{}`. `actions/checkout` and `setup-uv` tag
     lightweight, so this repo's own pins cannot tell the two endpoints apart."""
-    result = c.run(f"gh api repos/{action}/commits/{tag} --jq .sha", hide=True, warn=True)
-    return result.stdout.strip() if result.ok and result.stdout.strip() else None
+    return _ask_github(c, f"{action}/commits/{tag}", ".sha", "HTTP 422")
 
 
 def _report_untrue_pin_comments(c: Context, uses: list[ActionUse]) -> int:
