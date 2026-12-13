@@ -100,8 +100,9 @@ def test_shipped_pyright_include_entries_tolerate_absence():
     # the entire reason pull can be verbatim. A literal entry would exit 3 in any consumer that
     # lacks the path.
     text = (configs._source_dir(None) / "pyrightconfig.json").read_text(encoding="utf-8")
-    # pyrefly: ignore[missing-attribute]
-    entries: list[str] = re.findall(r'"([^"]+)"', re.search(r'"include":\s*\[([^\]]*)\]', text).group(1))  # pyright: ignore[reportOptionalMemberAccess]
+    include = re.search(r'"include":\s*\[([^\]]*)\]', text)
+    assert include is not None
+    entries: list[str] = re.findall(r'"([^"]+)"', include.group(1))
     assert entries
     for entry in entries:
         # Split, not one composite assertion: the two halves fail for different reasons — a literal

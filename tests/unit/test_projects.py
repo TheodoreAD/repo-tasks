@@ -38,8 +38,7 @@ def workspace_root(write_pyproject: Callable[..., Path]) -> Callable[..., Path]:
 def test_tracked_files_quotes_every_pathspec():
     c = MockContext(run=Result(stdout="a.md\ndocs/b.md\n", exited=0))
     assert projects.tracked_files(c, "*.md", "docs/*.md") == ["a.md", "docs/b.md"]
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_called_once_with(
         "git ls-files --cached --others --exclude-standard -- '*.md' 'docs/*.md'",
         hide=True,
         warn=True,
@@ -310,8 +309,7 @@ def test_current_branch_reads_the_checkouts_own_head():
     # before it moved here.
     c = MockContext(run=Result(stdout="release/1.2.0\n", exited=0))
     assert projects.current_branch(c) == "release/1.2.0"
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_called_once_with("git rev-parse --abbrev-ref HEAD", hide=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_called_once_with("git rev-parse --abbrev-ref HEAD", hide=True)
 
 
 def test_docs_generators_reads_the_declared_commands(tmp_path):

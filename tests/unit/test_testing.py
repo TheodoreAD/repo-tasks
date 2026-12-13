@@ -28,8 +28,7 @@ def test_unit_runs_a_bare_pytest_and_names_no_path():
     c = MockContext(run=Result(exited=0))
     testing.unit.body(c)
     # No `hide`, so report mode may fold it; `warn` because this call site owns the exit code.
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_called_once_with("pytest", echo=True, warn=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_called_once_with("pytest", echo=True, warn=True)
 
 
 def test_unit_noops_cleanly_when_no_tests_collected():
@@ -243,8 +242,7 @@ def test_unit_preflights_pytest_itself(monkeypatch):
     c = MockContext(run=Result(exited=0))
     with pytest.raises(Exit):
         testing.unit.body(c)
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_not_called()  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_not_called()
 
 
 def test_integration_dir_constant_matches_the_repos_own_layout():

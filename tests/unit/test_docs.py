@@ -386,8 +386,7 @@ def test_generate_runs_the_repos_own_declared_generators(tmp_cwd, monkeypatch, c
     monkeypatch.setattr(docs, "docs_generators", lambda: ["inv devcontainer.render-docs"])
     c = MockContext(run={"inv devcontainer.render-docs": Result(exited=0)})
     docs.generate.body(c)
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_any_call("inv devcontainer.render-docs", echo=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_any_call("inv devcontainer.render-docs", echo=True)
 
 
 def test_generate_runs_nothing_when_no_generator_is_declared(c, tmp_cwd, monkeypatch, capsys):

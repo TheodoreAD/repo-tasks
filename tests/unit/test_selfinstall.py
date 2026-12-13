@@ -34,16 +34,14 @@ def test_update_installs_latest_tag_when_tags_exist():
     runs = {**_ls_remote("v1.4.2", "v1.4.1"), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)}
     c = MockContext(run=runs)
     selfinstall.update.body(c)
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_any_call(install_cmd, echo=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_any_call(install_cmd, echo=True)
 
 
 def test_update_falls_back_to_default_branch_when_no_tags_exist(capsys):
     install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}'"
     c = MockContext(run={**_ls_remote(), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)})
     selfinstall.update.body(c)
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_any_call(install_cmd, echo=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_any_call(install_cmd, echo=True)
     assert "no tagged release found yet" in capsys.readouterr().out
 
 
@@ -58,8 +56,7 @@ def test_update_reports_a_separately_installed_invoke_tool(capsys):
     assert "invoke 3.0.3 is also installed as a uv tool of its own" in out
     # Reported, never removed -- `uv tool uninstall` is the human's to run, and only as a next step.
     assert "uv tool uninstall invoke" in out
-    # pyrefly: ignore[missing-attribute]
-    for call in c.run.call_args_list:  # pyright: ignore[reportAttributeAccessIssue]
+    for call in c.run.call_args_list:
         assert "uninstall" not in call.args[0]
 
 
@@ -276,8 +273,7 @@ def test_status_reports_a_separately_installed_invoke_tool(tmp_cwd, monkeypatch,
     assert "[repo-tasks.status] invoke 3.0.3 is also installed as a uv tool of its own" in out
     assert "not visible from here" in out
     assert "having just been installed" not in out
-    # pyrefly: ignore[missing-attribute]
-    for call in c.run.call_args_list:  # pyright: ignore[reportAttributeAccessIssue]
+    for call in c.run.call_args_list:
         assert "uninstall" not in call.args[0]
 
 

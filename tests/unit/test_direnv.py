@@ -15,6 +15,5 @@ def test_allow_skips_when_direnv_missing(monkeypatch, capsys):
     monkeypatch.setattr(direnv, "_command_exists", lambda name: False)
     c = MockContext(run=Result())
     direnv.allow.body(c)
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_not_called()  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_not_called()
     assert "direnv not found" in capsys.readouterr().out

@@ -38,22 +38,19 @@ def _ctx(*, describe=TAG, local=0, remote=0, view=1):
 def test_create_defaults_to_the_latest_tag_and_generates_notes():
     c = _ctx()
     release.create.body(c)
-    # pyrefly: ignore[missing-attribute]
-    assert c.run.call_args_list[-1][0][0] == f"gh release create {TAG} --title {TAG} --generate-notes"  # pyright: ignore[reportAttributeAccessIssue]
+    assert c.run.call_args_list[-1][0][0] == f"gh release create {TAG} --title {TAG} --generate-notes"
 
 
 def test_create_takes_an_explicit_tag_without_asking_git_for_one():
     c = _ctx()
     release.create.body(c, tag=TAG)
-    # pyrefly: ignore[missing-attribute]
-    assert DESCRIBE not in [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
+    assert DESCRIBE not in [call[0][0] for call in c.run.call_args_list]
 
 
 def test_create_uses_explicit_notes_when_given():
     c = _ctx()
     release.create.body(c, tag=TAG, notes="hand written")
-    # pyrefly: ignore[missing-attribute]
-    assert c.run.call_args_list[-1][0][0] == f"gh release create {TAG} --title {TAG} --notes 'hand written'"  # pyright: ignore[reportAttributeAccessIssue]
+    assert c.run.call_args_list[-1][0][0] == f"gh release create {TAG} --title {TAG} --notes 'hand written'"
 
 
 def test_create_quotes_notes_the_shell_would_otherwise_execute():
@@ -62,16 +59,14 @@ def test_create_quotes_notes_the_shell_would_otherwise_execute():
     notes = "fixes the `hostname` lookup"
     c = _ctx()
     release.create.body(c, tag=TAG, notes=notes)
-    # pyrefly: ignore[missing-attribute]
-    sent = c.run.call_args_list[-1][0][0]  # pyright: ignore[reportAttributeAccessIssue]
+    sent = c.run.call_args_list[-1][0][0]
     assert sent == f"gh release create {TAG} --title {TAG} --notes '{notes}'"
 
 
 def test_create_passes_draft_through():
     c = _ctx()
     release.create.body(c, tag=TAG, draft=True)
-    # pyrefly: ignore[missing-attribute]
-    assert c.run.call_args_list[-1][0][0].endswith("--generate-notes --draft")  # pyright: ignore[reportAttributeAccessIssue]
+    assert c.run.call_args_list[-1][0][0].endswith("--generate-notes --draft")
 
 
 def test_create_refuses_when_the_repo_has_no_tags():
@@ -122,16 +117,14 @@ def test_push_tag_sends_the_branch_before_the_tag():
     from a tag."""
     c = _push_ctx()
     release.push_tag.body(c)
-    # pyrefly: ignore[missing-attribute]
-    calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
+    calls = [call[0][0] for call in c.run.call_args_list]
     assert calls[-2:] == ["git push origin main", f"git push origin {TAG}"]
 
 
 def test_push_tag_is_a_no_op_when_the_tag_is_already_published():
     c = _push_ctx(on_remote=0)
     release.push_tag.body(c)
-    # pyrefly: ignore[missing-attribute]
-    calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
+    calls = [call[0][0] for call in c.run.call_args_list]
     assert not [cmd for cmd in calls if cmd.startswith("git push")]
 
 

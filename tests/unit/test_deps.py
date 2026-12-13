@@ -53,8 +53,7 @@ def test_check():
     # A gate step: echoed and with no `hide`, so report mode reports and folds it (see runner.py).
     # `lock` above passes warn=True instead, because its failure path reads stderr for the
     # moved-member hint — the runner replays a failure either way, but only raises for this one.
-    # pyrefly: ignore[missing-attribute]
-    c.run.assert_called_once_with("uv lock --check", echo=True)  # pyright: ignore[reportAttributeAccessIssue]
+    c.run.assert_called_once_with("uv lock --check", echo=True)
 
 
 def test_audit(c):
@@ -69,8 +68,7 @@ def test_audit_command_matches_the_reusable_workflow():
     and this fails naming the other."""
     c = MockContext(run=True)
     deps.audit.body(c)
-    # pyrefly: ignore[missing-attribute]
-    command = c.run.call_args[0][0]  # pyright: ignore[reportAttributeAccessIssue]
+    command = c.run.call_args[0][0]
 
     # Anchored to this file, not to cwd: the tier's `tmp_cwd` fixture means cwd is not dependable,
     # and this is the repo's own workflow rather than a scratch fixture.
@@ -242,12 +240,7 @@ def test_check_currency_asks_uv_for_uncoloured_output(tmp_cwd, monkeypatch):
     group", and the task still exited 0. Both commands whose output is parsed must ask for none."""
     c = _currency_repo(tmp_cwd, monkeypatch, _AT_HEAD)
     deps.check_currency.body(c)
-    uv_calls = [
-        call.args[0]
-        # pyrefly: ignore[missing-attribute]
-        for call in c.run.call_args_list  # pyright: ignore[reportAttributeAccessIssue]
-        if call.args[0].startswith("uv ")
-    ]
+    uv_calls = [call.args[0] for call in c.run.call_args_list if call.args[0].startswith("uv ")]
     assert uv_calls
     assert all(command.endswith(" --color never") for command in uv_calls)
 
