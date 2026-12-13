@@ -32,14 +32,25 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import cast
+from typing import NoReturn, cast
 
 from invoke import Context, Exit, task
 
 from .nextsteps import next_steps
 from .projects import pyright_extra_include, pyright_unchecked, python_floor, tracked_files
+from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
-_CONFIG_FILES = ["ruff.toml", "pyrightconfig.json", "dprint.json", "pytest.ini", "zizmor.yml", ".editorconfig"]
+# `pyrefly-base.toml` is the shipped half of the pyrefly profile and is pulled verbatim like the rest; the
+# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py.
+_CONFIG_FILES = [
+    "ruff.toml",
+    "pyrightconfig.json",
+    "pyrefly-base.toml",
+    "dprint.json",
+    "pytest.ini",
+    "zizmor.yml",
+    ".editorconfig",
+]
 
 _SOURCE_HELP = "Override the config source: git:<url> or local:<path> (default: the installed repo_tasks package)"
 
@@ -422,6 +433,7 @@ _GATE_TOOL_DISTRIBUTIONS = {
     "basedpyright": "basedpyright",
     "dprint": "dprint-py",
     "hadolint": "hadolint-py",
+    "pyrefly": "pyrefly",
     "pytest": "pytest",
     "ruff": "ruff",
     "shellcheck": "shellcheck-py",
@@ -494,9 +506,11 @@ def pull(c: Context, source: str | None = None):
     for the two lines `_derive_for_project` resolves against what this project declares."""
     with _staged_source(source) as src_dir:
         for name in _CONFIG_FILES:
-            Path(name).write_text(
-                _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path()), encoding="utf-8"
-            )
+            derived = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
+            # Bytes, not `write_text`: on Windows text mode turns every "\n" into "\r\n", so a pull
+            # rewrote all seven files and `git status` showed six of them modified with no content
+            # change. The canonical copies are LF and every repo's .gitattributes stores LF.
+            Path(name).write_bytes(derived.encode("utf-8"))
             print(f"[configs.pull] {name} pulled")
 
 
@@ -716,6 +730,37 @@ def _dev_array(text: str) -> _DevArray | None:
 _PYRIGHT_CONFIG = Path("pyrightconfig.json")
 
 
+def _checked_trees() -> list[str] | None:
+    """The top-level globs the type checker in effect scans, or None when there is nothing to read
+    yet (said so, not failed: a repo with neither config has not pulled). A repo that has adopted
+    pyrefly is read from its own `pyrefly.toml`; any other from the shipped pyrightconfig.json."""
+    if uses_pyrefly():
+        trees = project_includes()
+        if trees is None:
+            raise Exit(f"[configs.check-include] {PYREFLY_CONFIG} has no `project-includes` array to read", code=1)
+        return trees
+    if not _PYRIGHT_CONFIG.exists():
+        print("[configs.check-include] no pyrightconfig.json — nothing to check (`inv configs.pull` writes one)")
+        return None
+    trees = include_entries(_PYRIGHT_CONFIG.read_text(encoding="utf-8"))
+    if trees is None:
+        raise Exit("[configs.check-include] pyrightconfig.json has no one-line `include` array to read", code=1)
+    return trees
+
+
+def _report_uncovered_in_owned_list(uncovered: dict[str, int]) -> NoReturn:
+    """The advice for a repo that owns its `project-includes`: nothing to pull, so the fix is one
+    edit to that list, or a waiver for a tree left out on purpose."""
+    for segment, count in sorted(uncovered.items()):
+        print(f"[configs.check-include] {segment}: {count} tracked .py file(s), never checked")
+    missing = [f"{segment}*" for segment in sorted(uncovered)]
+    next_steps(
+        f"to check them: add {json.dumps(missing)} to project-includes in {PYREFLY_CONFIG}",
+        f"or, for any left out on purpose: [pyright] unchecked = {json.dumps(missing)} in repo-tasks.toml",
+    )
+    raise Exit(code=1)
+
+
 @task(name="check-include")
 def check_include(c: Context):
     """Report tracked Python that no pyrightconfig.json `include` entry covers — code basedpyright
@@ -734,12 +779,9 @@ def check_include(c: Context):
 
     A tree left unchecked on purpose is declared in `[pyright] unchecked` and reported as such
     without failing — needed on this repo's first run, where `plans/` holds a plan's probe script."""
-    if not _PYRIGHT_CONFIG.exists():
-        print("[configs.check-include] no pyrightconfig.json — nothing to check (`inv configs.pull` writes one)")
-        return
-    entries = include_entries(_PYRIGHT_CONFIG.read_text(encoding="utf-8"))
+    entries = _checked_trees()
     if entries is None:
-        raise Exit("[configs.check-include] pyrightconfig.json has no one-line `include` array to read", code=1)
+        return
     unchecked = pyright_unchecked()
     uncovered: dict[str, int] = {}
     waived: dict[str, int] = {}
@@ -754,6 +796,8 @@ def check_include(c: Context):
     if not uncovered:
         print(f"[configs.check-include] every other tracked .py is covered by {entries}")
         return
+    if uses_pyrefly():
+        _report_uncovered_in_owned_list(uncovered)
     declared = set(pyright_extra_include())
     for segment, count in sorted(uncovered.items()):
         state = "declared in repo-tasks.toml but not pulled yet" if f"{segment}*" in declared else "never checked"

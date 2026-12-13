@@ -25,6 +25,7 @@ from . import (
     selfinstall,
     testing,
     trunkflow,
+    typecheck,
     version,
 )
 from . import deps as deps_module
@@ -54,6 +55,7 @@ ns.add_collection(Collection.from_module(dist), name="dist")
 ns.add_collection(Collection.from_module(docker), name="docker")
 ns.add_collection(Collection.from_module(helm), name="helm")
 ns.add_collection(Collection.from_module(configs), name="configs")
+ns.add_collection(Collection.from_module(typecheck), name="typecheck")
 # Nested like the rest, so it ships to every consumer rather than only to this repo. Harmless
 # there and deliberate: a consumer declares no `[[consumer]]` entries, so the task says it has
 # nothing to measure and exits 0 — the same shape as every other task here that no-ops cleanly

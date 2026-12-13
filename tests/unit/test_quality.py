@@ -53,12 +53,12 @@ def test_format_apply(c):
     ]
 
 
-def test_type_check(c):
+def test_type_check(c, tmp_cwd):
     quality.type_check.body(c)
     c.run.assert_called_once_with("basedpyright", echo=True)
 
 
-def test_type_check_forwards_an_explicit_python_version(c):
+def test_type_check_forwards_an_explicit_python_version(c, tmp_cwd):
     # The matrix escape hatch: pyrightconfig.json's derived `pythonVersion` is what an editor and CI
     # normally agree on, and this overrides it for one run. Verified against basedpyright 1.39.10
     # that the flag beats the config file rather than only filling in for an absent value.
@@ -84,6 +84,7 @@ def test_sh_files_command_failure_treated_as_empty():
 def test_shell_check_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
         "git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True
     )
@@ -97,6 +98,7 @@ def test_shell_check_runs_shellcheck_when_files_found():
         }
     )
     quality.shell_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-1] == (  # pyright: ignore[reportAttributeAccessIssue]
         ("shellcheck ./a.sh",),
         {"echo": True},
@@ -107,6 +109,7 @@ def test_workflow_check_noop_when_no_workflow_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.workflow_check.body(c)
     # The listing itself is an internal query, not a gate step: hidden, unechoed, and unreported.
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(_WORKFLOW_LISTING, hide=True, warn=True)  # pyright: ignore[reportAttributeAccessIssue]
 
 
@@ -119,6 +122,7 @@ def test_workflow_check_runs_both_linters_when_files_found():
         }
     )
     quality.workflow_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-2:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("actionlint .github/workflows/ci.yml",), {"echo": True}),
         (("zizmor --offline .github/workflows/ci.yml",), {"echo": True}),
@@ -137,6 +141,7 @@ def test_workflow_check_pins_zizmor_offline():
         }
     )
     quality.workflow_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     zizmor_calls = [call for call in c.run.call_args_list if call[0][0].startswith("zizmor")]  # pyright: ignore[reportAttributeAccessIssue]
     assert zizmor_calls
     assert all("--offline" in call[0][0] for call in zizmor_calls)
@@ -149,6 +154,7 @@ def test_check_gates_on_workflow_check():
 def test_dockerfile_check_noop_when_no_dockerfiles():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.dockerfile_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(_DOCKERFILE_LISTING, hide=True, warn=True)  # pyright: ignore[reportAttributeAccessIssue]
 
 
@@ -160,6 +166,7 @@ def test_dockerfile_check_runs_hadolint_when_files_found():
         }
     )
     quality.dockerfile_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-1] == (  # pyright: ignore[reportAttributeAccessIssue]
         ("hadolint Dockerfile svc/clean-os.Dockerfile",),
         {"echo": True},
@@ -248,6 +255,7 @@ def test_shell_format_check_runs_shfmt_diff_when_files_found():
         }
     )
     quality.shell_format_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-1] == (  # pyright: ignore[reportAttributeAccessIssue]
         ("shfmt -d ./a.sh",),
         {"echo": True},
@@ -257,6 +265,7 @@ def test_shell_format_check_runs_shfmt_diff_when_files_found():
 def test_shell_format_check_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_format_check.body(c)
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
         "git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True
     )
@@ -265,6 +274,7 @@ def test_shell_format_check_noop_when_no_sh_files():
 def test_shell_format_apply_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_format_apply.body(c)
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
         "git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True
     )
@@ -278,6 +288,7 @@ def test_shell_format_apply_runs_shfmt_when_files_found():
         }
     )
     quality.shell_format_apply.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-1] == (  # pyright: ignore[reportAttributeAccessIssue]
         ("shfmt -w ./a.sh",),
         {"echo": True},

@@ -13,7 +13,7 @@ with no prerequisites beyond the dev dependency group."""
 
 from pathlib import Path
 
-from invoke import Collection, Context, task
+from invoke import Collection, Context, Exit, task
 
 from .configs import require_tool
 
@@ -26,9 +26,11 @@ from .docs import build as docs_build
 from .docs import generate as docs_generate
 from .docs import generate_check as docs_generate_check
 from .docs import link_check
+from .nextsteps import next_steps
 from .projects import tracked_files
 from .runner import verdict
 from .testing import unit, untested_modules
+from .typecheck import config_problems, uses_pyrefly
 
 
 def _sh_files(c: Context) -> list[str]:
@@ -82,20 +84,36 @@ def format_apply(c: Context):
     c.run("dprint fmt --config-discovery=ignore-descendants", echo=True)
 
 
-@task(help={"python_version": "Check against this Python instead of pyrightconfig.json's (e.g. 3.13)"})
+@task(help={"python_version": "Check against this Python instead of the config's (e.g. 3.13)"})
 def type_check(c: Context, python_version: str | None = None):
-    """Run basedpyright's type checker.
+    """Run the type checker this repo has a config for: pyrefly where there is a `pyrefly.toml`
+    (`inv typecheck.adopt` creates one), basedpyright otherwise.
 
-    The version checked normally comes from pyrightconfig.json, which `configs.pull` derives from
-    this project's `requires-python` — one answer an editor's language server and CI both read.
-    `--python-version` overrides it for one run, which is the escape hatch for a repo running a
-    Python matrix in CI and wanting each entry checked. Verified against basedpyright 1.39.10: the
-    flag beats the config file, it does not merely fill in for an absent value.
+    Which checker runs is decided by the config the repo has, not by a flag, so adopting is one
+    commit in one repo and a repo that has not adopted is untouched by the package moving on. See
+    `typecheck.py` for what a pyrefly repo's file is checked for before it runs.
+
+    The version checked normally comes from the config — `pyrefly.toml`'s `python-version`, which
+    this task compares with `requires-python` first, or pyrightconfig.json's `pythonVersion`, which
+    `configs.pull` derives. `--python-version` overrides it for one run, which is the escape hatch
+    for a repo running a Python matrix in CI and wanting each entry checked. Verified against
+    basedpyright 1.39.10 that the flag beats the config file, it does not merely fill in for an
+    absent value; pyrefly's `--python-version` is the same flag by the same name.
 
     Nothing wires this into the shipped workflow, and that is deliberate — static analysis checks
     source against the *declared floor*, and the floor is one value however many interpreters the
     tests run on. A second version only catches a `sys.version_info`-gated branch, which is real but
     too narrow to pay for everywhere. See plans/2026-08-29-python-floor-in-the-shipped-configs.md."""
+    if uses_pyrefly():
+        require_tool("pyrefly")
+        if problems := config_problems():
+            for problem in problems:
+                print(f"[quality.type-check] {problem}")
+            next_steps("inv typecheck.check-config   # the same findings, without running pyrefly")
+            raise Exit(code=1)
+        override = f" --python-version {python_version}" if python_version else ""
+        c.run(f"pyrefly check{override}", echo=True)
+        return
     require_tool("basedpyright")
     override = f" --pythonversion {python_version}" if python_version else ""
     c.run(f"basedpyright{override}", echo=True)
