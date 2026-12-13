@@ -2,10 +2,10 @@
 
 [DECISION: **pyrefly is the family's type checker, replacing basedpyright; ty is not adopted now and
 is kept ready.** The user, 2026-12-13: "let's adopt pyrefly, but keep all this valuable research for
-when ty matures." The migration itself is
-`plans/2026-12-13-type-checker-integration-in-repo-tasks.md`; the conditions that would reopen ty
-are `plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures.md`. This file is the evidence
-for both, so neither plan has to carry it.]
+when ty matures." The migration shipped in `v0.9.0` to `v0.9.2`; how it works is
+[`type-checking.md`](type-checking.md), what it left unbuilt is
+`plans/2026-12-13-pyrefly-follow-ups.md`, and the conditions that would reopen ty are
+`plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures.md`. This file is the evidence.]
 
 ## What forced the question
 

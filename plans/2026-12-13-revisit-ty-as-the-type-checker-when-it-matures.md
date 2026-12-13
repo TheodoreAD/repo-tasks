@@ -8,13 +8,12 @@ updated: 2026-12-13
 ## Context
 
 The user, 2026-12-13: "let's adopt pyrefly, but keep all this valuable research for when ty
-matures." pyrefly replaces basedpyright
-(`plans/2026-12-13-type-checker-integration-in-repo-tasks.md`);
-`contributing/type-checker-selection.md` holds the evidence and the versions it was measured on (ty
-1.4.0, pyrefly 1.5.3, basedpyright 1.40.2). ty is the better engine (10 to 20 times faster, a
-language server a tenth the size, uv-aware, `requires-python` read for free) and lost on rule
-coverage, third-party typing and inheritance. This plan holds what would make a second look worth
-the time, so the next look re-measures only what changed.
+matures." pyrefly replaced basedpyright in `v0.9.0`; `contributing/type-checker-selection.md` holds
+the evidence and the versions it was measured on (ty 1.4.0, pyrefly 1.5.3, basedpyright 1.40.2). ty
+is the better engine (10 to 20 times faster, a language server a tenth the size, uv-aware,
+`requires-python` read for free) and lost on rule coverage, third-party typing and inheritance. This
+plan holds what would make a second look worth the time, so the next look re-measures only what
+changed.
 
 ## Open questions
 
@@ -47,6 +46,38 @@ projects, the monorepo workspace). Reopen the decision only when the first three
 - [DEFERRED: the 84 `# pyright: ignore` comments in this repo become pyrefly or ty suppressions
   during the migration, so a ty trial after it starts from pyrefly's suppressions; keep the
   scratch-copy approach (`ty check --add-ignore` on a copy) so the trial never touches a consumer.]
+
+## Integration design for ty, kept ready
+
+Drawn up beside the pyrefly one on 2026-12-13, on ty 1.4.0. No native inheritance, so repo-tasks
+would generate one complete `ty.toml` per consumer: the shipped base merged with the deltas in
+`repo-tasks.toml` as TOML (arrays concatenated, scalars overridden), committed and drift-checked by
+`configs.diff`.
+
+- **Gains:** the Python floor comes from `requires-python` and the gate exit code is right with no
+  setting, `src.include` and an additive `src.exclude` exist, and `unused-ignore-comment` replaces
+  `reportUnnecessaryTypeIgnoreComment`.
+- **Costs:** a `types-*` list in every consumer's dev group (ty names no missing package and infers
+  nothing from untyped installs), the Ruff additions in `plans/2026-12-13-pyrefly-follow-ups.md`,
+  the `Any`, exhaustive-match and not-required-key gaps with no owner, and no consumer-editable
+  file.
+- **Suppressions:** `ty check --add-ignore` regenerates them (47 on a scratch copy of this repo).
+
+## Integration design for ty, kept ready
+
+Drawn up beside the pyrefly one on 2026-12-13, on ty 1.4.0. No native inheritance, so repo-tasks
+would generate one complete `ty.toml` per consumer: the shipped base merged with the deltas in
+`repo-tasks.toml` as TOML (arrays concatenated, scalars overridden), committed and drift-checked by
+`configs.diff`.
+
+- **Gains:** the Python floor comes from `requires-python` and the gate exit code is right with no
+  setting, `src.include` and an additive `src.exclude` exist, and `unused-ignore-comment` replaces
+  `reportUnnecessaryTypeIgnoreComment`.
+- **Costs:** a `types-*` list in every consumer's dev group (ty names no missing package and infers
+  nothing from untyped installs), the Ruff additions in `plans/2026-12-13-pyrefly-follow-ups.md`,
+  the `Any`, exhaustive-match and not-required-key gaps with no owner, and no consumer-editable
+  file.
+- **Suppressions:** `ty check --add-ignore` regenerates them (47 on a scratch copy of this repo).
 
 ## Evidence scripts
 

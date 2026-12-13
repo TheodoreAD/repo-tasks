@@ -41,6 +41,23 @@ for a repo that has not moved. What differs for pyrefly:
   `run` and `sudo` as the `Mock` they are at runtime. Under basedpyright the upgrade reports every
   `# pyright: ignore` written for the old shape as unnecessary; delete them.
 
+### Moving an existing repo
+
+`inv configs.pull`, `inv typecheck.adopt`, then fix or suppress what `pyrefly check` reports. Six
+repos moved on 2026-12-13, and these came up:
+
+- **`tests/` that is not a package** imports `conftest` and sibling test modules by bare name, which
+  pytest allows and pyrefly reports as `missing-import`. Name those folders in the repo's own
+  `search-path`.
+- **A file that opts out of explicit `Any` for basedpyright** needs the matching
+  `# pyrefly: ignore-errors[explicit-any]` directive.
+- **`type(model).<attribute>` where `model` is a type parameter** loses the class's attributes.
+  `model.__class__` keeps them.
+- **basedpyright stays in the dev group and `# pyright:` comments stay**, so an editor still running
+  it is clean and `quality.verify-types` still has its tool.
+- **A tree with its own rule tier** is a `[[sub-config]]` in the repo's `pyrefly.toml`, restating
+  the `tests/**` tier. repo-tasks derives nothing for it.
+
 ## Strictness is tiered by what the code is, not relaxed globally
 
 Three tiers, one config:

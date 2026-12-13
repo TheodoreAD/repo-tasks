@@ -36,8 +36,11 @@ Fixed in that session, because each was a defect rather than a taste:
   three next steps. It could print once per run, naming every tool it saw.
 - **Adopting pyrefly is three manual steps** (`configs.pull`, `typecheck.adopt`, `pyrefly suppress`)
   and the next-steps block names them. It is a candidate for one task, `typecheck.migrate`, that
-  runs all three and reports the counts, once a second consumer has done it by hand and the shape is
-  known.
+  runs all three and reports the counts. Six consumers have now done it by hand; what recurred is in
+  `contributing/type-checking.md`, "Moving an existing repo".
+- **`configs.pull` silently drops what a repo added to a shipped file.** agent-skills lost its own
+  `behaviour` marker from `pytest.ini`, its opt-in tier then failed to collect, and the gate did not
+  notice. The pull prints "pulled" either way; it could show what it is about to remove.
 - **pyrefly uses the interpreter on `PATH`, not the repo's `.venv`.** In a clone without an
   activated venv it reports `missing-import` for every dependency. Measured on a scratch clone of
   agent-skills before `uv sync`. `quality.type-check` could pass `--python-interpreter` from the
@@ -48,7 +51,8 @@ Fixed in that session, because each was a defect rather than a taste:
 - **Every Windows-only gap found so far was a platform assumption in a test or a string.** Worth one
   Windows CI job for the unit tier, so the next one is found by CI and not by a person. See
   `plans/2026-09-06-windows-support.md`, whose premise "no machine in this family runs Windows" no
-  longer holds.
+  longer holds. The worst case so far passed: until `v0.9.1` five file checks in the gate matched no
+  files on Windows and it reported success. A check that finds nothing to run on should say so.
 - **`quality.verify-types` has no pyrefly counterpart**, so a pyrefly repo still needs basedpyright
   installed for it. Either drop the task or keep basedpyright in the dev group for it alone.
 
@@ -62,8 +66,6 @@ also the machine tools `power-user-linux-setup` installs? This plan assumes the 
 
 ## Recommended direction
 
-1. Land the pyrefly migration first (`plans/2026-12-13-type-checker-integration-in-repo-tasks.md`),
-   since most of the config UX changes with it.
-2. Then one pass over `inv -l` and the README task table, using the daily-loop list above.
-3. Collapse the repeated outside-the-project warning.
-4. Add the Windows unit job.
+1. One pass over `inv -l` and the README task table, using the daily-loop list above.
+2. Collapse the repeated outside-the-project warning.
+3. Add the Windows unit job.
