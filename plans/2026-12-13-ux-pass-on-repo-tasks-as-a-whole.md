@@ -20,6 +20,8 @@ Fixed in that session, because each was a defect rather than a taste:
   and messages are now spelled with forward slashes.
 - `release.push-tag` refused a tag that was on main under cmd.exe (single-quoted `--format`).
 - `inv quality.check` had 29 failing unit tests on Windows since v0.7.2; it is green there now.
+- Mock assertions on invoke's `MockContext` needed a suppression each under pyrefly (65 in this
+  repo). Fixed in invoke-stubs 0.4.1, so no consumer writes any.
 
 ## Findings still open
 
@@ -40,10 +42,6 @@ Fixed in that session, because each was a defect rather than a taste:
   activated venv it reports `missing-import` for every dependency. Measured on a scratch clone of
   agent-skills before `uv sync`. `quality.type-check` could pass `--python-interpreter` from the
   venv the repo-tasks shim resolves, or say so when imports fail wholesale.
-- **72 `# pyrefly: ignore[missing-attribute]` comments in repo-tasks' own tests**, all on
-  `c.run.assert_called_once_with(...)` and `c.run.call_args_list` against invoke's `MockContext`. A
-  typed fixture or helper (`calls(c)`) removes them and every consumer's copy. Worth doing before
-  other consumers adopt, or each repeats the same suppressions.
 - **Every Windows-only gap found so far was a platform assumption in a test or a string.** Worth one
   Windows CI job for the unit tier, so the next one is found by CI and not by a person. See
   `plans/2026-09-06-windows-support.md`, whose premise "no machine in this family runs Windows" no
@@ -53,10 +51,8 @@ Fixed in that session, because each was a defect rather than a taste:
 
 ## Open questions
 
-[NEEDS CLARIFICATION: what does "awesome UX" mean to the user for the first five minutes in a new
-repo versus the daily loop? The findings above are the daily loop. A first-run walkthrough
-(`inv configure` end to end in a fresh generated repo, on Windows and Linux) has not been timed or
-read as a newcomer would, and is the other half.]
+[DECISION: the pass covers **daily use** first, per the user 2026-12-13: "daily use". The first-run
+walkthrough in a fresh generated repo is a later, separate look.]
 
 [NEEDS CLARIFICATION: "all the tools it installs" — the quality tools in `repo-tasks-quality`, or
 also the machine tools `power-user-linux-setup` installs? This plan assumes the first.]

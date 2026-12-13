@@ -51,17 +51,28 @@ ships an `Any` rule and match exhaustiveness (ty#1060). Not recommended: ty for 
 pyrefly for the gate, which recreates the "IDE and CI disagree" problem basedpyright's own
 maintainer left pyright over.
 
-## Status of the pyrefly path (branch `pyrefly`, unpushed)
+## Status of the pyrefly path (on `main`, not yet tagged)
 
-Built: the shipped `pyrefly-base.toml` and its 74-test suite; `typecheck.adopt` and
-`typecheck.check-config` (the floor, tests-tier and include checks); `quality.type_check` choosing
-the checker by the repo's config; `configs.check_include` reading `project-includes`; `configs.pull`
-writing LF bytes. repo-tasks itself runs pyrefly, and `power-user-linux-setup` (branch
-`try-pyrefly`, local) passes both checkers. Not built: Ruff additions (item 7), `verify-types` has
-no pyrefly counterpart and stays on basedpyright (so the manifest carries both until it is dropped),
-scaffoldapy, the CI workflow, a typed fixture to remove the 67 `MockContext` suppressions, and the
-language-server settings. Items 1 to 6 below are the design as built, with `typecheck.py` as the
-seeding step instead of `configs.pull` writing the file (it is repo-owned).
+Built: the shipped `pyrefly-base.toml` and its test suite; `typecheck.adopt` (pins the floor and
+`python-platform = "linux"`) and `typecheck.check-config` (floor, platform, tests tier, include
+list); `quality.type_check` choosing the checker by the repo's config; `configs.check_include`
+reading `project-includes`; `configs.pull` writing LF bytes. repo-tasks itself runs pyrefly with
+three suppressions, all `missing-override-decorator` on a 3.11 floor. Mock assertions need none
+since invoke-stubs 0.4.1.
+
+Next, in this order:
+
+1. Tag `v0.9.0`, when the user says so.
+2. `power-user-linux-setup`, held until everything works here (user, 2026-12-13: "update only after
+   everything works in repo tasks"). Its branch `try-pyrefly` is local and passes both checkers by
+   hand; its gate still runs basedpyright on `v0.8.0`. Its Windows modules use early returns, which
+   pyrefly does not narrow: see `contributing/type-checking.md`.
+3. scaffoldapy's template and the consumer CI runs.
+
+Not built: Ruff additions (item 7; recheck each against the final profile, which already covers some
+of them), a `verify-types` counterpart (basedpyright stays in the manifest for it), language-server
+settings. Items 1 to 6 below are the design as built, with `typecheck.py` as the seeding step
+instead of `configs.pull` writing the file (it is repo-owned).
 
 ## Design for pyrefly (the recommended path)
 
