@@ -80,7 +80,7 @@ def seed_text(root: Path = _CWD) -> str:
     lines += [
         "",
         "# pyrefly checks one platform per run and defaults to the machine's own, so a laptop and CI could",
-        "# disagree. This is CI's. It understands ` `if sys.platform == 'win32':` ` but not an early return.",
+        "# disagree. This is CI's. It understands `if sys.platform == 'win32':` but not an early return.",
         'python-platform = "linux"',
     ]
     lines += [
@@ -167,7 +167,7 @@ def adopt(c: Context):
     next_steps(
         "inv quality.type-check          # now runs pyrefly; read what it reports before suppressing anything",
         "pyrefly suppress                # adds a `# pyrefly: ignore[kind]` at each remaining site",
-        "delete the `# pyright: ignore` comments pyrefly does not read, then drop basedpyright from dev",
+        "keep `# pyright: ignore` comments while an editor still runs basedpyright; pyrefly does not read them",
     )
 
 
