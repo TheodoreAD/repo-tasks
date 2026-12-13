@@ -208,7 +208,7 @@ def list_versions(c: Context, project: str | None = None, index: str | None = No
         except (json.JSONDecodeError, urllib.error.URLError):
             found = _html_versions(_get(url), normalized)
     except _NotFoundError:
-        found = []
+        found: list[str] = []
 
     if not found:
         print(f"[dist.list_versions] no releases found for {name!r} at {base}")

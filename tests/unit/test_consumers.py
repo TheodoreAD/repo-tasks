@@ -296,7 +296,9 @@ def test_a_bootstrap_pinned_ahead_is_said_without_being_counted(tmp_cwd, monkeyp
 
 
 def test_versions_compare_numerically_not_as_text():
+    # pyrefly: ignore[missing-attribute]
     assert consumers._pin_finding("pinned", "0.10.0", "0.9.0").behind is False  # pyright: ignore[reportOptionalMemberAccess]
+    # pyrefly: ignore[missing-attribute]
     assert consumers._pin_finding("pinned", "0.9.0", "0.10.0").behind is True  # pyright: ignore[reportOptionalMemberAccess]
     assert consumers._pin_finding("pinned", "0.9.0", "0.9.0") is None
 

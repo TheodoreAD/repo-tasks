@@ -282,6 +282,7 @@ def test_check_isolated_installs_the_declared_closure_from_the_lock(tmp_cwd, mon
     monkeypatch.setattr(dist, "discover_python_projects", _workspace("pkg-api"))
     c = MockContext(run=_isolated_runs(**{"pkg-api": Result(exited=0)}))
     dist.check_isolated.body(c)
+    # pyrefly: ignore[missing-attribute]
     first = c.run.call_args_list[0].args[0]  # pyright: ignore[reportAttributeAccessIssue]
     assert first.startswith("uv export --package pkg-api --frozen --no-dev --no-editable ")
 

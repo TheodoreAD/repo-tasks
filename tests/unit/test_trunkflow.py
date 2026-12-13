@@ -43,6 +43,7 @@ def _ctx(*, branch="main", dirty=False, behind="0", ahead="0"):
 def test_cut_bumps_and_tags_straight_to_a_final_version():
     c = _ctx()
     trunkflow.cut.body(c)
+    # pyrefly: ignore[missing-attribute]
     calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     bump = next(cmd for cmd in calls if cmd.startswith("bump-my-version"))
     assert bump.startswith("bump-my-version bump minor --config-file ")
@@ -57,6 +58,7 @@ def test_cut_pushes_nothing_by_default():
     """The tag push is the release gate, so it is never a side effect of asking for a bump."""
     c = _ctx()
     trunkflow.cut.body(c)
+    # pyrefly: ignore[missing-attribute]
     calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert not [cmd for cmd in calls if cmd.startswith("git push")]
 
@@ -64,6 +66,7 @@ def test_cut_pushes_nothing_by_default():
 def test_cut_pushes_both_when_asked():
     c = _ctx()
     trunkflow.cut.body(c, push=True)
+    # pyrefly: ignore[missing-attribute]
     calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert calls[-2:] == ["git push origin main", "git push origin v0.2.0"]
 
@@ -91,6 +94,7 @@ def test_cut_proceeds_when_ahead_of_the_remote():
     """Being ahead is the normal case — those commits are what the release contains."""
     c = _ctx(ahead="2")
     trunkflow.cut.body(c)
+    # pyrefly: ignore[missing-attribute]
     calls = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert any(cmd.startswith("bump-my-version") for cmd in calls)
 
@@ -110,4 +114,5 @@ def test_cut_takes_a_named_branch():
         repeat=True,
     )
     trunkflow.cut.body(c, branch="trunk", push=True)
+    # pyrefly: ignore[missing-attribute]
     assert "git push origin trunk" in [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]

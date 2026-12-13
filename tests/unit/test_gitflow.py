@@ -88,6 +88,7 @@ def test_feature_finish_pr_mode_opens_a_pr_against_develop(capsys):
         }
     )
     gitflow.feature_finish.body(c, name="foo")
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git push -u origin feature/foo",), {"echo": True}),
         (
@@ -170,6 +171,7 @@ def test_start_refuses_a_base_that_is_behind_origin():
     c = _start_context(behind="3")
     with pytest.raises(ValueError, match=re.escape("develop is 3 commit(s) behind origin/develop")):
         gitflow.release_start.body(c, bump="minor")
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert "git fetch origin develop" in call_strings
     assert not any(s.startswith("git checkout -b") for s in call_strings)
@@ -178,6 +180,7 @@ def test_start_refuses_a_base_that_is_behind_origin():
 def test_start_goes_on_from_a_base_that_is_current():
     c = _start_context(behind="0")
     gitflow.release_start.body(c, bump="minor")
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert call_strings.index("git rev-list --count develop..origin/develop") < call_strings.index(
         "git checkout -b release/0.2.0"
@@ -189,6 +192,7 @@ def test_start_says_what_it_could_not_check_when_the_fetch_fails(capsys):
     c = _start_context(behind="0", fetch_ok=False)
     gitflow.release_start.body(c, bump="minor")
     assert "could not fetch origin/develop" in capsys.readouterr().out
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert "git rev-list --count develop..origin/develop" not in call_strings
     assert "git checkout -b release/0.2.0" in call_strings
@@ -218,6 +222,7 @@ def test_release_candidate_bumps_rc_tags_and_pushes(monkeypatch, capsys):
     )
     gitflow.release_candidate.body(c)
     assert bumps == [("rc", True)]
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert call_strings == [
         "git rev-parse --abbrev-ref HEAD",
@@ -270,6 +275,7 @@ def test_start_raises_before_branching_when_the_versions_tag_already_exists():
     )
     with pytest.raises(ValueError, match=re.escape("v0.2.0 already exists")):
         gitflow.release_start.body(c, bump="minor")
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert not any(s.startswith("git checkout -b") for s in call_strings)
 
@@ -288,6 +294,7 @@ def test_release_finish_pr_mode_opens_a_pr_against_main(capsys):
         }
     )
     gitflow.release_finish.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git push -u origin release/0.2.0",), {"echo": True}),
         (
@@ -308,6 +315,7 @@ def test_hotfix_finish_pr_mode_opens_a_pr_against_main():
         }
     )
     gitflow.hotfix_finish.body(c)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git push -u origin hotfix/0.1.1",), {"echo": True}),
         (
@@ -349,6 +357,7 @@ def test_release_finish_local_drops_the_rc_before_merging(monkeypatch):
     monkeypatch.setattr(gitflow, "bump_version", lambda c, part, group=None, tag=True, rc=True: bumps.append(part))
     gitflow.release_finish.body(c, local=True)
     assert bumps == ["final"]
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1][0][0] == "git checkout main"  # pyright: ignore[reportAttributeAccessIssue]
 
 
@@ -387,6 +396,7 @@ def _local_finish_context(current_branch, open_release_branch=None):
 def test_release_finish_local_merges_tags_and_deletes():
     c = _local_finish_context("release/0.2.0")
     gitflow.release_finish.body(c, local=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git checkout main",), {"echo": True}),
         (("git merge --no-ff release/0.2.0",), {"echo": True}),
@@ -395,6 +405,7 @@ def test_release_finish_local_merges_tags_and_deletes():
         (("git merge --no-ff release/0.2.0",), {"echo": True}),
         (("git branch -d release/0.2.0",), {"echo": True}),
     ]
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert FOR_EACH_REF not in call_strings  # release never checks for another open release branch
 
@@ -402,6 +413,7 @@ def test_release_finish_local_merges_tags_and_deletes():
 def test_release_finish_local_pushes_when_requested():
     c = _local_finish_context("release/0.2.0")
     gitflow.release_finish.body(c, local=True, push=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-2:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git push origin main develop",), {"echo": True}),
         (("git push origin v0.2.0",), {"echo": True}),
@@ -411,6 +423,7 @@ def test_release_finish_local_pushes_when_requested():
 def test_hotfix_finish_local_merges_into_develop_when_no_release_is_open():
     c = _local_finish_context("hotfix/0.1.1")
     gitflow.hotfix_finish.body(c, local=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git checkout main",), {"echo": True}),
         (("git merge --no-ff hotfix/0.1.1",), {"echo": True}),
@@ -427,6 +440,7 @@ def test_hotfix_finish_local_redirects_into_an_open_release_branch():
     need to be merged into that release branch, instead of develop'."""
     c = _local_finish_context("hotfix/0.1.1", open_release_branch="release/0.2.0")
     gitflow.hotfix_finish.body(c, local=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git checkout main",), {"echo": True}),
         (("git merge --no-ff hotfix/0.1.1",), {"echo": True}),
@@ -490,6 +504,7 @@ def _finalize_context(current_branch, tag, open_release_branch=None, still_on_or
 def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch(capsys):
     c = _finalize_context("release/0.2.0", "v0.2.0")
     gitflow.release_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert call_strings == [
         "git rev-parse --abbrev-ref HEAD",
@@ -517,6 +532,7 @@ def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch
 def test_finalize_skips_the_remote_delete_when_github_already_removed_the_branch():
     c = _finalize_context("release/0.2.0", "v0.2.0", still_on_origin=False)
     gitflow.release_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert call_strings[-2:] == ["git branch -D release/0.2.0", "git ls-remote --heads origin release/0.2.0"]
 
@@ -524,6 +540,7 @@ def test_finalize_skips_the_remote_delete_when_github_already_removed_the_branch
 def test_hotfix_finalize_targets_develop_when_no_release_is_open():
     c = _finalize_context("hotfix/0.1.1", "v0.1.1")
     gitflow.hotfix_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert LS_REMOTE_RELEASES in call_strings
     assert any(s.startswith("gh pr create --base develop") for s in call_strings)
@@ -532,6 +549,7 @@ def test_hotfix_finalize_targets_develop_when_no_release_is_open():
 def test_hotfix_finalize_redirects_into_an_open_release_branch():
     c = _finalize_context("hotfix/0.1.1", "v0.1.1", open_release_branch="release/0.2.0")
     gitflow.hotfix_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert any(s.startswith("gh pr create --base release/0.2.0") for s in call_strings)
 
@@ -543,6 +561,7 @@ def test_hotfix_finalize_ignores_release_branches_left_in_the_clone():
     read in PR mode — `_finalize_context` does not even answer the local query."""
     c = _finalize_context("hotfix/0.1.1", "v0.1.1")
     gitflow.hotfix_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert FOR_EACH_REF not in call_strings
 
@@ -567,6 +586,7 @@ def test_finalize_refuses_an_unmerged_pr_before_touching_main(state):
     c = MockContext(run={**_rev_parse("release/0.2.0"), **_pr_state("release/0.2.0", state)})
     with pytest.raises(ValueError, match="not merged yet"):
         gitflow.release_finalize.body(c)
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert not any(s.startswith("git ") and s != "git rev-parse --abbrev-ref HEAD" for s in call_strings)
 
@@ -633,6 +653,7 @@ def test_support_hotfix_finish_local_merges_tags_and_deletes():
         }
     )
     gitflow.support_hotfix_finish.body(c, support="1.4.x", local=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[1:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git checkout support/1.4.x",), {"echo": True}),
         ((f"git merge --no-ff {branch}",), {"echo": True}),
@@ -654,6 +675,7 @@ def test_support_hotfix_finish_local_pushes_when_requested():
         }
     )
     gitflow.support_hotfix_finish.body(c, support="1.4.x", local=True, push=True)
+    # pyrefly: ignore[missing-attribute]
     assert c.run.call_args_list[-2:] == [  # pyright: ignore[reportAttributeAccessIssue]
         (("git push origin support/1.4.x",), {"echo": True}),
         (("git push origin v0.1.1",), {"echo": True}),
@@ -675,6 +697,7 @@ def test_support_hotfix_finalize_tags_the_support_branch_with_no_second_pr():
         }
     )
     gitflow.support_hotfix_finalize.body(c, support="1.4.x")
+    # pyrefly: ignore[missing-attribute]
     call_strings = [call[0][0] for call in c.run.call_args_list]  # pyright: ignore[reportAttributeAccessIssue]
     assert call_strings == [
         "git rev-parse --abbrev-ref HEAD",

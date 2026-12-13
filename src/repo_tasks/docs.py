@@ -12,7 +12,7 @@ import unicodedata
 from collections.abc import Callable
 from difflib import get_close_matches
 from pathlib import Path
-from typing import cast
+from typing import ClassVar, cast
 
 from invoke import Collection, Context, Exit, Task, task
 
@@ -275,7 +275,7 @@ class _Root:
     lint error (PLC0415). Registration inverts it — `__init__` hands the finished object over on the
     line after it exists, which is also the only line that knows every module went in."""
 
-    collection: Collection | None = None
+    collection: ClassVar[Collection | None] = None
 
 
 def register_root(collection: Collection) -> None:

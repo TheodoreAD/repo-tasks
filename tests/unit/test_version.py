@@ -67,6 +67,7 @@ def test_bump_passes_the_root_lock_only_when_it_exists(c, tmp_cwd, monkeypatch):
         seen["lock_path"] = lock_path
         return original_config(project, charts, tag, lock_path=lock_path)
 
+    # pyrefly: ignore[unused-variable]
     original_config = version._bumpversion_config
     monkeypatch.setattr(version, "_bumpversion_config", _capture)
     monkeypatch.setattr(version, "discover_helm_charts", lambda c: [])
@@ -94,6 +95,7 @@ def test_bump_includes_only_charts_sharing_the_bumped_group(c, monkeypatch):
         seen["charts"] = charts
         return original_config(project, charts, tag, lock_path=lock_path)
 
+    # pyrefly: ignore[unused-variable]
     original_config = version._bumpversion_config
     monkeypatch.setattr(version, "_bumpversion_config", _capture)
     version.bump.body(c, part="minor")
@@ -313,6 +315,7 @@ def test_set_dev_rewrites_every_file_in_the_group_without_committing(tmp_cwd, mo
     # The clean-tree check and nothing else: no bump-my-version, no commit. Asserted as the whole
     # call list rather than as "not called", which stopped being true when the check moved onto
     # `c.run` and would otherwise have been weakened to nothing.
+    # pyrefly: ignore[missing-attribute]
     assert [call[0][0] for call in c.run.call_args_list] == [_GIT_STATUS]  # pyright: ignore[reportAttributeAccessIssue]
     assert "git restore pyproject.toml uv.lock chart/Chart.yaml chart/Chart.yaml" in capsys.readouterr().out
 

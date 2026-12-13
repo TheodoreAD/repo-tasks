@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from invoke import MockContext
+from invoke import Context, MockContext
 from pytest_socket import disable_socket, enable_socket
 
 from repo_tasks import projects, version
@@ -150,7 +150,7 @@ def pinned_version(monkeypatch: pytest.MonkeyPatch) -> str:
     real = version._resolve_project
 
     def pinned(c: object, group: str | None) -> projects.PythonProject:
-        project = real(c, group)  # pyright: ignore[reportArgumentType]
+        project = real(cast(Context, c), group)
         return replace(project, version=PINNED_VERSION) if project.version == _REAL_VERSION else project
 
     monkeypatch.setattr(version, "_resolve_project", pinned)

@@ -68,6 +68,7 @@ def test_install_wheel_default(c):
 def test_install_wheel_explicit_path():
     c = MockContext(run=Result())
     venv.install_wheel.body(c, wheel="dist/repo_tasks-0.1.0-py3-none-any.whl")
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
         "uv pip install --no-deps dist/repo_tasks-0.1.0-py3-none-any.whl", echo=True
     )

@@ -40,6 +40,7 @@ def _run(
 def test_status_builds_the_gh_command_with_branch_and_limit():
     c = _listing(_run())
     ci.status.body(c, branch="develop", limit=3)
+    # pyrefly: ignore[missing-attribute]
     c.run.assert_called_once_with(  # pyright: ignore[reportAttributeAccessIssue]
         f"gh run list --branch develop --limit 3 --json {ci._FIELDS}",
         echo=True,
@@ -137,6 +138,7 @@ def test_status_asks_gh_for_uncoloured_json_wherever_it_parses_json():
     ci.status.body(c)
     envs = {
         call.args[0]: call.kwargs.get("env")
+        # pyrefly: ignore[missing-attribute]
         for call in c.run.call_args_list  # pyright: ignore[reportAttributeAccessIssue]
     }
     assert envs[f"gh run list --branch main --limit 10 --json {ci._FIELDS}"] == {"CLICOLOR_FORCE": "0"}

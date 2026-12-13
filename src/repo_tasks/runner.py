@@ -136,6 +136,7 @@ class ReportingLocal(Local):
     # No `@typing.override`: it lands in 3.12 and this package's floor is 3.11 (pyrightconfig.json,
     # pyproject's requires-python), so the decorator would not import on the oldest interpreter the
     # gate type-checks against.
+    # pyrefly: ignore[missing-override-decorator]
     def run(self, command: str, **kwargs: object) -> Result:  # pyright: ignore[reportImplicitOverride]
         # Raw kwargs, before invoke folds them into config defaults: membership is the signal, and
         # `hide=False` has to stay distinguishable from an absent `hide`.
