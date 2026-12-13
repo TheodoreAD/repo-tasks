@@ -567,7 +567,6 @@ then current.
 | `pytest-subprocess`                    | 1.6.0, 2026-05-10, 23 KB           | Mocking real subprocess calls — relevant to the integration tier, where `MockContext` deliberately does not reach.                                                                                                                                                                                        |
 | `pytest-datadir`, `pytest-regressions` | 1.8.0 / 2.11.0, 6/25 KB            | Fixture-file management, for a repo whose tests grow fixture-heavy.                                                                                                                                                                                                                                       |
 | `pytest-recording`                     | 0.13.4, 2025-05-08, 13 KB          | VCR-style record/replay. Recording needs network, so it belongs to the integration tier only, never near the offline gate.                                                                                                                                                                                |
-| `pytest-xdist`                         | 3.8.0, 2025-07-01, 45 KB           | Parallelism. Measurably inert (nothing without `-n`), so it _qualifies_ for the manifest — held back only because this repo's unit tier is about a second and no consumer has reported a slow one. Revisit on evidence.                                                                                   |
 | `pytest-mock`                          | 3.15.1, 2025-09-16, 10 KB          | The most-installed pytest plugin there is, and it covers no concern this family has: tests use `monkeypatch` and `MockContext` already. Popularity is a tiebreaker, not a reason.                                                                                                                         |
 
 **Rejected, with the reason**, so a later session does not re-litigate a settled no:
@@ -592,6 +591,20 @@ then current.
 line each, no behaviour change — a weaker violation than a progress bar, and neither is rejected on
 that ground alone.
 
+### `pytest-xdist`: the unit tier runs in parallel where a repo asks
+
+[DECISION: **opt-in, by developing with the plugin** (the user, 2026-11-29: opt-in). `test.unit`
+adds `-n auto --dist worksteal` when `projects.locked_dev_packages` holds `pytest-xdist`; a repo
+that does not declare it runs serially, as before. The plugin is not in `repo-tasks-quality`, which
+would make every consumer parallel. Only the unit tier: the others share a cluster, a registry or a
+daemon, and a bare `pytest` stays serial for one test or readable output. Rejected: `addopts` in the
+shipped `pytest.ini`, which would reach every tier.]
+
+The evidence that was being waited for, from one consumer on a 20-core machine: its gate took 390 to
+530 s serially on Windows and 94 s under xdist, the cost being process start-up; the same suite ran
+in 25 s serially on Linux. `--dist worksteal` took 81 s where `loadfile` took 307 s, one very large
+test file landing on one worker.
+
 ### `anyio_mode`: the one line the shipped `pytest.ini` derives per consumer
 
 A consumer with async tests needs `anyio_mode = auto`, and `pytest.ini` is the only place it can go:
@@ -603,7 +616,8 @@ arrives through `bump-my-version -> httpx2 -> anyio`, so it is in the lock where
 project dependency and absent where it is a global `uv tool`.
 
 [DECISION: **derived, not shipped to everyone and not preserved as a per-repo append.** Settled
-2026-08-30. `configs.pull` emits the line only when the consumer's lock resolves AnyIO, and
+2026-08-30. `configs.pull` emits the line only when the consumer's lock installs AnyIO for
+development (`projects.locked_dev_packages`: not merely resolves it behind an unsynced extra), and
 `configs.diff` applies the same derivation before comparing. That keeps a pulled file fully
 determined by the canonical copy plus declared facts about the consumer, so "why does this repo's
 config differ" keeps one answer. The distinction the append framing missed is **derivation**
