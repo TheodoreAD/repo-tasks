@@ -181,8 +181,12 @@ merged into that release branch, instead of develop."_ Both modes implement this
 refs/heads/release/*`, and a raise if more than one release branch is open, since
 that is ambiguous and this repo's model assumes at most one release in flight.
 
-The `for-each-ref` format string must stay single-quoted (`'%(refname:short)'`). Unquoted, the bare
-parentheses break the shell that `c.run` invokes through — a real bug found in a dry run.
+The `for-each-ref` format string must stay **double**-quoted (`"%(refname:short)"`). Unquoted, the
+bare parentheses break the shell that `c.run` invokes through — a real bug found in a dry run. It
+was single-quoted until 2026-12-13, which bash reads as a string and cmd.exe does not: the quotes
+stayed in every name (`'main'`), so `release.push-tag` refused a tag that really was on main. Double
+quotes are inert in bash (`%` and `(` are not special there) and are stripped by cmd.exe; measured
+on both.
 
 ## Known bad states and how to get out
 

@@ -100,7 +100,7 @@ def test_create_refuses_to_publish_over_an_existing_release():
         release.create.body(c, tag=TAG)
 
 
-CONTAINS = f"git branch --contains refs/tags/{TAG} --format='%(refname:short)'"
+CONTAINS = f'git branch --contains refs/tags/{TAG} --format="%(refname:short)"'
 
 
 def _push_ctx(*, local=0, on_remote=1, contains="main"):

@@ -63,7 +63,7 @@ def _require_tag_on_branch(c: Context, tag: str, branch: str) -> None:
     though it were the release, and a tag naming a commit nobody chose is the one release state that
     cannot be cleanly undone once anything has fetched it.
     """
-    contains = c.run(f"git branch --contains refs/tags/{tag} --format='%(refname:short)'", hide=True, warn=True)
+    contains = c.run(f'git branch --contains refs/tags/{tag} --format="%(refname:short)"', hide=True, warn=True)
     if branch not in contains.stdout.split():
         raise ValueError(
             f"tag {tag} does not point at a commit on {branch} — it names something else, "

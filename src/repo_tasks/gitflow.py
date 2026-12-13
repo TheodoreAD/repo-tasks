@@ -51,7 +51,7 @@ def _open_release_branch(c: Context, remote: bool = False) -> str | None:
         refs = c.run("git ls-remote --heads origin 'refs/heads/release/*'", hide=True).stdout.splitlines()
         names = [line.split()[1].removeprefix("refs/heads/") for line in refs if line.strip()]
     else:
-        names = c.run("git for-each-ref --format='%(refname:short)' refs/heads/release/*", hide=True).stdout.split()
+        names = c.run('git for-each-ref --format="%(refname:short)" refs/heads/release/*', hide=True).stdout.split()
     if len(names) > 1:
         raise ValueError(
             f"multiple release/* branches exist ({names!r}) — finish or delete the extra one before retrying"

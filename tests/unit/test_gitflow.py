@@ -13,7 +13,7 @@ from invoke import MockContext, Result
 
 from repo_tasks import gitflow
 
-FOR_EACH_REF = "git for-each-ref --format='%(refname:short)' refs/heads/release/*"
+FOR_EACH_REF = 'git for-each-ref --format="%(refname:short)" refs/heads/release/*'
 LS_REMOTE_RELEASES = "git ls-remote --heads origin 'refs/heads/release/*'"
 PR_URL = "https://github.com/example/repo/pull/42"
 SHA = "0" * 40
