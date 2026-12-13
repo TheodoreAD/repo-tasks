@@ -481,6 +481,19 @@ def test_a_consumer_file_that_only_extends_the_base_inherits_the_profile(tmp_pat
     assert _check(root).kinds("src/m.py") == {"unused-import"}
 
 
+def test_an_import_of_the_global_repo_tasks_tool_is_not_reported(tmp_path: Path):
+    # `--skip-interpreter-query` leaves no site-packages, so neither module can be found, and only
+    # the profile's list silences the first.
+    imports = 'from repo_tasks import ns\nimport repo_tasks.runner\n\n__all__ = ["ns", "repo_tasks"]\n'
+    project = _project(
+        tmp_path,
+        {"src/pkg/tasks.py": imports, "src/pkg/other.py": 'import no_such_module\n__all__ = ["no_such_module"]\n'},
+    )
+    result = _check(project, "--skip-interpreter-query", "--python-version", "3.12")
+    assert result.kinds("src/pkg/tasks.py") == set(), result.output
+    assert result.kinds("src/pkg/other.py") == {"missing-import"}, result.output
+
+
 def test_a_warning_fails_the_run(tmp_path: Path):
     """`implicit-any-type-argument` is a warning in the profile, and `min-severity` is what turns that into exit 1."""
     root = _project(tmp_path, {"src/m.py": "def f(x: list) -> None:\n    pass\n"})
