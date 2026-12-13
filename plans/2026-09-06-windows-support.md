@@ -102,6 +102,9 @@ answered.]
 [NEEDS CLARIFICATION: Windows now runs repo-tasks' own release flow (2026-11-26). Does that count as
 the consumer this direction was waiting for, or does the deferral stand with an updated reason?]
 
+- Two consumers should work on Windows, at low priority: "hekate and ingesta should work on windows,
+  but it's not a priority." The user, 2026-12-13. Each has a filed plan.
+
 Leave it. Revisit if a Windows consumer ever appears, and start from §"What actually breaks", which
 is a real list rather than a guess — but re-measure the wheel table first, since it is the half that
 moves.
