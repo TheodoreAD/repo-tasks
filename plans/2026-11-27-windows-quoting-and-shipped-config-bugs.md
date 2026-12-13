@@ -17,14 +17,14 @@ yet reproduced by a session working in repo-tasks.
 
 ### Windows quoting bug in `release.push-tag`
 
-[DECISION: fixed 2026-12-13 with double quotes at both sites (`release.py`, `gitflow.py`), measured on
-cmd.exe and through `git for-each-ref`: single quotes keep the quote characters in every ref name
+[DECISION: fixed 2026-12-13 with double quotes at both sites (`release.py`, `gitflow.py`), measured
+on cmd.exe and through `git for-each-ref`: single quotes keep the quote characters in every ref name
 there, double quotes are stripped by cmd.exe and inert in bash. The tests that pin the strings and
-`contributing/release-flow.md` changed with it. The 29 Windows-only unit failures mentioned below are
-also resolved: 24 were backslash paths spelled into commands, messages and a generated TOML file
-(`version.bump` could not parse its own config on Windows), five need a POSIX shell or an exec bit and
-are skipped on win32. `inv quality.check` is green on Windows. Still open from this plan: the four
-shipped-config bugs below.]
+`contributing/release-flow.md` changed with it. The 29 Windows-only unit failures mentioned below
+are also resolved: 24 were backslash paths spelled into commands, messages and a generated TOML file
+(`version.bump` could not parse its own config on Windows), five need a POSIX shell or an exec bit
+and are skipped on win32. `inv quality.check` is green on Windows. Still open from this plan: the
+four shipped-config bugs below.]
 
 `src/repo_tasks/release.py:66`, `_require_tag_on_branch`: on Windows, cmd.exe keeps the single
 quotes in `--format='%(refname:short)'`, so the guard refuses a tag that really is on main. Still

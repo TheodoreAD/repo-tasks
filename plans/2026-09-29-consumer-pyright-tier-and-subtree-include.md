@@ -36,6 +36,22 @@ Measured 2026-09-29, `basedpyright --outputjson skills` under agent-skills' pull
 measurement and the user's decision are in agent-skills'
 `plans/2026-09-13-repo-tasks-consumer-sweep.md`, section "What v0.5.0 adds".
 
+## Update 2026-12-13: pyrefly answers both questions natively
+
+[DECISION: under pyrefly neither question needs a repo-tasks mechanism. The consumer owns
+`pyrefly.toml`, so a per-tree rule tier is a `[[sub-config]]` in that file and a sub-tree is a glob
+in it, with nothing derived or drift-checked. `typecheck.check-config` already guards the one trap
+(a consumer `[[sub-config]]` replaces the shipped list, so it must restate `tests/**`). Measured on
+a scratch clone of agent-skills with `typecheck.adopt` and pyrefly 1.5.3: with `skills*` added to
+`project-includes`, 740 findings (581 `explicit-any`); with a `skills/**` sub-config setting the
+`Any` family to `ignore` and the tests tier restated, 109, of which the remaining kinds are real:
+`missing-import` (20, the snippets' uninstalled packages), `unnecessary-type-conversion`,
+`bad-argument-type`, `missing-override-decorator`. basedpyright's figure for the same tree was 1,202
+errors and 931 warnings, which is why it was left unchecked. Leaving the snippets out stays an
+`[pyright] unchecked`-style waiver or a `project-excludes` entry in the consumer's file. The
+question therefore closes when agent-skills moves to pyrefly, with no work in this repo beyond the
+migration plan `plans/2026-12-13-type-checker-integration-in-repo-tasks.md`.]
+
 ## Open questions
 
 [NEEDS CLARIFICATION: the shape of the tier. One option is a derived line like `include`: a
