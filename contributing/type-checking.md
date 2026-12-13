@@ -31,6 +31,15 @@ for a repo that has not moved. What differs for pyrefly:
   `tests/unit/test_pyrefly_profile.py` (unused functions and classes, import cycles, property type
   mismatch, `sys.platform` narrowing, untyped installed libraries), so the release that closes one
   turns the test red. `verify-types` has no counterpart and stays on basedpyright.
+- **Platform-specific code goes inside a positive guard.** pyrefly checks one platform per run, and
+  `typecheck.adopt` pins `python-platform = "linux"` so a Windows laptop and Linux CI answer alike.
+  `if sys.platform == "win32":` with the `winreg` or `windll` use inside it is understood. An early
+  `return` or `raise` on `!=`, an `assert`, and the `else` after an early return are not (measured
+  on 1.5.3 and 1.6.0-dev.4), and each reports `missing-attribute`. A module that is Windows-only
+  throughout can instead carry `# pyrefly: ignore-errors[missing-attribute]` at its top.
+- **Asserting on invoke's `MockContext` needs no suppression** from invoke-stubs 0.4.1, which types
+  `run` and `sudo` as the `Mock` they are at runtime. Under basedpyright the upgrade reports every
+  `# pyright: ignore` written for the old shape as unnecessary; delete them.
 
 ## Strictness is tiered by what the code is, not relaxed globally
 

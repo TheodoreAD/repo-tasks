@@ -14,7 +14,11 @@ _BASE = "# shipped\n"
 def _adopted(root: Path, floor: str | None = None, extra: str = "") -> None:
     """A repo that has adopted pyrefly: the shipped base beside its own `pyrefly.toml`."""
     (root / typecheck.PYREFLY_BASE).write_text(_BASE, encoding="utf-8")
-    lines = [f'extends = "{typecheck.PYREFLY_BASE}"', 'project-includes = ["src*", "tests*"]']
+    lines = [
+        f'extends = "{typecheck.PYREFLY_BASE}"',
+        'project-includes = ["src*", "tests*"]',
+        'python-platform = "linux"',
+    ]
     if floor is not None:
         lines.append(f'python-version = "{floor}"')
     (root / typecheck.PYREFLY_CONFIG).write_text("\n".join(lines) + "\n" + extra, encoding="utf-8")
@@ -77,6 +81,19 @@ def test_a_repo_with_no_requires_python_is_not_held_to_a_floor(tmp_cwd, write_py
     write_pyproject(tmp_cwd, version=None)
     _adopted(tmp_cwd, floor=None)
     assert typecheck.config_problems() == []
+
+
+def test_the_seed_checks_for_cis_platform_not_the_machines(tmp_cwd):
+    assert 'python-platform = "linux"' in typecheck.seed_text()
+
+
+def test_a_config_that_names_no_platform_is_reported(tmp_cwd):
+    # Measured: a suppression needed for one platform is an unused-ignore error on the other.
+    _adopted(tmp_cwd)
+    path = tmp_cwd / "pyrefly.toml"
+    path.write_text(path.read_text(encoding="utf-8").replace('python-platform = "linux"\n', ""), encoding="utf-8")
+    (problem,) = typecheck.config_problems()
+    assert "no `python-platform`" in problem
 
 
 def test_a_missing_base_is_reported(tmp_cwd):

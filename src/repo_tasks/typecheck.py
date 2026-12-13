@@ -79,6 +79,12 @@ def seed_text(root: Path = _CWD) -> str:
         ]
     lines += [
         "",
+        "# pyrefly checks one platform per run and defaults to the machine's own, so a laptop and CI could",
+        "# disagree. This is CI's. It understands ` `if sys.platform == 'win32':` ` but not an early return.",
+        'python-platform = "linux"',
+    ]
+    lines += [
+        "",
         "# A kind lowered for this repo only, with the reason. A warning that is structural rather than a",
         "# defect is better suppressed at its one site (`# pyrefly: ignore[kind]`) than lowered here.",
         "# [errors]",
@@ -116,6 +122,11 @@ def config_problems(root: Path = _CWD) -> list[str]:
         shown = "no `python-version`" if declared is None else f"python-version = {declared!r}"
         problems.append(
             f'requires-python says {floor} but {PYREFLY_CONFIG} has {shown}: set `python-version = "{floor}"`'
+        )
+    if "python-platform" not in config:
+        problems.append(
+            "it declares no `python-platform`, so each machine checks for its own and a laptop and CI can disagree: "
+            'set `python-platform = "linux"`'
         )
     sub_configs = cast(list[dict[str, object]], config.get("sub-config", []))
     if sub_configs and not any(sub.get("matches") == _TESTS_TIER for sub in sub_configs):

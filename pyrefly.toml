@@ -11,6 +11,10 @@ project-includes = ["src*", "tests*", "tasks*"]
 # when the two disagree rather than checking against whichever interpreter it finds.
 python-version = "3.11"
 
+# pyrefly checks one platform per run and defaults to the machine's own, so a laptop and CI could
+# disagree. This is CI's. It understands `if sys.platform == 'win32':` but not an early return.
+python-platform = "linux"
+
 # A kind lowered for this repo only, with the reason. A warning that is structural rather than a
 # defect is better suppressed at its one site (`# pyrefly: ignore[kind]`) than lowered here.
 # [errors]
