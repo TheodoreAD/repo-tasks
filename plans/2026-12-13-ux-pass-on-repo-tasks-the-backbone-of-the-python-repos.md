@@ -92,30 +92,15 @@ itself as a whole."
   CLARIFICATION: invoke has no grouping. Options: a short `inv`-with-no-args screen that names the
   daily tasks and the namespace list, a README table generated from the same source `docs.generate`
   already renders, or both. Which?]
-- **The "running from outside this project" warning repeats on every gate step.** It is printed once
-  per tool (`ruff`, `basedpyright`, `dprint`, ...) in a repo with no dev group, each with the same
-  three next steps. It could print once per run, naming every tool it saw.
-- **Adopting pyrefly is three manual steps** (`configs.pull`, `typecheck.adopt`, `pyrefly suppress`)
-  and the next-steps block names them. It is a candidate for one task, `typecheck.migrate`, that
-  runs all three and reports the counts. Six consumers have now done it by hand; what recurred is in
-  `contributing/type-checking.md`, "Moving an existing repo".
-- **`configs.pull` silently drops what a repo added to a shipped file.** agent-skills lost its own
-  `behaviour` marker from `pytest.ini`, its opt-in tier then failed to collect, and the gate did not
-  notice. The pull prints "pulled" either way; it could show what it is about to remove.
-- **pyrefly uses the interpreter on `PATH`, not the repo's `.venv`.** In a clone without an
-  activated venv it reports `missing-import` for every dependency. Measured on a scratch clone of
-  agent-skills before `uv sync`. `quality.type-check` could pass `--python-interpreter` from the
-  venv the repo-tasks shim resolves, or say so when imports fail wholesale.
-- **`inv deps.lock --package a --package b` fails with "No idea what 'b' is!".** `check-currency`
-  lists one command per package, and there is no way to take several at once. An iterable flag would
-  do.
-- **Every Windows-only gap found so far was a platform assumption in a test or a string.** Worth one
-  Windows CI job for the unit tier, so the next one is found by CI and not by a person. See
-  `plans/2026-09-06-windows-support.md`, whose premise "no machine in this family runs Windows" no
-  longer holds. The worst case so far passed: until `v0.9.1` five file checks in the gate matched no
-  files on Windows and it reported success. A check that finds nothing to run on should say so.
 - **`quality.verify-types` has no pyrefly counterpart**, so a pyrefly repo still needs basedpyright
   installed for it. Either drop the task or keep basedpyright in the dev group for it alone.
+- **`inv <task> --help` runs the task with `--help` as its first argument.**
+  `inv version.bump --help` raised "unknown version part '--help'". Help is `inv --help <task>`.
+
+Fixed 2026-12-13: tools not found by the global `inv`, the repeated outside-the-project warning, the
+message for a project with no `.venv`, `configs.pull` dropping a repo's lines silently, several
+`deps.lock --package`, checks that ran on nothing without saying so, Windows quoting, the parallel
+unit tier for a repo that develops with xdist, and a Windows job in this repo's CI.
 
 ## Open questions
 
