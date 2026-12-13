@@ -11,7 +11,14 @@ import re
 import pytest
 from invoke import MockContext, Result
 
-from repo_tasks import gitflow
+from repo_tasks import gitflow, shell
+
+
+@pytest.fixture(autouse=True)
+def posix_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The expected commands below are bash's. `test_shell.py` covers what each shell really reads."""
+    monkeypatch.setattr(shell, "WINDOWS", False)
+
 
 FOR_EACH_REF = 'git for-each-ref --format="%(refname:short)" refs/heads/release/*'
 LS_REMOTE_RELEASES = 'git ls-remote --heads origin "refs/heads/release/*"'
@@ -31,7 +38,7 @@ def _rev_parse(branch):
 def _gh_pr_command(base, head, title, body):
     """The exact command `_open_pr` builds.
 
-    Single quotes, spelled out here rather than produced by calling `shlex.quote` — a helper that
+    Single quotes, spelled out here rather than produced by calling `shell.quote` — a helper that
     quoted the same way the code does would pass whatever the code did, including going back to the
     double quotes that let a title's backticks run.
     """

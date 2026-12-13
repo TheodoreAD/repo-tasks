@@ -26,13 +26,12 @@ reason — a reader on `master` should not have to translate.
 Every command that stops short of "the whole flow is done" — a PR was opened, a guard clause
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
-import shlex
-
 from invoke import Context, task
 
 from .nextsteps import next_steps
 from .projects import current_branch, develop_branch, trunk_branch
 from .requirements import GH, NETWORK, requires
+from .shell import quote, text_option
 from .version import Version, bump_version, current_version, next_version
 
 
@@ -62,18 +61,16 @@ def _open_release_branch(c: Context, remote: bool = False) -> str | None:
 def _open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
     """Open the PR, quoting the two arguments that carry prose.
 
-    `shlex.quote` rather than the `"{title}"` this used to interpolate into: every other argument
+    `shell.quote` rather than the `"{title}"` this used to interpolate into: every other argument
     this module builds is a branch name or a version it computed itself, but a title and a body are
     text, and a double-quoted shell string runs what backticks and `$(...)` enclose. A feature named
     after a ticket is enough to reach it — `--name 'fix $(hostname)'` substituted before git ever
     saw it. Nothing here is a privilege boundary (the caller could type the command themselves), so
     this is about a command that does what it says rather than about defence."""
-    quoted = shlex.quote(branch)
+    quoted = quote(branch)
     c.run(f"git push -u origin {quoted}", echo=True)
-    result = c.run(
-        f"gh pr create --base {base} --head {quoted} --title {shlex.quote(title)} --body {shlex.quote(body)}",
-        echo=True,
-    )
+    with text_option("--body", "--body-file", body) as body_option:
+        result = c.run(f"gh pr create --base {base} --head {quoted} --title {quote(title)} {body_option}", echo=True)
     return result.stdout.strip()
 
 
@@ -116,7 +113,7 @@ def feature_start(c: Context, name: str):
     # Quoted because `name` is the one argument in this module that is free text from the caller:
     # a space in it made `git checkout -b feature/add login develop` read `login` as the start
     # point, which fails with a message about a ref rather than about the name.
-    c.run(f"git checkout -b {shlex.quote(f'feature/{name}')} {develop_branch()}", echo=True)
+    c.run(f"git checkout -b {quote(f'feature/{name}')} {develop_branch()}", echo=True)
     next_steps(f"When ready: inv gitflow.feature-finish --name={name}")
 
 
@@ -127,7 +124,7 @@ def feature_finish(c: Context, name: str, local: bool = False):
     directly — a protected develop branch rejects a direct push. --local keeps the old
     direct-merge-and-delete behavior, for a single-person repo or fast local testing."""
     branch = f"feature/{name}"
-    quoted = shlex.quote(branch)  # same reason as feature_start: `name` is free text
+    quoted = quote(branch)  # same reason as feature_start: `name` is free text
     develop = develop_branch()
     if local:
         c.run(f"git checkout {develop}", echo=True)

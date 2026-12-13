@@ -5,7 +5,14 @@ its pass, since the guards are most of what this module is."""
 import pytest
 from invoke import MockContext, Result
 
-from repo_tasks import release
+from repo_tasks import release, shell
+
+
+@pytest.fixture(autouse=True)
+def posix_shell(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The expected commands below are bash's. `test_shell.py` covers what each shell really reads."""
+    monkeypatch.setattr(shell, "WINDOWS", False)
+
 
 TAG = "v0.2.0"
 
