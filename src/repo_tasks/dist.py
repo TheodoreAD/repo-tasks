@@ -6,7 +6,6 @@ installed, so this module has no interaction with venv.py's --no-editable/CI-mod
 import http.client
 import json
 import re
-import shlex
 import shutil
 import tempfile
 import urllib.error
@@ -19,6 +18,7 @@ from invoke import Collection, Context, Exit, task
 from .nextsteps import next_steps
 from .projects import PythonProject, discover_python_projects
 from .requirements import NETWORK, requires
+from .venv import venv_bin
 from .version import Version, set_dev
 
 _DIST_DIR = Path("dist")
@@ -250,8 +250,14 @@ def _isolated_import(c: Context, project: PythonProject, workdir: str) -> tuple[
         hide=True,
     )
     c.run(f"uv venv --no-project --quiet {venv}", hide=True)
-    c.run(f"uv pip install --quiet --python {venv}/bin/python -r {reqs}", hide=True)
-    result = c.run(f"{venv}/bin/python -c {shlex.quote(_IMPORT_DISTRIBUTION)} {project.name}", hide=True, warn=True)
+    c.run(f"uv pip install --quiet --python {venv} -r {reqs}", hide=True)
+    # A file rather than `-c`: cmd.exe cannot pass a multi-line argument. In a folder of its own,
+    # since a script's folder leads `sys.path` and `workdir` holds a folder named after the project.
+    probe = Path(workdir) / "probe" / "import_distribution.py"
+    probe.parent.mkdir(exist_ok=True)
+    _ = probe.write_text(_IMPORT_DISTRIBUTION, encoding="utf-8", newline="\n")
+    python = venv_bin(Path(venv)) / "python"
+    result = c.run(f'"{python}" "{probe}" {project.name}', hide=True, warn=True)
     if result.ok:
         return True, f"imports alone ({result.stdout.strip()})"
     if result.exited == _NOT_A_PACKAGE:

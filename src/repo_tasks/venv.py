@@ -5,6 +5,7 @@ own default of silently rewriting it."""
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 from invoke import Context, Exit, task
@@ -17,6 +18,43 @@ _VENV_DIR = Path(".venv")
 _PYTHON_VERSION_FILE = Path(".python-version")
 
 _PYTHON_HELP = "Build .venv against this Python (e.g. 3.11), replacing it if it is on another version"
+
+
+def venv_bin(venv: Path) -> Path:
+    """Where a venv keeps its executables: `Scripts` on Windows, `bin` everywhere else."""
+    return venv / ("Scripts" if sys.platform == "win32" else "bin")
+
+
+def _project_dirs(start: Path) -> list[Path]:
+    """`start` and its parents up to the repository root, or `start` alone outside a repository, so
+    the search never reaches a `.venv` in a home directory."""
+    for index, directory in enumerate((start, *start.parents)):
+        if (directory / ".git").exists():
+            return [start, *start.parents][: index + 1]
+    return [start]
+
+
+def expose_project_venv(start: Path | None = None) -> Path | None:
+    """Put the project's `.venv` on this process's `PATH` and `VIRTUAL_ENV`, and return it, when
+    nothing has activated it yet. Returns None when there is no venv or it is already active.
+
+    The global `inv` runs a configs-only consumer, whose venv has the gate's tools but no invoke,
+    so nothing had put it on `PATH`: every tool was "not found" with the venv fully synced. Fixed
+    here rather than in a shell shim, so it holds however `inv` was started (decided 2026-11-29)."""
+    for directory in _project_dirs((start or Path.cwd()).resolve()):
+        venv = directory / ".venv"
+        if (venv / "pyvenv.cfg").is_file():
+            break
+    else:
+        return None
+    bin_dir = str(venv_bin(venv))
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    active = os.environ.get("VIRTUAL_ENV")
+    if active and Path(active).resolve() == venv and bin_dir in entries:
+        return None
+    os.environ["PATH"] = os.pathsep.join([bin_dir, *(entry for entry in entries if entry != bin_dir)])
+    os.environ["VIRTUAL_ENV"] = str(venv)
+    return venv
 
 
 def _venv_python() -> str | None:
@@ -100,7 +138,7 @@ def sync(
     if no_install_project:
         cmd += " --no-install-project"
     c.run(cmd, echo=True)
-    _register_github_path(_VENV_DIR / "bin")
+    _register_github_path(venv_bin(_VENV_DIR))
 
 
 @task(pre=[sync])

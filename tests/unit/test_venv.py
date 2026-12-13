@@ -1,6 +1,9 @@
 """Tests for repo_tasks.venv: asserts the exact command string each task builds via invoke's
 MockContext, plus `delete`'s real filesystem exists-check/rmtree behavior against tmp_path."""
 
+import os
+from pathlib import Path
+
 import pytest
 from invoke import Exit, MockContext, Result
 
@@ -83,7 +86,7 @@ def test_sync_registers_venv_bin_on_github_path_when_set(c, tmp_cwd, monkeypatch
     github_path_file.touch()
     monkeypatch.setenv("GITHUB_PATH", str(github_path_file))
     venv.sync.body(c)
-    assert github_path_file.read_text(encoding="utf-8") == f"{(tmp_cwd / '.venv' / 'bin').resolve()}\n"
+    assert github_path_file.read_text(encoding="utf-8") == f"{venv.venv_bin(tmp_cwd / '.venv').resolve()}\n"
 
 
 def test_sync_python_names_the_interpreter(c):
@@ -231,3 +234,33 @@ def test_check_ignores_an_absent_python_version_file(c, tmp_cwd, capsys):
     _venv_on(tmp_cwd, "3.11.15")
     venv.check.body(c)
     assert ".python-version" not in capsys.readouterr().out
+
+
+def _project(root: Path) -> Path:
+    (root / ".git").mkdir(parents=True)
+    (root / ".venv").mkdir()
+    _ = (root / ".venv" / "pyvenv.cfg").write_text("version_info = 3.14\n", encoding="utf-8")
+    return root / ".venv"
+
+
+def test_expose_project_venv_puts_an_unactivated_venv_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_venv = _project(tmp_path / "repo")
+    (tmp_path / "repo" / "sub").mkdir()
+    monkeypatch.setenv("PATH", "elsewhere")
+    monkeypatch.delenv("VIRTUAL_ENV", raising=False)
+
+    assert venv.expose_project_venv(tmp_path / "repo" / "sub") == project_venv.resolve()
+
+    assert os.environ["PATH"].split(os.pathsep) == [str(venv.venv_bin(project_venv.resolve())), "elsewhere"]
+    assert os.environ["VIRTUAL_ENV"] == str(project_venv.resolve())
+    # Once active it is left alone, so `uv run inv` and direnv see no change.
+    assert venv.expose_project_venv(tmp_path / "repo") is None
+
+
+def test_expose_project_venv_stops_at_the_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ = _project(tmp_path)  # a venv above the repository, as a home directory's would be
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    monkeypatch.setenv("PATH", "elsewhere")
+
+    assert venv.expose_project_venv(tmp_path / "repo") is None
+    assert os.environ["PATH"] == "elsewhere"

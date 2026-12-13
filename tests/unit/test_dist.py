@@ -239,7 +239,7 @@ def _isolated_runs(**imports: Result) -> dict[object, Result]:
     }
     for name, result in imports.items():
         # `.*` first: MockContext tries each key with `match`, which anchors at the start.
-        runs[re.compile(rf".*/bin/python -c .* {re.escape(name)}$", re.DOTALL)] = result
+        runs[re.compile(rf'.*python" ".*import_distribution\.py" {re.escape(name)}$')] = result
     return runs
 
 

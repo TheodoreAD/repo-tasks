@@ -31,6 +31,10 @@ from . import (
 from . import deps as deps_module
 from . import venv as venv_module
 
+# Before any task runs, so every `shutil.which` and `c.run` sees the project's own tools whichever
+# `inv` was started. A no-op where the venv is already active.
+_ = venv_module.expose_project_venv()
+
 # Unnested, unlike every other module below — the one command anything outside this package
 # should ever need to depend on by name (see configure.py). Mirrors power-user-linux-setup's own
 # `namespace = Collection(setup.setup, ...)` pattern for its single top-level entrypoint. Passed
