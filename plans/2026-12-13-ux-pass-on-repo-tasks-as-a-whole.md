@@ -69,3 +69,8 @@ also the machine tools `power-user-linux-setup` installs? This plan assumes the 
 1. One pass over `inv -l` and the README task table, using the daily-loop list above.
 2. Collapse the repeated outside-the-project warning.
 3. Add the Windows unit job.
+
+## Migrated to
+
+Merged 2026-12-13 into `plans/2026-12-13-ux-pass-on-repo-tasks-the-backbone-of-the-python-repos.md`:
+the open findings, the user's words and both open questions. The fixed defects are in their commits.

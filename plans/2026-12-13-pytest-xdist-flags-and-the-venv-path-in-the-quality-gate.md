@@ -58,3 +58,11 @@ to be used in `agent-skills`; this is the part that belongs here.
 ## Progress
 
 - 2026-12-13: filed with the measurements. Nothing built here.
+
+## Migrated to
+
+- The xdist flags and measurement:
+  `plans/2026-11-29-pytest-xdist-for-a-consumer-with-a-slow-gate.md`.
+- The `PATH` fault:
+  `plans/2026-11-29-gate-tools-not-found-when-the-global-inv-runs-outside-an-active-venv.md`.
+- Test selection from the diff: the cheap-gate question in the UX plan.

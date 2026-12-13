@@ -81,7 +81,49 @@ section "Why `pyrightconfig.json` is copied, not `extends`-ed" (a spike on 2026-
   happens on `configs.pull` when a consumer's override conflicts with a canonical change, and
   consumers' views of all this, which is the user's "play nice with other repos".
 
+The user, 2026-12-13: "we need repo tasks to have awesome ux for all the tools it installs, and
+itself as a whole."
+
+## Findings from the pyrefly adoption
+
+- **`inv -l` is one flat list of 233 lines** across about twenty namespaces, with each task's
+  summary cut at the first wrapped line. A newcomer cannot tell which five commands matter. The
+  daily ones are `quality.precommit`, `quality.check`, `test.unit` and `configs.pull`. [NEEDS
+  CLARIFICATION: invoke has no grouping. Options: a short `inv`-with-no-args screen that names the
+  daily tasks and the namespace list, a README table generated from the same source `docs.generate`
+  already renders, or both. Which?]
+- **The "running from outside this project" warning repeats on every gate step.** It is printed once
+  per tool (`ruff`, `basedpyright`, `dprint`, ...) in a repo with no dev group, each with the same
+  three next steps. It could print once per run, naming every tool it saw.
+- **Adopting pyrefly is three manual steps** (`configs.pull`, `typecheck.adopt`, `pyrefly suppress`)
+  and the next-steps block names them. It is a candidate for one task, `typecheck.migrate`, that
+  runs all three and reports the counts. Six consumers have now done it by hand; what recurred is in
+  `contributing/type-checking.md`, "Moving an existing repo".
+- **`configs.pull` silently drops what a repo added to a shipped file.** agent-skills lost its own
+  `behaviour` marker from `pytest.ini`, its opt-in tier then failed to collect, and the gate did not
+  notice. The pull prints "pulled" either way; it could show what it is about to remove.
+- **pyrefly uses the interpreter on `PATH`, not the repo's `.venv`.** In a clone without an
+  activated venv it reports `missing-import` for every dependency. Measured on a scratch clone of
+  agent-skills before `uv sync`. `quality.type-check` could pass `--python-interpreter` from the
+  venv the repo-tasks shim resolves, or say so when imports fail wholesale.
+- **`inv deps.lock --package a --package b` fails with "No idea what 'b' is!".** `check-currency`
+  lists one command per package, and there is no way to take several at once. An iterable flag would
+  do.
+- **Every Windows-only gap found so far was a platform assumption in a test or a string.** Worth one
+  Windows CI job for the unit tier, so the next one is found by CI and not by a person. See
+  `plans/2026-09-06-windows-support.md`, whose premise "no machine in this family runs Windows" no
+  longer holds. The worst case so far passed: until `v0.9.1` five file checks in the gate matched no
+  files on Windows and it reported success. A check that finds nothing to run on should say so.
+- **`quality.verify-types` has no pyrefly counterpart**, so a pyrefly repo still needs basedpyright
+  installed for it. Either drop the task or keep basedpyright in the dev group for it alone.
+
 ## Open questions
+
+[DECISION: the pass covers **daily use** first, per the user 2026-12-13: "daily use". The first-run
+walkthrough in a fresh generated repo is a later, separate look.]
+
+[NEEDS CLARIFICATION: "all the tools it installs" — the quality tools in `repo-tasks-quality`, or
+also the machine tools `power-user-linux-setup` installs? This plan assumes the first.]
 
 - [NEEDS CLARIFICATION: what does "the backbone" promise? Recommended wording to test the pass
   against: _one command per job, the same names in every repo, a message that is true and names the
