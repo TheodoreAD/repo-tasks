@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-29
+status: landed
+updated: 2026-12-13
 source_repo: personal/agent-skills
 source_session: 4c7ce63f-99c4-4230-9f5b-a78644ce587a.jsonl
 source_moment: 2026-11-29 # the first `inv quality.precommit` of the session, right after `absorb --apply`
@@ -88,3 +88,12 @@ that have the shim.
   venv-aware lookup) is still wanted for the configs-only consumers that keep the global tool,
   `scaffoldapy` and `ingesta`; the decision to do it in repo-tasks only stands. A question for the
   user: should those two also move to repo mode, which removes the need?
+
+## Migrated to
+
+- The fix and why it lives in repo-tasks rather than the shell shim: `expose_project_venv` in
+  `src/repo_tasks/venv.py`.
+- Whether `scaffoldapy` and `ingesta` move to repo mode: the "one mode or two" question in the UX
+  plan.
+- Not migrated: the two-case `require_tool` message it proposed. With the venv on `PATH` the
+  present-but-unfound case no longer arises.

@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-13
 ---
 
@@ -41,3 +41,20 @@ cleared.
 - Whether a dead-code tool or a missing-stubs check joins the gate.
 
 ## Progress
+
+- Done: the installed skill, the absorbed and merged plans, the `repo-tasks` defects, the Ruff
+  rules, a Windows unit job, and release `v0.10.0` (steps 1 to 3, and the release half of 4).
+- Done: all six consumers on `v0.10.0` and green, `scaffoldapy` included. `hekate`'s `tilt ci` and
+  integration tier passed on Linux (132 tests). `agent-skills` type-checks `skills/*/scripts`.
+  `scaffoldapy` checks out on Windows. The no-CI rule is in the global instructions and deployed.
+- Differs from the plan: xdist is on in the unit tier only, not in `pytest.ini`'s `addopts`, and the
+  plugin did not join the manifest. Of the Ruff rules listed, only five were added: pyrefly already
+  reports what the rest would.
+
+## Migrated to
+
+- Each step's result is in the code, docs and commits of the repo it changed.
+- What waits on the user: the UX plan (its four questions), `2026-12-13-pyrefly-follow-ups.md`
+  (dropping basedpyright, the dead-code tool), `2026-09-06-windows-support.md` (declaring the
+  platform), and `scaffoldapy`'s filed plan about CI in generated private repos.
+- Not migrated: the step order.

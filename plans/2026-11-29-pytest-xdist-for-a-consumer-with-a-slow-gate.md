@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-29
+status: landed
+updated: 2026-12-13
 source_repo: personal/agent-skills
 source_session: 4c7ce63f-99c4-4230-9f5b-a78644ce587a.jsonl
 source_moment: 2026-11-29 # "Profile the test suite", the run that printed "1571 passed, 20 skipped in 94.46s"
@@ -71,3 +71,10 @@ consumer is the departure the least-surprise rule says to make opt-in.
   them into `addopts` only for a consumer whose lock resolves `pytest-xdist` (the same derivation
   the canonical `pytest.ini` already does for the AnyIO key), and run a single test with `-n 0`. Not
   built in repo-tasks yet.
+
+## Migrated to
+
+- The decision, the measurements and the rejected alternatives: `contributing/test-tiers.md`,
+  "`pytest-xdist`: the unit tier runs in parallel where a repo asks".
+- Not migrated: adding the plugin to `repo-tasks-quality` (rejected there), and the memo of
+  read-only git answers, which belongs to agent-skills and was rejected on its own numbers.

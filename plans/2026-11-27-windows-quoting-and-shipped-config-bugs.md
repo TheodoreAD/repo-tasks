@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-11-27
+status: landed
+updated: 2026-12-13
 source_repo: personal/nexus
 source_session: 34294f1e-3eff-4138-9e6f-91db7335af4d.jsonl
 source_moment: 2026-11-27
@@ -94,3 +94,11 @@ design idea from the ataraxia measurement: `configs.pull` writes the shipped bas
 `extends`) with a repo layer on top, and pytest extras come from a `[pytest]` table in
 `repo-tasks.toml`. The type checker needs none of it since the move to pyrefly, whose config the
 consumer owns and which extends the shipped base.
+
+## Migrated to
+
+- The quoting fix and the cmd.exe rules: `src/repo_tasks/shell.py` and its tests.
+- AnyIO behind an extra: `contributing/test-tiers.md`, `anyio_mode`.
+- Shadowed `pyproject.toml` tables: `configs.pull` now names them.
+- Config layering, the `banned-api` and `extraPaths` traps, and onboarding ataraxia: the UX plan,
+  "Config layering".

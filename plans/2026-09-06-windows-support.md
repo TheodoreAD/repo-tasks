@@ -16,12 +16,10 @@ something nobody got to.
 **The user's call, 2026-09-06: worth writing down, not worth doing.** No machine in this family runs
 Windows, and every consumer is a personal repo on this one Linux workstation.
 
-**That premise no longer holds.** v0.8.0 was cut from a native Windows checkout on 2026-11-26, and
-two things broke there that the source reading below did not predict: `release.push-tag`'s guard
-(the cmd.exe quoting bug in
-[`2026-11-27-windows-quoting-and-shipped-config-bugs.md`](2026-11-27-windows-quoting-and-shipped-config-bugs.md)),
-and 29 unit tests, mostly from Windows paths. The deferral below still stands, but it rests on a
-reason that is gone.
+**That premise no longer holds.** Releases have been cut from a native Windows checkout since
+2026-11-26. The Windows defects found since (command quoting, file listings that matched nothing,
+the venv lookup) are fixed, and `ci.yml` has had a Windows unit job since 2026-12-13. Declaring the
+platform in `pyproject.toml` is what is left, with the question under "Recommended direction".
 
 ## The surprise: the dependencies are not the blocker
 

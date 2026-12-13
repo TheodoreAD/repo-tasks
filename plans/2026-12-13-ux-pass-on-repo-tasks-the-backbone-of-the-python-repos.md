@@ -124,12 +124,24 @@ also the machine tools `power-user-linux-setup` installs? This plan assumes the 
   `configs.pull` from `repo-tasks.toml` where it does not (pyright, pytest). Candidates for the
   merge input: a section per config in `repo-tasks.toml` (as `extra-include` already is), or an
   `overrides/` folder of fragments. Recommended: **sections in `repo-tasks.toml`**, one place,
-  validated, and `configs.pull` shows the diff of what it will change before it writes. Open inside
-  that: the xdist flags need pytest `addopts`, which does not layer, so they are the first real
-  case.]
+  validated, and `configs.pull` shows the diff of what it will change before it writes.]
 - [NEEDS CLARIFICATION: what is the cheap gate? `quality.related` in the game repo is the model.
   Recommended: a generic `test.related` and `quality.related` in repo-tasks (an import-graph
   selector plus a heavy list), so every repo gets them, not a second copy in each.]
+
+### Config layering, carried from the Windows quoting and shipped-config plan
+
+The design idea, from measuring a consumer (ataraxia, not yet onboarded) on 2026-11-27:
+`configs.pull` writes the shipped base files to `.repo-tasks/`, and root configs inherit from them
+(ruff `extend`, basedpyright `extends`, dprint `extends`) with a repo layer on top; pytest extras
+come from a `[pytest]` table in `repo-tasks.toml`. The type checker needs none of it since pyrefly,
+whose config the consumer owns. Two measured traps it has to respect: ruff's `extend` replaces the
+parent's `banned-api` table instead of merging it, and the shipped basedpyright `extraPaths: ["."]`
+switches off its `src` lookup, so a src-layout app without `py.typed` gets missing-stub warnings for
+its own package.
+
+[DEFERRED: whether ataraxia is onboarded partially (dev dependency plus the venv, deps and ci tasks)
+or only after this redesign.]
 
 ## Recommended direction
 
@@ -139,13 +151,13 @@ A pass, in this order, each step its own commit and its own measured result:
    with no knowledge of the internals and write down each point where the output is wrong, missing,
    noisy or slow. Time every task. The faults above are the first rows of that table, not all of it.
 2. **Messages.** Every error is true, names its cause and gives the one next step; a message that
-   has been wrong twice gets a test for the case. The first is the PATH message (the venv-aware
-   lookup decided 2026-11-29).
+   has been wrong twice gets a test for the case. The PATH message is done: a global `inv` finds the
+   project's venv since 0.10.0.
 3. **Modes.** Decide one mode or two. If two, `inv` says which it is in and what that changes, in
    `inv --list`'s header or a `doctor` task that checks the whole setup (venv, shim, tools, lock,
    configs) and prints what to run.
-4. **Overrides.** Design and build the per-consumer override of a shipped config, then use it for
-   the xdist flags (`-n auto --dist worksteal`, opt-in).
+4. **Overrides.** Design and build the per-consumer override of a shipped config, then move a real
+   consumer need onto it.
 5. **Speed.** Port the related-tests selection, the heavy list and the shared capacity ledger from
    the game repo into repo-tasks, with that repo's own suite as the proof of fidelity.
 6. **Output.** One line per step on success, the failing test first on failure (also under xdist),
@@ -157,12 +169,10 @@ A pass, in this order, each step its own commit and its own measured result:
    `hatch` scripts and `pre-commit` handle mode, overrides and selection, and the CLI guidelines
    (clig.dev). Into the research library; prior art only.
 
-**Related plans, each keeping its own fault until this pass carves it:** gate tools not found
-outside an active venv (2026-11-29), pytest-xdist for a consumer with a slow gate (2026-11-29),
-dev-group drift in the gate (2026-09-06), per-step log files (2026-09-08), a skill for running
-repo-tasks (2026-09-29), the invoke and repo-tasks tool conflict (2026-08-23), Windows support
-(2026-09-06) and Windows quoting and shipped-config bugs (2026-11-27), and the consumer sweep
-(2026-09-13).
+**Related plans, each keeping its own fault until this pass carves it:** dev-group drift in the gate
+(2026-09-06), per-step log files (2026-09-08), a skill for running repo-tasks (2026-09-29), the
+invoke and repo-tasks tool conflict (2026-08-23), Windows support (2026-09-06), and the consumer
+sweep (2026-09-13).
 
 ## Progress
 
