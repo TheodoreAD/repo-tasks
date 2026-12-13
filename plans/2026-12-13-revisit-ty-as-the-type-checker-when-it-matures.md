@@ -48,6 +48,13 @@ projects, the monorepo workspace). Reopen the decision only when the first three
   during the migration, so a ty trial after it starts from pyrefly's suppressions; keep the
   scratch-copy approach (`ty check --add-ignore` on a copy) so the trial never touches a consumer.]
 
+## Evidence scripts
+
+The probes that produced the comparison are kept beside this plan in
+`plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures/probes.zip`, with a README saying
+what each does and what was left out. They are zipped because the gate's `ruff check .` covers every
+file and they are scratch code not written to pass it. They are deleted with this plan.
+
 ## What to do when a condition holds
 
 1. `library.py update` the ty, ruff, pyrefly and typing clones. Record the new versions.
