@@ -225,8 +225,9 @@ and 8 deliberate misuses (wrong attribute, wrong assignment, wrong arguments).
 - **ty**: config in `pyproject.toml` `[tool.ty]` or `ty.toml`, one rule table, per-path
   `[[tool.ty.overrides]]` with `include`/`exclude` (this covers "tests looser than source"), a
   `baseline` in preview, `--python` for the interpreter, and uv-workspace awareness. A `src.exclude`
-  replaces the default excludes (the defaults are listed in the docs) rather than extending them, so
-  it has the same "no additive exclude" shape as pyright. Severities are `ignore|warn|error` only.
+  **adds to** the default excludes (measured: with `exclude = ["gen"]`, `dist/` stayed excluded),
+  which is the additive exclude pyright lacks (pyright#10795). Severities are `ignore|warn|error`
+  only.
 - **pyrefly**: `pyrefly.toml` or `[tool.pyrefly]`, presets (`basic`, `default`, `strict`, `legacy`),
   per-path `[[sub-config]]` including a per-path preset (1.5.0), `--extend-project-excludes` (1.5.0,
   additive), `baseline`, `pyrefly init` migrating a mypy or pyright config, and `pyrefly infer` to
@@ -234,9 +235,9 @@ and 8 deliberate misuses (wrong attribute, wrong assignment, wrong arguments).
 - **basedpyright**: unchanged baseline: `pyrightconfig.json`, `executionEnvironments`, mature
   baseline, the only one of the four with a per-rule severity ladder that this family already tuned.
 - **Licence**: ty, pyrefly and basedpyright are all MIT (ty's source lives in ruff's MIT tree).
-- **Not measured**: the language server (step 3), editor behaviour, peak memory, a monorepo with
-  several `pyproject.toml` files, and the 10M-line `ataraxia` tree, whose layout was not inspected,
-  so the large-repo claim above rests on agent-skills at 86k lines.
+- **Not measured**: editor behaviour in a real editor, peak memory, and the 10M-line `ataraxia`
+  tree, whose layout was not inspected, so the large-repo claim above rests on agent-skills at 86k
+  lines. The language server and a uv monorepo were measured later; see the sections below.
 
 ### Inheritance and override, the repo-tasks tension (measured 2026-12-13)
 
@@ -295,21 +296,190 @@ are in):
   carrying the family profile could additionally be deployed to dev machines through the
   machine-setup repos, for editors only.
 
+### Rule coverage matrix (measured with snippets, 2026-12-13)
+
+One violating and one clean snippet per rule, each basedpyright rule confirmed as the only error
+first. ruff 0.17.7 with `--select ALL --preview`. pyrefly's installed 1.5.3 lacks several error
+kinds its newer docs and the clone describe (`property-type-mismatch`, `import-cycle`,
+`ignore-without-code`, `redundant-type-check`, `untyped-import-no-stubs`), which therefore could not
+be measured.
+
+| **basedpyright rule**                                   | **ty**                                                            | **pyrefly 1.5.3**                             | **Ruff**                         |
+| ------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------- | -------------------------------- |
+| **reportAny**                                           | -                                                                 | `explicit-any-use` (`all` or explicit)        | -                                |
+| **reportUnreachable**                                   | `redundant-condition-strict` (dead `elif` only)                   | `unreachable` (after `return` only)           | -                                |
+| **reportIgnoreCommentWithoutRule**                      | `blanket-ignore-comment` (bare `# ty: ignore` only)               | none in 1.5.3                                 | PGH003 (`# type:`, `# pyright:`) |
+| **reportUnnecessaryTypeIgnoreComment**                  | `unused-ignore-comment`, `unused-type-ignore-comment` (warn)      | `unused-ignore`, `unused-type-ignore`         | RUF100 (noqa only)               |
+| **reportUnusedImport / Variable**                       | -                                                                 | `unused-import`, `unused-variable` (explicit) | F401, F841                       |
+| **reportUnusedFunction / Class**                        | -                                                                 | -                                             | **-**                            |
+| **reportUnusedCoroutine**                               | `unused-coroutine`                                                | `unused-coroutine`                            | -                                |
+| **reportUnnecessaryIsInstance / Comparison / Contains** | `redundant-condition-strict` (inside `if` only)                   | `incompatible-comparison` (`==` only)         | -                                |
+| **reportUnnecessaryCast**                               | `redundant-cast`                                                  | `redundant-cast`                              | -                                |
+| **reportMatchNotExhaustive**                            | - (tracked, ty#1060)                                              | `non-exhaustive-match`                        | -                                |
+| **reportRedeclaration**                                 | -                                                                 | `redefinition` (variables only)               | F811                             |
+| **reportPropertyTypeMismatch**                          | - (tracked, ty#3633)                                              | none in 1.5.3                                 | -                                |
+| **reportImportCycles**                                  | - (tracked, ty#3647)                                              | none in 1.5.3                                 | -                                |
+| **reportMissingTypeArgument**                           | `missing-type-argument`                                           | `implicit-any-type-argument` (strict)         | -                                |
+| **reportImplicitOverride**                              | `missing-override-decorator`                                      | `missing-override-decorator` (strict)         | -                                |
+| **reportMissingParameterType / UnknownParameterType**   | -                                                                 | `implicit-any-parameter` (strict)             | ANN001, ANN002, ANN003           |
+| **reportUnknownVariable / Member / ArgumentType**       | -                                                                 | partial, did not fire on `list[Unknown]`      | -                                |
+| **reportPrivateUsage**                                  | -                                                                 | `protected-access`                            | SLF001                           |
+| **reportMissingTypeStubs**                              | - (tracked, ty#3638)                                              | none (see imports below)                      | -                                |
+| **reportDeprecated**                                    | `deprecated`                                                      | `deprecated`                                  | -                                |
+| **reportIncompatibleMethod / VariableOverride**         | `incompatible-method-override`, `incompatible-attribute-override` | `bad-override`                                | -                                |
+| **reportOptionalMemberAccess**                          | `missing-union-attribute`                                         | `missing-attribute`                           | -                                |
+| **reportPossiblyUnbound**                               | `possibly-unresolved-reference` (off by default)                  | `unbound-name`                                | -                                |
+| **reportTypedDictNotRequiredAccess**                    | - (tracked, ty#2810)                                              | `not-required-key-access`                     | -                                |
+| **reportUnusedExpression**                              | -                                                                 | -                                             | B015, B018                       |
+| **reportExplicitAny**                                   | -                                                                 | `explicit-any`                                | ANN401                           |
+
+- **Nobody else flags**: unused function and unused class, import cycles, property type mismatch,
+  the `reportUnknown*` family on partially-unknown values, and `reportMissingTypeStubs`. ty's own
+  migration table agrees and lists most as tracked issues.
+- **Only pyrefly covers**: `reportAny`, `reportMatchNotExhaustive`,
+  `reportTypedDictNotRequiredAccess`.
+- **Per-directory strictness works in all three** (tests relaxed, a real return-type bug still
+  reported there). basedpyright can relax any diagnostic rule per `executionEnvironments` root but
+  not `typeCheckingMode` or `failOnWarnings`; ty's `[[overrides]]` cover its rules, and it has no
+  Unknown, Any or untyped-parameter rules to relax; pyrefly's `[[sub-config]]` applies the first
+  matching one that sets `errors`, and cannot change the file list, environment or Python version.
+- **Warnings and exit codes**: basedpyright exits 0 on warnings in `standard` and 1 in `recommended`
+  or with `failOnWarnings`; **ty exits 1 on warnings by default** (`--exit-zero-on-warning` to
+  change it), which is the family's `failOnWarnings: true` for free; pyrefly exits 0 on warnings and
+  needs `--min-severity warn` to fail on them.
+- **Ignore comments are not portable.** Only a bare `# type: ignore` is honoured by all three. ty
+  does **not** honour a coded `# type: ignore[x]` (only `# type: ignore[ty:rule]`) and ignores
+  `# pyright: ignore`; pyrefly honours any `# type: ignore[...]` and, with `--permissive-ignores` or
+  `--enabled-ignores type,pyrefly,pyright,...`, `# pyright:` too, but never reports an unused
+  `# pyright:` comment; basedpyright ignores `# type: ignore` altogether unless
+  `enableTypeIgnoreComments` is set.
+
+### What Ruff must now cover, and what it no longer needs to (measured 2026-12-13)
+
+Source of the mapping: ty's own `docs/coming-from-mypy-or-pyright.md`, checked against runs. Ruff
+0.17.7 with `--isolated --preview`, on `src`/`tasks` and on `tests` separately, three repos.
+
+- **Already selected in the shipped `ruff.toml` and still needed, nothing to drop:** `F401` and
+  `F841` (ty and pyrefly's default have no unused import or variable rule), `F811`, `F403`, `F5xx`
+  and `F631`, `B006`/`B008`/`B015`/`B018`/`B025`, `PGH003` (bare `# type:` and `# pyright:` ignores;
+  ty's `blanket-ignore-comment` only covers bare `# ty:`), `RUF100`, and `F822`/`PLE0604`/`PLE0605`.
+- **Overlap that is harmless and not worth removing:** `F821` against ty's `unresolved-reference`,
+  `E9` against ty's `invalid-syntax`, and `F811` against pyrefly's `redefinition`. Ruff runs without
+  the environment, in milliseconds, so keeping it costs nothing and removing it saves nothing.
+- **Missing from the shipped config, to add if basedpyright leaves** (each is what ty's own doc says
+  covers the pyright rule that ty lacks): `ANN001`, `ANN002`, `ANN003` (parameter annotations, the
+  `reportMissingParameterType` family), `ANN401` (explicit `Any` in a signature, function
+  annotations only), `SLF001` (`reportPrivateUsage`), `N804`/`N805` (`reportSelfClsParameterName`),
+  `W605` (`reportInvalidStringEscapeSequence`), `PYI024` and `PYI033` (named tuple and type
+  comments; `PYI033` on `.py` needs preview). **Measured cost: 0 hits in `src`/`tasks` in all three
+  repos.** In `tests`, `ANN001` 1,055 / 815 / 1,884 and `SLF001` 185 / 339 / 168 (repo-tasks,
+  power-user-linux-setup, agent-skills), so a `per-file-ignores` for `tests/**` is the same tier
+  boundary as today's `executionEnvironments[root=tests]`.
+- **Not to add:** the whole `ANN` family. `ANN201`/`ANN202` (missing return annotation) is 89 + 1
+  hits in repo-tasks `src` alone and 114 + 2 in power-user-linux-setup `tasks`, because basedpyright
+  only ever required parameter annotations and inferred returns; adding it is a new policy, not a
+  replacement. Also not `ARG` (`reportUnusedParameter` is `hint` today) and not `ISC`
+  (`reportImplicitStringConcatenation` is off).
+- **Nobody covers once basedpyright is gone, and Ruff cannot:** unused class and function, import
+  cycles (ty#3647), property type mismatch (ty#3633), `reportMissingTypeStubs` (ty#3638, see below),
+  and the `reportUnknown*` family. With ty alone, `reportAny`, match exhaustiveness (ty#1060) and
+  not-required TypedDict access (ty#2810) join that list; pyrefly covers those three. Possible homes
+  for the gaps (an import-cycle or dead-code tool, a repo-tasks check) are not evaluated.
+
+### Third-party typing, wider probe and the levers (measured 2026-12-13)
+
+Fourteen cases in a scratch venv, each with correct use and deliberate misuse, with and without the
+`types-*` package. Cells are misuses caught out of the total.
+
+| **Case**                                                             | **basedpyright**        | **ty**          | **pyrefly**     | **mypy**    |
+| -------------------------------------------------------------------- | ----------------------- | --------------- | --------------- | ----------- |
+| **No types, no stubs anywhere** (`retrying`)                         | 2/4, warns              | 2/4, silent     | **4/4**, silent | 0/4, errors |
+| **No inline types, `types-*` exists, not bundled** (`humanfriendly`) | 2/4, warns              | 1/4, silent     | 1/4, silent     | 0/4, errors |
+| **Same, after installing `types-*`**                                 | 4/4                     | 4/4             | 4/4             | 4/4         |
+| **Typeshed stubs bundled** (`xmltodict`)                             | 4/4                     | **1/4**, silent | 4/4             | 0/4, errors |
+| **Module-level `__getattr__`** (`toolz`)                             | 1/4, warns              | 0/4, silent     | 1/4             | 0/4         |
+| **`py.typed`, partly annotated** (`pyfiglet`)                        | 5/5                     | 4/5             | 5/5             | 4/5         |
+| **`py.typed`, class `__getattr__`** (`tinydb`)                       | 2/4                     | 0/4             | 2/4             | 0/4         |
+| **Compiled, stubs in another package** (`lxml`)                      | 0/4, hints `lxml-stubs` | 0/4, error      | 0/4, **silent** | 0/4, hint   |
+| **Dynamic: `attrs`, `peewee`, `bs4`**                                | all caught              | all caught      | all caught      | all caught  |
+| **Dynamic: `pydantic` v2**                                           | 5/5                     | 3/5             | 3/5             | 5/5         |
+| **Dynamic: `sqlalchemy` 2.x**                                        | 3/4                     | 3/4             | 3/4             | 3/4         |
+
+- **ty does not infer return types from unannotated code in installed packages; it gives
+  `Unknown`.** basedpyright and pyrefly infer. That is the single cause of most of ty's gaps above.
+- **Missing versus untyped import diagnostics:**
+
+  | **Situation**                           | **basedpyright**                         | **ty**                   | **pyrefly**                          | **mypy**                |
+  | --------------------------------------- | ---------------------------------------- | ------------------------ | ------------------------------------ | ----------------------- |
+  | **Installed, untyped, no stubs**        | warning `reportMissingTypeStubs`         | **silent**               | **silent**                           | error `import-untyped`  |
+  | **Not installed**                       | error `reportMissingImports`             | error `import-not-found` | error `missing-import`               | error                   |
+  | **Stubs bundled, source not installed** | error `reportMissingModuleSource`        | same as not installed    | error `missing-source-for-stubs`     | `import-untyped` + hint |
+  | **Which `types-*` to install**          | names `<pkg>-stubs` for 3 hardcoded libs | never                    | only with a config file, full output | always, exact name      |
+
+- **Levers, per tool** (measured working config):
+
+  | **Want**                         | **basedpyright**                                   | **ty**                                                               | **pyrefly**                                     |
+  | -------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------- |
+  | **One library becomes `Any`**    | **none** (`allowedUntypedLibraries` only silences) | `[analysis] replace-imports-with-any = ["pkg", "x.**"]`              | `replace-untyped-imports-with-any = ["pkg"]`    |
+  | **Silence an unresolved import** | `reportMissingImports` per environment             | `allowed-unresolved-imports = [...]`                                 | `ignore-missing-imports = [...]`                |
+  | **Per directory**                | severity overrides only in `executionEnvironments` | `[[overrides]]` with `[overrides.analysis]`                          | `[[sub-config]]` with the same keys             |
+  | **Local stub**                   | `typings/<pkg>/` picked up automatically           | `environment.extra-paths = ["stubs"]` (`typings/` **not** picked up) | `search-path = ["stubs"]`, `typings/` picked up |
+  | **Inline suppression**           | `# pyright: ignore[rule]`                          | `# ty: ignore[rule]`, bare `# type: ignore`                          | `# pyrefly: ignore[rule]`, `# type: ignore[*]`  |
+
+- **Net for the third-party question:** pyrefly is the most forgiving (inference through untyped
+  code, bundled stubs, per-library Any), basedpyright the most informative about _why_ a type is
+  missing, ty the least tolerant: it needs the `types-*` list installed and says nothing when it
+  isn't. mypy is the only tool that always names the package to install.
+
+### A uv monorepo (measured 2026-12-13)
+
+A scratch workspace with three members (`requires-python` `>=3.11`, `>=3.13`, `>=3.14`), one shared
+`.venv` from `uv sync`, editable installs, a deliberate error in one member, and a 3.12-only and a
+3.14-only syntax sample in each.
+
+| **Question**                                         | **basedpyright**                                            | **ty**                                                                              | **pyrefly**                                                                                                         |
+| ---------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **From the root, no config**                         | all files, cross-member imports resolve                     | all files, cross-member imports resolve                                             | resolves, but preset `basic` hides everything                                                                       |
+| **From a member directory, no config**               | **fails** (no `./.venv`), works with `--pythonpath`         | **fails** (no walk-up), works with `--python`                                       | finds the root `.venv` by walking up                                                                                |
+| **Python version per member, one run**               | **yes**, `executionEnvironments` per member root            | **no**: root `requires-python` only (member versions only when run from the member) | **no**: `python-version` not allowed in a sub-config; only per-member configs via `pyrefly check <member> <member>` |
+| **Reads `requires-python`**                          | no                                                          | yes (root project only)                                                             | **no**                                                                                                              |
+| **Root config plus member config**                   | root config found from a member; member used when run there | nearest wins, **no merge**; root ignores member configs                             | nearest wins, no merge; member configs ignored from root                                                            |
+| **Namespace-package confusion, no editable install** | yes (`import core` is the directory)                        | yes (`missing-module-member`, misleading)                                           | no, a clean `missing-import`                                                                                        |
+| **Multi-root language server**                       | supported, one service per workspace root                   | no statement found in the docs                                                      | one server per window, per-folder checking                                                                          |
+
+- **ty in a uv monorepo is good at the root and weak per member**: with the root `.venv` and
+  editable installs it checks every member and cross-member imports with no config, but it cannot
+  express a Python floor per member in one run (a member declaring `>=3.13` is checked as the root's
+  `>=3.11` and wrongly flagged), and it does not find the root venv from inside a member.
+- basedpyright is the only one that gets per-member Python versions from one config.
+
+### Language server
+
+[NEEDS CLARIFICATION: the language-server probe (capabilities, diagnostic latency, hover,
+definition, rename, memory, multi-root) was delegated and had not reported when this section was
+written. Fill it from that report before any decision.]
+
 ### What this suggests, not yet a decision
 
-- On raw usefulness on this family's code, **the three candidates find the same real issues**; the
+- On raw usefulness on this family's code the three candidates **find the same real issues**; the
   difference is how the strict profile is carried and how third-party libraries are handled.
-- **pyrefly** matches the current strictness (Any family, per-path presets, additive exclude,
-  bundled stubs) and is the fastest to adopt; its risk is youth and a Meta-owned roadmap.
-- **ty** wins on uv fit, speed and Astral cohesion, and loses on rule coverage (no `Any`, unused
-  import/variable or exhaustiveness rules) and on silent `Unknown`. A ty-based gate would have to
-  lean on Ruff for several checks and on a `types-*` dev-dependency list.
-- **mypy** is not a contender for the editor role and is slower, but its explicit missing-stubs
-  errors are worth borrowing as a rule: whichever tool is chosen, a stub-less import must be
-  surfaced, which means a ty gate would need that check from elsewhere.
-- Recommended next step is the experiment's step 2 for real: a throwaway branch with `[tool.ty]`
-  (overrides for tests, the strict rule set above) and `[tool.pyrefly]` (`strict` preset, tests
-  sub-config), the 84 suppressions translated, and the three repos re-run.
+- **pyrefly** is the closest match to the current profile: the `Any` family, exhaustive match,
+  per-path sub-configs, bundled stubs, inference through untyped libraries, native `extends`. Its
+  gaps are Python-version handling (never reads `requires-python`; not settable per path), a `basic`
+  default that hides errors, error kinds missing in the installed release, and youth.
+- **ty** wins on speed, `requires-python`, additive `src.exclude`, `src.include`, exit-1-on-warnings
+  by default and uv cohesion, and loses on rule coverage (no `Any`, match exhaustiveness,
+  not-required keys, unknown-type family), on silent `Unknown` for every untyped or stub-less
+  library, on coded `# type: ignore`, and on having no inheritance at all. A ty gate leans on Ruff
+  for the rows above and on a `types-*` list in every dev group.
+- **basedpyright in maintenance mode** is the only tool with a per-member Python version in one run,
+  per-environment severities, and the whole current profile; the cost of staying is no new features
+  and a pyright base that is one upstream merge behind at the maintainer's discretion.
+- **mypy** is not a contender for the editor role, but its explicit missing-stubs errors are worth
+  borrowing as a rule: whichever tool is chosen, a stub-less import has to be surfaced, which a ty
+  gate would need from elsewhere (a repo-tasks check).
+- Next: the language-server report, then the throwaway-branch experiment (step 2) for the two
+  finalists with the 84 suppressions regenerated, and the integration plan.
 
 ## Progress
 
@@ -320,3 +490,6 @@ are in):
   repo-tasks, power-user-linux-setup and agent-skills, plus a third-party-typing probe. Results in
   "Measured comparison". Not done: the language-server probe, a translation of the 84 suppressions,
   a monorepo run.
+- 2026-12-13: inheritance, rule-coverage matrix, wider third-party probe and a uv monorepo run
+  recorded, plus the Ruff audit (what Ruff must now cover, what it need not). Language-server report
+  still pending, and the integration plan not yet filed.
