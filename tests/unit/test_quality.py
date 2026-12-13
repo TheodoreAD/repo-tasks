@@ -313,3 +313,25 @@ def test_file_gated_steps_preflight_only_once_they_have_files(monkeypatch, step:
 
     with pytest.raises(Exit):
         step.body(MockContext(run={listing: Result(stdout=found, exited=0)}))
+
+
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        (quality.shell_check, "[quality.shell-check] no *.sh file"),
+        (quality.shell_format_check, "[quality.shell-format-check] no *.sh file"),
+        (quality.workflow_check, "[quality.workflow-check] no GitHub Actions workflow"),
+        (quality.dockerfile_check, "[quality.dockerfile-check] no Dockerfile"),
+    ],
+)
+def test_a_file_gated_step_says_when_it_had_nothing_to_check(
+    step: Task[Callable[[Context], None]],
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(quality, "tracked_files", lambda c, *patterns: [])
+
+    step.body(MockContext())
+
+    assert expected in capsys.readouterr().out

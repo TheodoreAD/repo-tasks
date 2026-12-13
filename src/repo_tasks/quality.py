@@ -33,6 +33,12 @@ from .testing import unit, untested_modules
 from .typecheck import config_problems, uses_pyrefly
 
 
+def _nothing_to_check(task_name: str, what: str) -> None:
+    """Say that a step ran on nothing. Silent, a file listing broken on one platform looked exactly
+    like a passing check: five of these matched no files on Windows until 0.9.1."""
+    print(f"[quality.{task_name}] no {what} — nothing to check")
+
+
 def _sh_files(c: Context) -> list[str]:
     return tracked_files(c, "*.sh")
 
@@ -154,6 +160,8 @@ def shell_check(c: Context):
         # Same in every file-gated step below.
         require_tool("shellcheck")
         c.run(f"shellcheck {' '.join(files)}", echo=True)
+    else:
+        _nothing_to_check("shell-check", "*.sh file")
 
 
 @task
@@ -164,6 +172,8 @@ def shell_format_check(c: Context):
     if files:
         require_tool("shfmt")
         c.run(f"shfmt -d {' '.join(files)}", echo=True)
+    else:
+        _nothing_to_check("shell-format-check", "*.sh file")
 
 
 @task
@@ -199,6 +209,8 @@ def workflow_check(c: Context):
         require_tool("zizmor")
         c.run(f"actionlint {' '.join(files)}", echo=True)
         c.run(f"zizmor --offline {' '.join(files)}", echo=True)
+    else:
+        _nothing_to_check("workflow-check", "GitHub Actions workflow")
 
 
 @task
@@ -221,6 +233,8 @@ def dockerfile_check(c: Context):
     if files:
         require_tool("hadolint")
         c.run(f"hadolint {' '.join(files)}", echo=True)
+    else:
+        _nothing_to_check("dockerfile-check", "Dockerfile")
 
 
 @task(pre=[docs_generate, lint_apply, format_apply, shell_format_apply])
