@@ -14,6 +14,12 @@ from invoke import Exit, MockContext, Result
 
 from repo_tasks import configs
 
+
+@pytest.fixture(autouse=True)
+def _nothing_warned_yet() -> None:
+    configs._warned_tools.clear()
+
+
 _MINIMAL_PYPROJECT = '[project]\nname = "x"\nversion = "0.1.0"\n\n[dependency-groups]\n'
 
 
@@ -749,3 +755,53 @@ def test_anyio_behind_an_extra_nobody_syncs_does_not_count(c, tmp_cwd):
     configs.pull.body(c, source=None)
 
     assert "anyio_mode" not in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")
+
+
+def test_pull_names_the_lines_it_took_away(c, tmp_cwd, capsys):
+    (tmp_cwd / "pytest.ini").write_text("[pytest]\nmarkers =\n    behaviour: ours\n", encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    out = capsys.readouterr().out
+    assert "pytest.ini: 1 line(s) this repo had are gone" in out
+    assert "behaviour: ours" in out
+
+
+def test_pull_says_nothing_about_dropped_lines_the_second_time(c, tmp_cwd, capsys):
+    configs.pull.body(c, source=None)
+    _ = capsys.readouterr()
+
+    configs.pull.body(c, source=None)
+
+    assert "are gone" not in capsys.readouterr().out
+
+
+def test_pull_says_which_pyproject_tables_the_shipped_files_override(c, tmp_cwd, capsys):
+    (tmp_cwd / "pyproject.toml").write_text("[tool.ruff]\nline-length = 80\n", encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    assert "[tool.ruff] is ignored: ruff.toml takes precedence" in capsys.readouterr().out
+
+
+def test_require_tool_warns_once_and_names_every_tool_from_outside(monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda name: f"/home/dev/.local/bin/{name}")
+    monkeypatch.setattr(configs, "_missing_quality_deps", lambda: ["actionlint-py", "dprint-py"])
+
+    configs.require_tool("actionlint")
+    configs.require_tool("dprint")
+
+    out = capsys.readouterr().out
+    assert out.count("running from outside this project") == 1
+    assert "actionlint-py, dprint-py" in out
+
+
+def test_require_tool_without_a_venv_says_to_make_one(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    with pytest.raises(Exit):
+        configs.require_tool("ruff")
+
+    out = capsys.readouterr().out
+    assert "has no .venv yet" in out
+    assert "inv venv.sync" in out

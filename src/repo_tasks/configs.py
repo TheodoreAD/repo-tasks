@@ -453,6 +453,10 @@ _DEV_GROUP_FIX = (
 )
 
 
+# Tools already warned about in this process, so one gate run says it once rather than per step.
+_warned_tools: set[str] = set()
+
+
 def _warn_if_undeclared(tool: str) -> None:
     """Say so when a gate binary runs only because it is on PATH from outside this project.
 
@@ -471,14 +475,20 @@ def _warn_if_undeclared(tool: str) -> None:
     blast radius the `REPO_TASKS_RUN_REPORT` argument was about. What was actually missing is that
     nobody could *see* the state; this makes it visible where it is created and leaves the verdict
     alone. CI has only the venv, so CI still fails the honest way."""
-    distribution = _GATE_TOOL_DISTRIBUTIONS.get(tool, tool)
-    if _bare_name(distribution) not in _missing_quality_deps():
+    missing = _missing_quality_deps()
+    if _bare_name(_GATE_TOOL_DISTRIBUTIONS.get(tool, tool)) not in missing or tool in _warned_tools:
         return
-    resolved = shutil.which(tool)
+    outside = {
+        name: distribution
+        for name, distribution in _GATE_TOOL_DISTRIBUTIONS.items()
+        if _bare_name(distribution) in missing and shutil.which(name) is not None
+    }
+    _warned_tools.update(outside, {tool: tool})
+    found = ", ".join(f"{name} ({shutil.which(name)})" for name in outside)
     print(
-        f"[configs] {tool} is running from {resolved}, which is outside this project — "
-        f"dependency-groups.dev does not declare {distribution}. This gate passes here and will "
-        "fail in CI, which has only the project's own environment."
+        f"[configs] running from outside this project: {found}. "
+        f"dependency-groups.dev does not declare {', '.join(sorted(outside.values()))}. This gate passes here "
+        "and will fail in CI, which has only the project's own environment."
     )
     next_steps(*_DEV_GROUP_FIX)
 
@@ -495,6 +505,10 @@ def require_tool(tool: str) -> None:
         _warn_if_undeclared(tool)
         return
     distribution = _GATE_TOOL_DISTRIBUTIONS.get(tool, tool)
+    if not Path(".venv").is_dir():
+        print(f"[configs] {tool} not found on PATH, and this project has no .venv yet to hold it.")
+        next_steps("inv venv.sync")
+        raise Exit(code=1)
     print(
         f"[configs] {tool} not found on PATH — {distribution} is not installed in this project's "
         "environment. repo-tasks ships it in the repo-tasks-quality manifest, so either this "
@@ -502,6 +516,42 @@ def require_tool(tool: str) -> None:
     )
     next_steps(*_DEV_GROUP_FIX)
     raise Exit(code=1)
+
+
+_REPORTED_LINES = 6
+
+# A tool's table in pyproject.toml, and the shipped file that takes precedence over it.
+_SHADOWED_TABLES = (
+    ("ruff", "ruff.toml"),
+    ("pytest", "pytest.ini"),
+    ("basedpyright", "pyrightconfig.json"),
+    ("pyright", "pyrightconfig.json"),
+)
+
+
+def _report_dropped_lines(name: str, before: str, after: str) -> None:
+    """Name what a pull removed from a file the repo already had. A pull overwrites, so a line a
+    repo added itself goes with it: one consumer lost a pytest marker that way and only found out
+    when its opt-in tier failed to collect."""
+    kept = set(after.splitlines())
+    dropped = [line for line in before.splitlines() if line.strip() and line not in kept]
+    if not dropped:
+        return
+    print(f"[configs.pull] {name}: {len(dropped)} line(s) this repo had are gone (git diff {name}):")
+    for line in dropped[:_REPORTED_LINES]:
+        print(f"[configs.pull]     {line.strip()}")
+    if len(dropped) > _REPORTED_LINES:
+        print(f"[configs.pull]     ... and {len(dropped) - _REPORTED_LINES} more")
+
+
+def _report_shadowed_tables(root: Path) -> None:
+    pyproject = root / "pyproject.toml"
+    if not pyproject.exists() or unreadable_pyproject() is not None:
+        return
+    tools = cast(dict[str, object], tomllib.loads(pyproject.read_text(encoding="utf-8")).get("tool", {}))
+    for tool, name in _SHADOWED_TABLES:
+        if tool in tools and (root / name).exists():
+            print(f"[configs.pull] pyproject.toml's [tool.{tool}] is ignored: {name} takes precedence over it")
 
 
 @task(help={"source": _SOURCE_HELP})
@@ -512,11 +562,15 @@ def pull(c: Context, source: str | None = None):
     with _staged_source(source) as src_dir:
         for name in _CONFIG_FILES:
             derived = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
+            path = Path(name)
+            before = path.read_text(encoding="utf-8") if path.exists() else ""
             # Bytes, not `write_text`: on Windows text mode turns every "\n" into "\r\n", so a pull
             # rewrote all seven files and `git status` showed six of them modified with no content
             # change. The canonical copies are LF and every repo's .gitattributes stores LF.
-            Path(name).write_bytes(derived.encode("utf-8"))
+            path.write_bytes(derived.encode("utf-8"))
             print(f"[configs.pull] {name} pulled")
+            _report_dropped_lines(name, before, derived)
+    _report_shadowed_tables(Path())
 
 
 def drifted_config_files(source: str | None) -> list[tuple[str, str, str]]:
