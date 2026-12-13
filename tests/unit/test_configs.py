@@ -51,8 +51,15 @@ def test_pull_omits_python_version_entirely_when_the_consumer_declares_no_floor(
     assert '"typeCheckingMode": "recommended",\n' in text
 
 
+def _lock(tmp_cwd: Path, *extra: str, dependencies: str = 'dependencies = [{ name = "anyio" }]') -> None:
+    """A `uv.lock` whose own project depends on AnyIO."""
+    root = f'[[package]]\nname = "x"\nsource = {{ virtual = "." }}\n{dependencies}\n'
+    packages = "".join(f'[[package]]\nname = "{name}"\n' for name in ("anyio", *extra))
+    (tmp_cwd / "uv.lock").write_text(root + packages, encoding="utf-8")
+
+
 def test_pull_emits_anyio_mode_only_when_the_consumers_lock_resolves_anyio(c, tmp_cwd):
-    (tmp_cwd / "uv.lock").write_text('[[package]]\nname = "anyio"\nversion = "4.14.2"\n', encoding="utf-8")
+    _lock(tmp_cwd)
     configs.pull.body(c, source=None)
     assert "anyio_mode = auto" in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")
 
@@ -263,7 +270,7 @@ def test_diff_applies_the_same_derivation_so_a_derived_file_never_reports_drift(
         f"[dependency-groups]\ndev = [\n{deps}]\n",
         encoding="utf-8",
     )
-    (tmp_cwd / "uv.lock").write_text('[[package]]\nname = "anyio"\nversion = "4.14.2"\n', encoding="utf-8")
+    _lock(tmp_cwd)
     configs.pull.body(c, source=None)
     configs.diff.body(c, source=None)
     assert "up to date" in capsys.readouterr().out
@@ -734,3 +741,11 @@ def test_a_project_with_no_name_is_left_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(configs, "_quality_deps", lambda: ["ruff", _SELF])
     assert configs._own_project_name() is None
     assert configs._missing_quality_deps() == ["invoke-stubs"]
+
+
+def test_anyio_behind_an_extra_nobody_syncs_does_not_count(c, tmp_cwd):
+    _lock(tmp_cwd, dependencies='[package.optional-dependencies]\nweb = [{ name = "anyio" }]')
+
+    configs.pull.body(c, source=None)
+
+    assert "anyio_mode" not in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")

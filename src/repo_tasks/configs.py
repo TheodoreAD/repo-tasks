@@ -37,7 +37,13 @@ from typing import NoReturn, cast
 from invoke import Context, Exit, task
 
 from .nextsteps import next_steps
-from .projects import pyright_extra_include, pyright_unchecked, python_floor, tracked_files
+from .projects import (
+    locked_dev_packages,
+    pyright_extra_include,
+    pyright_unchecked,
+    python_floor,
+    tracked_files,
+)
 from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
 # `pyrefly-base.toml` is the shipped half of the pyrefly profile and is pulled verbatim like the rest; the
@@ -140,19 +146,18 @@ def include_entries(text: str) -> list[str] | None:
 
 
 def _project_resolves_anyio(root: Path) -> bool:
-    """Whether a project's lock resolves AnyIO, and so whether its pytest will recognise the
-    `anyio_mode` key at all.
+    """Whether the venv this project develops in has AnyIO, and so whether its pytest will
+    recognise the `anyio_mode` key at all.
 
     The lock rather than an import check, deliberately: `importlib.util.find_spec` would answer for
     whichever interpreter is running repo_tasks, and for a consumer installing this package as a
     global `uv tool` that is the tool's own environment — which carries AnyIO via
     bump-my-version -> httpx2 and would therefore answer "yes" for every consumer, including the
     ones whose venv has none. The lock is a fact about the target project, needs no interpreter,
-    and is readable before any venv exists (pull runs during bootstrap). See
-    contributing/test-tiers.md, the `anyio_mode` section."""
-    lock = root / "uv.lock"
-    # The closing quote is what keeps this off a package merely prefixed `anyio-`.
-    return lock.exists() and 'name = "anyio"' in lock.read_text(encoding="utf-8")
+    and is readable before any venv exists (pull runs during bootstrap). Only what the lock
+    installs for development counts: AnyIO behind an extra nobody syncs made pytest stop on
+    "Unknown config option". See contributing/test-tiers.md, the `anyio_mode` section."""
+    return "anyio" in locked_dev_packages(root)
 
 
 def _derive_for_project(name: str, text: str, root: Path) -> str:

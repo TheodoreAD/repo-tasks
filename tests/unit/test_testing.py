@@ -107,6 +107,7 @@ def test_workflows_preflights_act_naming_the_manifest_entry(c, tmp_cwd, monkeypa
     the same failure `require_tool` was written for after `actionlint` landed and every consumer's
     CI failed for a day with nothing linking the message back to the drift."""
     (tmp_cwd / ".github" / "workflows").mkdir(parents=True)
+    (tmp_cwd / ".venv").mkdir()
     monkeypatch.setattr(shutil, "which", lambda name: None)
     with pytest.raises(Exit) as exc_info:
         testing.workflows.body(c)
@@ -251,3 +252,24 @@ def test_integration_dir_constant_matches_the_repos_own_layout():
 
 def test_all_chains_unit_then_the_integration_tier():
     assert [t.name for t in testing.all.pre] == ["unit", "integration"]
+
+
+@pytest.mark.parametrize(
+    ("lock", "command"),
+    [
+        ("", "pytest"),
+        (
+            '[[package]]\nname = "x"\nsource = { virtual = "." }\n'
+            '[package.dev-dependencies]\ndev = [{ name = "pytest-xdist" }]\n'
+            '[[package]]\nname = "pytest-xdist"\n',
+            "pytest -n auto --dist worksteal",
+        ),
+    ],
+)
+def test_unit_runs_in_parallel_only_where_the_project_develops_with_xdist(c, tmp_cwd, monkeypatch, lock, command):
+    (tmp_cwd / "uv.lock").write_text(lock, encoding="utf-8")
+    monkeypatch.setattr(testing, "require_tool", lambda tool: None)
+
+    testing.unit.body(c)
+
+    assert c.run.call_args_list[0].args[0] == command

@@ -203,6 +203,57 @@ def security_caller_declined(root: Path = _CWD) -> str | None:
     return reason.strip() if isinstance(reason, str) else ""
 
 
+def locked_dev_packages(root: Path = _CWD) -> set[str]:
+    """The names of the packages `uv.lock` installs for working on this project: what each project
+    in it depends on, with every dependency group, followed through. Empty without a lock.
+
+    Not "every package in the lock": the lock also resolves the extras nobody asked for, and a
+    plugin that only an extra pulls in is absent from the venv the gate runs in. Markers are
+    ignored, so a platform-only dependency counts everywhere."""
+    lock = root / "uv.lock"
+    if not lock.exists():
+        return set()
+    packages: dict[str, list[dict[str, object]]] = {}
+    for entry in cast(list[dict[str, object]], _load_toml(lock).get("package", [])):
+        packages.setdefault(str(entry["name"]), []).append(entry)
+
+    pending = [wanted for entries in packages.values() for entry in entries for wanted in _own_needs(entry)]
+    seen: set[tuple[str, str | None]] = set()
+    while pending:
+        item = pending.pop()
+        if item in seen:
+            continue
+        seen.add(item)
+        name, extra = item
+        for entry in packages.get(name, []):
+            if extra is None:
+                pending.extend(_wanted(entry.get("dependencies")))
+            else:
+                pending.extend(_wanted(cast(dict[str, object], entry.get("optional-dependencies", {})).get(extra)))
+    return {name for name, _extra in seen}
+
+
+def _wanted(dependencies: object) -> list[tuple[str, str | None]]:
+    """A lock's dependency list as (package, extra of it) pairs, None for the package's own list."""
+    wanted: list[tuple[str, str | None]] = []
+    for dependency in cast(list[dict[str, object]], dependencies or []):
+        name = str(dependency["name"])
+        wanted.append((name, None))
+        wanted.extend((name, extra) for extra in cast(list[str], dependency.get("extra", [])))
+    return wanted
+
+
+def _own_needs(entry: dict[str, object]) -> list[tuple[str, str | None]]:
+    """What a lock entry needs for development if it is a project of this repo, else nothing."""
+    source = cast(dict[str, str], entry.get("source", {}))
+    if "editable" not in source and "virtual" not in source:
+        return []
+    needs = _wanted(entry.get("dependencies"))
+    for group in cast(dict[str, object], entry.get("dev-dependencies", {})).values():
+        needs.extend(_wanted(group))
+    return needs
+
+
 def python_floor(root: Path = _CWD) -> str | None:
     """The `major.minor` a project declares as its lowest supported Python, or None when it declares
     no `requires-python` at all.

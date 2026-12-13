@@ -20,6 +20,7 @@ from pathlib import Path
 from invoke import Context, Exit, task
 
 from .configs import require_tool
+from .projects import locked_dev_packages
 from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
@@ -106,8 +107,13 @@ def _integration(c: Context, args: str, label: str) -> None:
 def unit(c: Context):
     """Run the unit tier — no Docker, no network, nothing outside tmp_path. The one test task in
     `quality.check`/`precommit`. Falls back to searching from the working directory (with pytest's
-    own warning) in a repo whose tests aren't split into tests/unit."""
-    _pytest(c)
+    own warning) in a repo whose tests aren't split into tests/unit.
+
+    Runs in parallel only where the project develops with `pytest-xdist`, which is how a repo asks
+    for it (opt-in, decided 2026-11-29). This tier alone: the others share a cluster, a registry or
+    a daemon. `worksteal` because `loadfile` puts one large file on one worker. For a single test,
+    or serial output, run `pytest` directly."""
+    _pytest(c, "-n auto --dist worksteal" if "pytest-xdist" in locked_dev_packages() else "")
 
 
 @task
