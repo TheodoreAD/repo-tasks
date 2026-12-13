@@ -1,5 +1,5 @@
 ---
-status: idea
+status: superseded by contributing/type-checker-selection.md
 updated: 2026-12-13
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
@@ -531,6 +531,21 @@ containing the attribute).
   pyrefly sits between, so the editor does not decide this.
 - Next: the integration plan (filed separately) and the throwaway-branch experiment (step 2) for the
   finalists with the 84 suppressions regenerated.
+
+## Migrated to
+
+- **The measured comparison, all its subsections, the sources, the versions run and the rejected
+  options** → `contributing/type-checker-selection.md`, with the decision and the two points that
+  decided it. The "What this suggests" section became its decision and "What ty is better at".
+- **The design for repo-tasks** (the pyrefly layout, the ty alternative, Ruff additions, suppression
+  migration, rollout) → `plans/2026-12-13-type-checker-integration-in-repo-tasks.md`.
+- **What would reopen ty** (the five tracked gaps, as checkable conditions) →
+  `plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures.md`, and the vault verdict note
+  `30-resources/python-type-checkers.md`.
+- **Not migrated:** the original experiment steps and criteria (superseded by the decision), the
+  `[UNVERIFIED:]` statements about ty from memory (all replaced by measured ones), the aggregator
+  pages that were not used, and the progress log (git history keeps it). The LSP, rule-matrix,
+  library and monorepo probe scripts were scratch files and were not kept.
 
 ## Progress
 
