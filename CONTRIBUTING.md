@@ -40,6 +40,10 @@ tab, so this is what keeps a failed run from going unnoticed; see
 - [`contributing/type-checking.md`](contributing/type-checking.md) — why the basedpyright profile is
   tiered rather than relaxed, why `invoke-stubs` exists and ships the way it does, every rule level
   that deviates from `recommended`, and what `failOnWarnings` demands of new code.
+- [`contributing/type-checker-selection.md`](contributing/type-checker-selection.md) — why pyrefly
+  replaces basedpyright and ty is kept ready: the measured comparison (speed, strictness, rule
+  coverage, untyped libraries, inheritance, uv monorepos, language servers, what Ruff must cover)
+  and what would reopen ty.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
   why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
   the shared tool manifest or a shipped config changes.
