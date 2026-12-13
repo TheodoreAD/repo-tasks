@@ -58,8 +58,7 @@ jobs:
   # and the product of them buys nothing. Added 2026-09-06 with the platform claim itself: every
   # gate tool was checked to have a macOS build (`actionlint-py` ships checksummed darwin binaries,
   # `basedpyright` is py3-none-any, the rest publish macOS wheels), and a claim backed only by a
-  # dependency audit is the kind this repo tags `[UNVERIFIED:`. Windows is deliberately not here —
-  # see plans/.
+  # dependency audit is the kind this repo tags `[UNVERIFIED:`. Windows has its own job below.
   unit-macos:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -70,3 +69,20 @@ jobs:
       - uses: astral-sh/setup-uv@v10.0.1
       - run: ./bootstrap.sh
       - run: inv test.unit
+
+  # Every Windows bug found so far was a platform assumption in a string or a test, and none showed
+  # on Linux: five gate checks matched no files here and passed until 0.9.1. The unit tier only,
+  # which needs no Docker; the gate's other steps are platform-independent. Added 2026-12-13.
+  unit-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # Before the checkout, or it does not apply to it: the runner converts line endings by default,
+      # and tests write files into scratch repos and read them back through git.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.0.1
+      - run: uv sync --locked --all-groups
+      - run: uv run inv test.unit
