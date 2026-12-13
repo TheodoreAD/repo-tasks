@@ -455,9 +455,51 @@ A scratch workspace with three members (`requires-python` `>=3.11`, `>=3.13`, `>
 
 ### Language server
 
-[NEEDS CLARIFICATION: the language-server probe (capabilities, diagnostic latency, hover,
-definition, rename, memory, multi-root) was delegated and had not reported when this section was
-written. Fill it from that report before any decision.]
+Measured with a stdlib LSP client over stdio (`lsp_probe.py`, not kept), basedpyright 1.40.2, ty
+1.4.0, pyrefly 1.5.3, all launched through `uvx`. A small project with three planted errors, then
+`agent-skills`' 7,900-line `plans.py` with that repo's venv. Each answer was checked against the
+expected symbol (definition on the `def` line, references and rename against a grep, completion
+containing the attribute).
+
+| **Measure**                                   | **basedpyright**    | **ty**                                                       | **pyrefly**                                      |
+| --------------------------------------------- | ------------------- | ------------------------------------------------------------ | ------------------------------------------------ |
+| **Capabilities advertised**                   | full set, push only | full set plus pull diagnostics, type and folding hierarchies | full set, push only                              |
+| **First diagnostics, small, cold**            | 343 ms              | **22 ms**                                                    | 95 ms                                            |
+| **First diagnostics, 7,900-line file**        | 1,753 ms            | **94 ms**                                                    | 288 ms                                           |
+| **Diagnostic update after an edit, big file** | 2,546 ms            | **43 ms**                                                    | 192 ms                                           |
+| **Completion, big file**                      | 544 ms              | 2 ms                                                         | 1 ms                                             |
+| **References, big file**                      | 227 ms              | 10 ms                                                        | 2 ms                                             |
+| **Hover**                                     | 2–6 ms              | 0–1 ms                                                       | **135–139 ms** (first call)                      |
+| **Server memory, small / big**                | 223 MB / 376–680 MB | **32 MB / 120 MB**                                           | 40 MB / 349–412 MB                               |
+| **CPU time, small / big**                     | 1.6 s / 11.6 s      | **0.03 s / 0.5 s**                                           | 0.2 s / 2.2 s                                    |
+| **Every request answered correctly**          | yes                 | yes (one edge case below)                                    | yes                                              |
+| **Two workspace folders, one file each**      | correct             | correct                                                      | correct                                          |
+| **CLI and server agree on a diagnostic set**  | yes                 | yes                                                          | yes, **and both report 0 errors with no config** |
+
+- **All three are fully usable as editor servers.** ty is the lightest and fastest by a wide margin;
+  basedpyright is the slowest and heaviest (about 10× ty on a large file, and a node process).
+- **ty edge case**: completion with the cursor right after the dot and an identifier already after
+  it (`v.|age`) returned 0 items; at the end of the identifier or on a bare `v.` it worked.
+- **pyrefly with no config reports 0 errors in the editor too**, so the IDE and the CLI agree, but a
+  user setting (`typeCheckingMode`) can make the IDE show errors the CLI does not, for files with no
+  pyrefly config.
+- **basedpyright's server checks any open file even outside the config's `include`**: plans.py gave
+  472 diagnostics in the editor that the CI profile never sees. Editor settings are ignored when a
+  config file exists, for all three tools in different ways.
+- **No cache or config file was written** into the read-only repo by any server (`git status`
+  identical before and after).
+- **Editors**: VS Code has an official extension for each. PyCharm uses its LSP tools page for all
+  three. Neovim and Zed work for all three (ty is bundled with Zed). **Helix documents basedpyright
+  and pyrefly but not ty.** pyrefly documents a **Claude Code plugin** (`pyrefly-lsp` from its
+  marketplace) that runs `pyrefly lsp` for `.py` and `.pyi`; not installed or tested here, and no
+  equivalent was found for the other two.
+- **TSP** (the type-server protocol): basedpyright's `type-server.md` says it is unsupported.
+  Whether ty or pyrefly implement it was not checked.
+- **invoke-stubs, the family's partial stub package**: all three resolve it identically. A `@task`
+  function is `Task[(c: Context, flag: bool = False) -> None]`, `c.run(...)` is `Result` with
+  `.stdout: str`, `Collection.collections` is `Lexicon[Collection]`, and a wrong `run` argument and
+  an unknown attribute on a task are caught by each. So the stub package is not a reason to prefer
+  either tool.
 
 ### What this suggests, not yet a decision
 
@@ -478,8 +520,10 @@ written. Fill it from that report before any decision.]
 - **mypy** is not a contender for the editor role, but its explicit missing-stubs errors are worth
   borrowing as a rule: whichever tool is chosen, a stub-less import has to be surfaced, which a ty
   gate would need from elsewhere (a repo-tasks check).
-- Next: the language-server report, then the throwaway-branch experiment (step 2) for the two
-  finalists with the 84 suppressions regenerated, and the integration plan.
+- **Language server**: all three are fine; ty is 10× lighter and faster than basedpyright and
+  pyrefly sits between, so the editor does not decide this.
+- Next: the integration plan (filed separately) and the throwaway-branch experiment (step 2) for the
+  finalists with the 84 suppressions regenerated.
 
 ## Progress
 
