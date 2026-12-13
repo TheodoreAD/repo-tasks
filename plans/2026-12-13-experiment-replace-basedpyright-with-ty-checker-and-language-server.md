@@ -333,9 +333,16 @@ be measured.
 | **reportUnusedExpression**                              | -                                                                 | -                                             | B015, B018                       |
 | **reportExplicitAny**                                   | -                                                                 | `explicit-any`                                | ANN401                           |
 
-- **Nobody else flags**: unused function and unused class, import cycles, property type mismatch,
-  the `reportUnknown*` family on partially-unknown values, and `reportMissingTypeStubs`. ty's own
-  migration table agrees and lists most as tracked issues.
+- **Nobody else flags** (in the released versions): unused function and unused class, import cycles,
+  property type mismatch, the `reportUnknown*` family on partially-unknown values, and
+  `reportMissingTypeStubs`. ty's own migration table agrees and lists most as tracked issues.
+  **Import cycles, rechecked 2026-12-13:** ty has no such rule (its migration table says "None yet,
+  tracked in #3647"; a two-module cycle passed `--error all`). What ty does have is
+  `cyclic-class-definition` and `cyclic-type-alias-definition`, which are about a class or alias
+  defined in terms of itself, not about imports. pyrefly's source docs describe an `import-cycle`
+  error kind **since 1.6.0** (default severity `ignore`, "matches basedpyright's
+  `reportImportCycles`", counts imports inside functions and under `TYPE_CHECKING`); the installed
+  1.5.3 rejects it and passed the same cycle.
 - **Only pyrefly covers**: `reportAny`, `reportMatchNotExhaustive`,
   `reportTypedDictNotRequiredAccess`.
 - **Per-directory strictness works in all three** (tests relaxed, a real return-type bug still
