@@ -19,14 +19,22 @@ The user, 2026-12-13, after `v0.9.0` was offered as the step that lets other rep
 - The upstream-wait checks (`plans/2026-09-28-upstream-waits-behind-shipped-config-workarounds.md`),
   run 2026-12-13: all three waits still hold.
 
-| **consumer**               | **sweep** | **pyrefly** | **note**                                               |
-| -------------------------- | --------- | ----------- | ------------------------------------------------------ |
-| **invoke-stubs**           | to do     | to do       |                                                        |
-| **power-user-linux-setup** | to do     | to do       | branch `try-pyrefly` holds the trial; use a worktree   |
-| **scaffoldapy**            | to do     | to do       | cannot be checked out on Windows; work in WSL          |
-| **agent-skills**           | to do     | to do       | a second worktree there belongs to another session     |
-| **ingesta**                | to do     | to do       |                                                        |
-| **hekate**                 | to do     | to do       | gitflow: default branch is `develop`; no security call |
+| **consumer**               | **sweep** | **pyrefly** | **note**                                             |
+| -------------------------- | --------- | ----------- | ---------------------------------------------------- |
+| **invoke-stubs**           | done      | done        | pushed, CI green                                     |
+| **power-user-linux-setup** | to do     | to do       | branch `try-pyrefly` holds the trial; use a worktree |
+| **scaffoldapy**            | to do     | to do       | cannot be checked out on Windows; work in WSL        |
+| **agent-skills**           | to do     | to do       | a second worktree there belongs to another session   |
+| **ingesta**                | to do     | to do       |                                                      |
+| **hekate**                 | done      | done        | on `develop`; its CI runs only on `main` and PRs     |
+
+## Found during the sweep
+
+- `v0.9.1` released for the Windows bugs above.
+- `typecheck.adopt` seeded a stray backtick and told the reader to drop basedpyright, which the
+  manifest re-adds. Fixed on `main`; rides the next release.
+- Consumers keep their `# pyright: ignore` comments and basedpyright in the dev group, so an editor
+  still on basedpyright stays clean. Removing both is a later step, once editors have moved.
 
 ## Open questions
 

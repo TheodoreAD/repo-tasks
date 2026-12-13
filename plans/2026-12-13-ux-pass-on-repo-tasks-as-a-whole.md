@@ -42,6 +42,9 @@ Fixed in that session, because each was a defect rather than a taste:
   activated venv it reports `missing-import` for every dependency. Measured on a scratch clone of
   agent-skills before `uv sync`. `quality.type-check` could pass `--python-interpreter` from the
   venv the repo-tasks shim resolves, or say so when imports fail wholesale.
+- **`inv deps.lock --package a --package b` fails with "No idea what 'b' is!".** `check-currency`
+  lists one command per package, and there is no way to take several at once. An iterable flag would
+  do.
 - **Every Windows-only gap found so far was a platform assumption in a test or a string.** Worth one
   Windows CI job for the unit tier, so the next one is found by CI and not by a person. See
   `plans/2026-09-06-windows-support.md`, whose premise "no machine in this family runs Windows" no
