@@ -92,5 +92,5 @@ Fix the push-tag quoting first: it blocks releasing from Windows. For the config
 design idea from the ataraxia measurement: `configs.pull` writes the shipped base files to
 `.repo-tasks/`, root configs inherit from them (ruff `extend`, basedpyright `extends`, dprint
 `extends`) with a repo layer on top, and pytest extras come from a `[pytest]` table in
-`repo-tasks.toml`. That would supersede
-`plans/2026-09-29-consumer-pyright-tier-and-subtree-include.md`.
+`repo-tasks.toml`. The type checker needs none of it since the move to pyrefly, whose config the
+consumer owns and which extends the shipped base.
