@@ -31,6 +31,11 @@ repo-tasks = "repo_tasks.cli:program.run"
 # read as "the quality tier" and get folded into dev like everything else was.
 repo-tasks-quality = [
   "basedpyright>=1.39.10",
+  # The successor to basedpyright, whose maintainer put it in maintenance mode on 2026-11-24. Capped
+  # below 1.6 because the shipped `pyrefly-base.toml` carries `required-version = ">=1.5.3,<1.6"`:
+  # 1.6 adds error kinds the file cannot name yet, and a floating pin would fail every consumer's
+  # type step on the day it released. See contributing/type-checker-selection.md.
+  "pyrefly>=1.5.3,<1.6",
   # Partial stubs so `@task` keeps the decorated function's signature and `from invoke import task`
   # is a public re-export to the type checker — plus, since 0.2.0, a declaration for every module
   # invoke re-exports from. See contributing/type-checking.md.
