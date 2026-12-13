@@ -44,8 +44,8 @@ tests, all Windows-only; they also fail at v0.7.2, and CI passes on Linux.
 [DECISION: fixed 2026-12-13, the rest of the single-quoted commands: `repo-tasks.update` and `stamp`
 (the tag list came back empty and the install command split at `@`, so `update` had never worked on
 Windows), and every file listing behind the gate, which matched nothing, so shellcheck, shfmt,
-actionlint, zizmor and hadolint passed on Windows without running. `tests/unit/test_projects.py` runs
-the listing through a real shell and fails on any literal single-quoted command.]
+actionlint, zizmor and hadolint passed on Windows without running. `tests/unit/test_projects.py`
+runs the listing through a real shell and fails on any literal single-quoted command.]
 
 [DEFERRED: **quoting built at run time is still POSIX-only.** `shlex.quote` produces single quotes,
 which cmd.exe keeps: the PR title and body in `gitflow._open_pr`, `release.create --notes`, and
