@@ -386,6 +386,9 @@ these, and a sweep that skips them reports success:
   evidence for a sweep, and the security caller cannot be added until that repo decides whether it
   wants CI. `consumers.diff` says `no CI at all` without counting it as behind, which makes it a
   question for this reading rather than a check.
+- **A private consumer's CI workflow is disabled on GitHub**, to save Actions minutes (the user,
+  2026-12-13), with the file left in place, so `consumers.diff` cannot tell. Don't re-enable it or
+  wait for a run: run what the workflow ran on Linux locally, as that repo's `AGENTS.md` says.
 
 [PITFALL: **both new checks landed by finding something in a repo that looked finished.** The pin
 check named `ingesta`, swept and reported up to date hours earlier; the caller check named
