@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-13
 ---
 
@@ -48,3 +48,14 @@ one lands.
 
 Close-out: retire this plan once the table is all done, after moving anything unfinished into the
 plan that owns it; correct the status of the integration plan.
+
+## Migrated to
+
+All six consumers are on `v0.9.2` and pyrefly, pushed (2026-12-13). hekate's CI had not run: it
+triggers on `main` and pull requests, and the work is on `develop`.
+
+- What moving a repo takes: `contributing/type-checking.md`, "Moving an existing repo".
+- The findings about `configs.pull` and the Windows gate:
+  `plans/2026-12-13-ux-pass-on-repo-tasks-as-a-whole.md`.
+- agent-skills' unchecked `skills/` and scaffoldapy's Windows checkout: a plan filed for each repo.
+- Not migrated: the progress table, and the release-by-release fixes, which their commits record.

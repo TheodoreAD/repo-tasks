@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-29
+status: abandoned
+updated: 2026-12-13
 source_repo: github.com-personal/agent-skills
 source_session: c7d58945-4709-4fa6-9253-1140af86d9c0.jsonl
 source_moment: 2026-09-29
@@ -83,3 +83,12 @@ Proposed 2026-09-29 and put to the user, who deferred both questions rather than
 Whatever lands, agent-skills then declares its scripts, pulls, and drops `skills*` from its
 `[pyright] unchecked`. Its ~50 real findings are already fixed there (agent-skills `4a723bb`, not
 yet pushed on 2026-09-29), so declaring the tier should turn its gate on with nothing red.
+
+## Migrated to
+
+Retired 2026-12-13: every consumer is on pyrefly, so both open questions are moot, and no repo-tasks
+mechanism will be built.
+
+- A per-tree rule tier: `contributing/type-checking.md`, "Moving an existing repo".
+- agent-skills checking `skills/*/scripts`: a plan filed for that repo, carrying the user's decision
+  and the measurement.

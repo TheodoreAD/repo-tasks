@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-13
 ---
 
@@ -173,3 +173,14 @@ copy).
   without it check against ty's defaults.
 - **Keeping basedpyright until it breaks**: it is one upstream merge from stalling, and the family's
   new-rule and bug requests stop being answerable.
+
+## Migrated to
+
+Landed: `v0.9.0` to `v0.9.2`, and every declared consumer moved (2026-12-13).
+
+- The design as built: `contributing/type-checking.md`.
+- Everything unbuilt, including the deferrals above: `plans/2026-12-13-pyrefly-follow-ups.md`.
+- The ty design: `plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures.md`.
+- The evidence and the rejected options: already in `contributing/type-checker-selection.md`.
+- The open question on transition is answered by what happened: no `enabled-ignores`; each repo
+  moved in one commit and kept its `# pyright:` comments.
