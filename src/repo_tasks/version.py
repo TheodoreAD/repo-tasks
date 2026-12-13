@@ -183,7 +183,7 @@ class _FileEntry:
     semver: bool  # this file spells the version as SemVer (Chart.yaml); PEP 440 otherwise
 
     def toml(self) -> str:
-        entry = f'\n[[tool.bumpversion.files]]\nfilename = "{self.filename}"\n'
+        entry = f'\n[[tool.bumpversion.files]]\nfilename = "{self.filename.as_posix()}"\n'
         # The uv.lock search is multi-line: a basic (double-quoted) TOML string keeps the `\n`
         # a real newline, where a literal (single-quoted) one would hand bump-my-version a
         # backslash and an `n`. Everything else contains double quotes and is literal-quoted.
@@ -292,7 +292,7 @@ def bump_version(c: Context, part: str, group: str | None = None, tag: bool = Tr
         _ = f.write(config)
         config_path = Path(f.name)
 
-    cmd = f"bump-my-version bump {_PARTS[part]} --config-file {config_path}"
+    cmd = f"bump-my-version bump {_PARTS[part]} --config-file {config_path.as_posix()}"
     if part in ("major", "minor", "patch") and not rc:
         # bump-my-version's own arithmetic can only land on rc1 here (pre_n resets to its first
         # value); the final version is stated outright instead, in one commit.
@@ -360,8 +360,8 @@ def set_dev(c: Context, group: str | None = None) -> str:
         search, replace = entry.rendered(current, new)
         text = entry.filename.read_text(encoding="utf-8")
         if search not in text:
-            raise ValueError(f"did not find {search!r} in {entry.filename} — nothing rewritten")
+            raise ValueError(f"did not find {search!r} in {entry.filename.as_posix()} — nothing rewritten")
         _ = entry.filename.write_text(text.replace(search, replace, 1), encoding="utf-8")
-        print(f"[version.set_dev] {entry.filename}: {search.splitlines()[-1]} -> {replace.splitlines()[-1]}")
-    print(f"[version.set_dev] undo with: git restore {' '.join(str(e.filename) for e in entries)}")
+        print(f"[version.set_dev] {entry.filename.as_posix()}: {search.splitlines()[-1]} -> {replace.splitlines()[-1]}")
+    print(f"[version.set_dev] undo with: git restore {' '.join(e.filename.as_posix() for e in entries)}")
     return new.pep440()

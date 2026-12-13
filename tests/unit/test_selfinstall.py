@@ -2,6 +2,8 @@
 via MockContext (matching tests/test_gitflow.py's dict-keyed style for the git ls-remote call),
 plus the stamped-file read/write roundtrip via tmp_path, network-free throughout."""
 
+import sys
+
 from invoke import MockContext, Result
 
 from repo_tasks import selfinstall
@@ -148,7 +150,8 @@ def test_stamp_writes_pinned_install_script_when_tag_exists(tmp_cwd, monkeypatch
     assert script.exists()
     text = script.read_text(encoding="utf-8")
     assert f"repo-tasks @ git+{selfinstall._REPO_URL}@v1.2.3'" in text
-    assert script.stat().st_mode & 0o111  # executable
+    if sys.platform != "win32":  # Windows has no exec bit; the script runs through bash there
+        assert script.stat().st_mode & 0o111  # executable
     # Which source the number came from, on every run: the pin is only readable if you know that.
     assert "active version 1.2.3, read from the interpreter running this task" in capsys.readouterr().out
 

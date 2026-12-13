@@ -112,7 +112,7 @@ def test_an_entry_may_name_a_checkout_outside_the_root(tmp_cwd, monkeypatch):
     """The escape hatch for a consumer that does not sit beside the others."""
     elsewhere = tmp_cwd / "somewhere" / "else"
     elsewhere.mkdir(parents=True)
-    _declare(tmp_cwd, f'[[consumer]]\nname = "alpha"\npath = "{elsewhere}"\n')
+    _declare(tmp_cwd, f'[[consumer]]\nname = "alpha"\npath = "{elsewhere.as_posix()}"\n')
     monkeypatch.setenv("REPO_TASKS_PROJECTS_ROOT", str(tmp_cwd))
     assert projects.discover_consumers()[0].path == elsewhere
 

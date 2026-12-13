@@ -24,7 +24,7 @@ from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
 
-_NO_INTEGRATION = f"no {_INTEGRATION_DIR} directory — nothing to do"
+_NO_INTEGRATION = f"no {_INTEGRATION_DIR.as_posix()} directory — nothing to do"
 
 _WORKFLOWS_DIR = Path(".github/workflows")
 
@@ -39,7 +39,7 @@ _SRC_DIR = Path("src")
 
 _UNIT_DIR = Path("tests/unit")
 
-_NO_LAYOUT = f"no {_SRC_DIR} or {_UNIT_DIR} directory — nothing to do"
+_NO_LAYOUT = f"no {_SRC_DIR.as_posix()} or {_UNIT_DIR.as_posix()} directory — nothing to do"
 
 
 def _has_code(module: Path) -> bool:
@@ -97,7 +97,9 @@ def _integration(c: Context, args: str, label: str) -> None:
     if not _INTEGRATION_DIR.exists():
         print(f"[test.{label}] {_NO_INTEGRATION}")
         return
-    _pytest(c, f"{_INTEGRATION_DIR} {args}".strip(), stream=True)
+    # `as_posix()` wherever a path is spelled into a command or a message: on Windows `str(Path)` is
+    # `tests\integration`, which no doc, test or copy-pasted command in this family ever writes.
+    _pytest(c, f"{_INTEGRATION_DIR.as_posix()} {args}".strip(), stream=True)
 
 
 @task
@@ -126,7 +128,7 @@ def untested_modules(c: Context):
         print(f"[test.untested-modules] {_NO_LAYOUT}")
         return
     missing = [
-        f"{module} has no {_UNIT_DIR / _expected_test_name(module.stem)}"
+        f"{module.as_posix()} has no {(_UNIT_DIR / _expected_test_name(module.stem)).as_posix()}"
         for package in sorted(p for p in _SRC_DIR.iterdir() if p.is_dir())
         for module in sorted(package.glob("*.py"))
         if _has_code(module) and not (_UNIT_DIR / _expected_test_name(module.stem)).exists()

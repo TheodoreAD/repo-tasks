@@ -58,7 +58,7 @@ def lint(c: Context, project: str | None = None):
     if chart is None:
         print(f"[helm.lint] {_NO_CHARTS}")
         return
-    c.run(f"helm lint {chart.path}", echo=True)
+    c.run(f"helm lint {chart.path.as_posix()}", echo=True)
 
 
 @task(
@@ -77,7 +77,7 @@ def package(c: Context, project: str | None = None, dev: bool = False):
         return
     if dev:
         set_dev(c, group=chart.group)
-    c.run(f"helm package {chart.path} --destination {_CHART_DIST_DIR}", echo=True)
+    c.run(f"helm package {chart.path.as_posix()} --destination {_CHART_DIST_DIR.as_posix()}", echo=True)
 
 
 @requires(NETWORK)
@@ -108,7 +108,7 @@ def push(c: Context, project: str | None = None, registry: str | None = None, pl
         raise ValueError(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
     # Chart.yaml holds the SemVer spelling, so that is what helm named the archive after.
     version = Version.parse(current_version(c, group=chart.group)).semver()
-    cmd = f"helm push {_CHART_DIST_DIR / f'{chart.name}-{version}.tgz'} {resolved_registry}"
+    cmd = f"helm push {(_CHART_DIST_DIR / f'{chart.name}-{version}.tgz').as_posix()} {resolved_registry}"
     if plain_http:
         cmd += " --plain-http"
     c.run(cmd, echo=True)

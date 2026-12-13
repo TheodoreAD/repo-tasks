@@ -66,10 +66,13 @@ def build(
         set_dev(c, group=image.group)
     resolved_tag = tag or Version.parse(current_version(c, group=image.group)).semver()
     target = f"{image.image}:{resolved_tag}"
+    # Forward slashes whatever the platform: `str(Path)` is `examples\sample\Dockerfile` on Windows,
+    # which is not what any doc, test or pasted command in this family spells.
+    build_args = f"-t {target} -f {image.dockerfile.as_posix()} {image.path.as_posix()}"
     if platforms:
-        cmd = f"docker buildx build --platform {platforms} -t {target} -f {image.dockerfile} {image.path} --push"
+        cmd = f"docker buildx build --platform {platforms} {build_args} --push"
     else:
-        cmd = f"docker build -t {target} -f {image.dockerfile} {image.path}"
+        cmd = f"docker build {build_args}"
     c.run(cmd, echo=True)
 
 
@@ -99,7 +102,7 @@ def check(c: Context, project: str | None = None):
         print(f"[docker.check] {_NO_IMAGES}")
         return
     for image in images:
-        c.run(f"docker build --check -f {image.dockerfile} {image.path}", echo=True)
+        c.run(f"docker build --check -f {image.dockerfile.as_posix()} {image.path.as_posix()}", echo=True)
 
 
 @requires(DOCKER)

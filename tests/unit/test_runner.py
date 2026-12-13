@@ -8,6 +8,7 @@ milliseconds.
 """
 
 import re
+import sys
 
 import pytest
 from invoke import Collection, Config, Context, Exit
@@ -17,6 +18,11 @@ from repo_tasks import runner
 from repo_tasks.runner import ReportingLocal
 
 _DURATION = re.compile(r"\d+\.\ds")
+
+# These commands are run by the platform's own shell, which on Windows is cmd.exe: it has no `seq` or
+# `printf` and reads quotes and `$(...)` differently, so the assertion would measure cmd.exe rather
+# than report mode. Linux CI runs them; the logic they pin is platform-free.
+posix_shell = pytest.mark.skipif(sys.platform == "win32", reason="runs a POSIX shell one-liner")
 
 
 def _fields(line: str) -> list[str]:
@@ -60,6 +66,7 @@ def test_enabled_follows_the_env_var(monkeypatch: pytest.MonkeyPatch):
     assert runner.enabled()
 
 
+@posix_shell
 def test_an_echoed_command_reports_one_line_and_folds_its_output(
     reporting: Context, capsys: pytest.CaptureFixture[str]
 ):
@@ -87,6 +94,7 @@ def test_a_command_with_no_output_gets_no_summary_column(reporting: Context, cap
     assert _fields(lines[0]) == ["true", "ok", "<s>"]
 
 
+@posix_shell
 def test_a_failure_replays_everything_and_raises_exit(reporting: Context, capsys: pytest.CaptureFixture[str]):
     """More than `UnexpectedExit`'s ten-line excerpt, and the verdict last so `| tail -3` on a red
     run names the command instead of showing whatever the tool happened to print."""
@@ -100,6 +108,7 @@ def test_a_failure_replays_everything_and_raises_exit(reporting: Context, capsys
     assert out.splitlines()[-1].endswith("exit=3 (output above)")
 
 
+@posix_shell
 def test_a_warning_caller_keeps_its_output_and_its_exit_code(reporting: Context, capsys: pytest.CaptureFixture[str]):
     """`warn=True` means the call site decides. `deps.lock` scrapes stderr for uv's moved-member
     hint, so the output is still replayed — but nothing is raised and it is not called a FAIL."""
@@ -111,6 +120,7 @@ def test_a_warning_caller_keeps_its_output_and_its_exit_code(reporting: Context,
     assert "trouble" in captured.err
 
 
+@posix_shell
 def test_pytest_exit_five_is_not_called_a_failure(reporting: Context, capsys: pytest.CaptureFixture[str]):
     """The case the report line exists not to lie about: a repo with no tests yet, where
     `testing.py` accepts exit 5 as a pass."""

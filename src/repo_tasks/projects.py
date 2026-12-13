@@ -241,7 +241,7 @@ def _project_at(path: Path, data: dict[str, object]) -> PythonProject | None:
     missing = [key for key in ("name", "version") if key not in project]
     if missing:
         raise ValueError(
-            f"{path / 'pyproject.toml'}: [project] declares no {' or '.join(missing)}"
+            f"{(path / 'pyproject.toml').as_posix()}: [project] declares no {' or '.join(missing)}"
             + (
                 ' — a version derived at build time (dynamic = ["version"]) is not supported: '
                 "repo-tasks reads and rewrites a static field"
