@@ -42,10 +42,10 @@ repo that found it:
 
 ## Evidence
 
-Found in `scaffoldapy`, session `7a3f34e6-b0c7-4532-8c89-ec43239414e7.jsonl` under
-`~/.claude/projects/-home-tdumitrescu-projects-github-com-personal-scaffoldapy/`, 2026-09-07, while
-running `inv test.all` to verify an unrelated GitHub Actions bump. The distinctive phrase to search
-that transcript for is "the anyio.abc.BlockingPortal alias is deprecated".
+Found in `scaffoldapy`, session `7a3f34e6-b0c7-4532-8c89-ec43239414e7.jsonl` under scaffoldapy's
+transcript folder in `~/.claude/projects/`, 2026-09-07, while running `inv test.all` to verify an
+unrelated GitHub Actions bump. The distinctive phrase to search that transcript for is "the
+anyio.abc.BlockingPortal alias is deprecated".
 
 **The repro needs no generation run**, in any repo whose tests import `fastapi.testclient` under the
 shipped `pytest.ini`:
