@@ -3,15 +3,15 @@ status: idea
 updated: 2026-12-13
 ---
 
-# Type-checker integration in repo-tasks: pyrefly or ty in place of basedpyright
+# Type-checker integration in repo-tasks: pyrefly in place of basedpyright
 
 ## Context
 
 basedpyright's maintainer put it in maintenance mode on 2026-11-24, so the family needs a successor.
-Every measurement behind this plan is in
-`plans/2026-12-13-experiment-replace-basedpyright-with-ty-checker-and-language-server.md`: rule
-coverage, speed, third-party typing, uv monorepos, the language server, inheritance, the Ruff audit.
-That plan is the evidence; this one is the design for repo-tasks and, through it, every consumer.
+Every measurement behind this plan is in `contributing/type-checker-selection.md`: rule coverage,
+speed, third-party typing, uv monorepos, the language server, inheritance, the Ruff audit. That doc
+is the evidence; this plan is the design for repo-tasks and, through it, every consumer. Reopening
+ty is `plans/2026-12-13-revisit-ty-as-the-type-checker-when-it-matures.md`.
 
 What repo-tasks owns today, so the change list is concrete:
 
@@ -40,13 +40,16 @@ usable language server). They differ on the two that decide the integration:
 | **Gate defaults**                       | `basic` preset hides errors with no config; exit 0 on warnings     | stricter defaults; exit 1 on warnings                      |
 | **Editor server**                       | good                                                               | best (10× lighter than basedpyright), Helix not documented |
 
-[NEEDS CLARIFICATION: which tool goes first. Recommended: **pyrefly for the gate**, because it is
-the only candidate that keeps the current profile (`reportAny`, exhaustive `match`) and the only one
-with a native inheritance mechanism, which is the tension this package has carried since 2026-08-30.
-ty is the better engine and the better fit for uv, and is the one to revisit when it ships an `Any`
-rule and match exhaustiveness (ty#1060). Not recommended: ty for the editor and pyrefly for the
-gate, which recreates the "IDE and CI disagree" problem basedpyright's own maintainer left pyright
-over.]
+[DECISION: pyrefly, per the user 2026-12-13: "let's adopt pyrefly, but keep all this valuable
+research for when ty matures." (decided 2026-12-13)]
+
+The question as it stood: which tool goes first. Recommended: **pyrefly for the gate**, because it
+is the only candidate that keeps the current profile (`reportAny`, exhaustive `match`) and the only
+one with a native inheritance mechanism, which is the tension this package has carried since
+2026-08-30. ty is the better engine and the better fit for uv, and is the one to revisit when it
+ships an `Any` rule and match exhaustiveness (ty#1060). Not recommended: ty for the editor and
+pyrefly for the gate, which recreates the "IDE and CI disagree" problem basedpyright's own
+maintainer left pyright over.
 
 ## Design for pyrefly (the recommended path)
 
