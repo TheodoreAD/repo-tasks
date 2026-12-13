@@ -8,7 +8,7 @@ from invoke import MockContext, Result
 
 from repo_tasks import selfinstall
 
-_LS_REMOTE_CMD = f"git ls-remote --tags --refs --sort=-v:refname {selfinstall._REPO_URL} 'v*'"
+_LS_REMOTE_CMD = f'git ls-remote --tags --refs --sort=-v:refname {selfinstall._REPO_URL} "v*"'
 
 
 def _ls_remote(*refs: str) -> dict[str, Result]:
@@ -30,7 +30,7 @@ _REPO_TASKS_ALONE = ("repo-tasks v1.4.2", "- inv", "- invoke", "- repo-tasks")
 
 
 def test_update_installs_latest_tag_when_tags_exist():
-    install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2'"
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2"'
     runs = {**_ls_remote("v1.4.2", "v1.4.1"), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)}
     c = MockContext(run=runs)
     selfinstall.update.body(c)
@@ -38,7 +38,7 @@ def test_update_installs_latest_tag_when_tags_exist():
 
 
 def test_update_falls_back_to_default_branch_when_no_tags_exist(capsys):
-    install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}'"
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}"'
     c = MockContext(run={**_ls_remote(), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)})
     selfinstall.update.body(c)
     c.run.assert_any_call(install_cmd, echo=True)
@@ -48,7 +48,7 @@ def test_update_falls_back_to_default_branch_when_no_tags_exist(capsys):
 def test_update_reports_a_separately_installed_invoke_tool(capsys):
     """The machine state that breaks every family repo at once: two uv tools both shipping `inv`,
     with uv marking neither as shadowed."""
-    install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2'"
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2"'
     listing = _tool_list(*_REPO_TASKS_ALONE, "invoke v3.0.3", "- inv", "- invoke")
     c = MockContext(run={**_ls_remote("v1.4.2"), **listing, install_cmd: Result(exited=0)})
     selfinstall.update.body(c)
@@ -63,7 +63,7 @@ def test_update_reports_a_separately_installed_invoke_tool(capsys):
 def test_update_does_not_read_repo_tasks_own_invoke_executable_as_a_second_tool(capsys):
     """`repo-tasks` ships `inv` and `invoke` itself, via `--with-executables-from invoke`. Those
     lines are what a conflict looks like from the outside, and they are the ordinary case."""
-    install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2'"
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2"'
     runs = {**_ls_remote("v1.4.2"), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)}
     selfinstall.update.body(MockContext(run=runs))
     assert "also installed as a uv tool" not in capsys.readouterr().out
@@ -72,7 +72,7 @@ def test_update_does_not_read_repo_tasks_own_invoke_executable_as_a_second_tool(
 def test_update_says_nothing_about_shadowing_when_uv_cannot_list_tools(capsys):
     """The install already succeeded, so a listing that fails answers nothing either way — and
     inventing a warning from it would be worse than staying quiet."""
-    install_cmd = f"{selfinstall._INSTALL_CMD} 'repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2'"
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}@v1.4.2"'
     runs = {
         **_ls_remote("v1.4.2"),
         selfinstall._TOOL_LIST_CMD: Result(stdout="", exited=127),

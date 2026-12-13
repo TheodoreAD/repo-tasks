@@ -32,7 +32,7 @@ def tracked_files(c: Context, *patterns: str) -> list[str]:
     Lives here rather than in quality.py, where it started, because docs.py needs the same listing
     and quality.py imports docs.py for the gate's pre-chain: the other direction would be an import
     cycle. Discovery is this module's job anyway."""
-    specs = " ".join(f"'{p}'" for p in patterns)
+    specs = " ".join(f'"{p}"' for p in patterns)  # double quotes: cmd.exe keeps single ones
     result = c.run(f"git ls-files --cached --others --exclude-standard -- {specs}", hide=True, warn=True)
     return result.stdout.split() if result.ok else []
 

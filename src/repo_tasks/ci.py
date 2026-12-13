@@ -94,7 +94,7 @@ def _job_ids(c: Context, run_id: int) -> list[int]:
     """The job ids of one run. Annotations hang off jobs, not off the run, so there is no way to
     ask for a run's annotations in one call."""
     endpoint = f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs"
-    result = c.run(f"gh api {endpoint} --jq '.jobs[].id'", hide=True, warn=True)
+    result = c.run(f'gh api {endpoint} --jq ".jobs[].id"', hide=True, warn=True)
     if not result.ok:
         return []
     return [int(line) for line in result.stdout.split() if line.isdigit()]

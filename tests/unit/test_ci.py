@@ -100,7 +100,7 @@ def _annotated(*, jobs: str, annotations: list[dict[str, str]], run_id: int = 7)
     return MockContext(
         run={
             f"gh run list --branch main --limit 10 --json {ci._FIELDS}": Result(stdout=listing, exited=0),
-            f"gh api repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs --jq '.jobs[].id'": Result(
+            f'gh api repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs --jq ".jobs[].id"': Result(
                 stdout=jobs, exited=0
             ),
             "gh api repos/{owner}/{repo}/check-runs/11/annotations": Result(stdout=json.dumps(annotations), exited=0),
@@ -171,7 +171,7 @@ def test_status_survives_a_token_that_cannot_read_check_runs(capsys):
     c = MockContext(
         run={
             f"gh run list --branch main --limit 10 --json {ci._FIELDS}": Result(stdout=listing, exited=0),
-            "gh api repos/{owner}/{repo}/actions/runs/7/jobs --jq '.jobs[].id'": Result(
+            'gh api repos/{owner}/{repo}/actions/runs/7/jobs --jq ".jobs[].id"': Result(
                 stdout="", stderr="HTTP 403", exited=1
             ),
         }
@@ -282,7 +282,7 @@ def _workflow_repo(tmp_path, body: str) -> MockContext:
     workflow.write_text(body, encoding="utf-8")
     return MockContext(
         run={
-            f"git ls-files --cached --others --exclude-standard -- '{tmp_path}/*.yml' '{tmp_path}/*.yaml'": Result(
+            f'git ls-files --cached --others --exclude-standard -- "{tmp_path}/*.yml" "{tmp_path}/*.yaml"': Result(
                 stdout=f"{workflow}\n", exited=0
             ),
             "gh api repos/astral-sh/setup-uv/releases/latest --jq .tag_name": Result(stdout="v10.0.1\n", exited=0),
@@ -305,7 +305,7 @@ def test_check_actions_reports_an_action_that_publishes_no_releases(tmp_path, ca
     workflow.write_text("      - uses: some/action@v1\n", encoding="utf-8")
     c = MockContext(
         run={
-            f"git ls-files --cached --others --exclude-standard -- '{tmp_path}/*.yml' '{tmp_path}/*.yaml'": Result(
+            f'git ls-files --cached --others --exclude-standard -- "{tmp_path}/*.yml" "{tmp_path}/*.yaml"': Result(
                 stdout=f"{workflow}\n", exited=0
             ),
             "gh api repos/some/action/releases/latest --jq .tag_name": Result(stdout="", stderr="HTTP 404", exited=1),
@@ -324,7 +324,7 @@ def _pinned_repo(tmp_path, body: str, tag_commits: dict[str, Result]) -> MockCon
     workflow.write_text(body, encoding="utf-8")
     return MockContext(
         run={
-            f"git ls-files --cached --others --exclude-standard -- '{tmp_path}/*.yml' '{tmp_path}/*.yaml'": Result(
+            f'git ls-files --cached --others --exclude-standard -- "{tmp_path}/*.yml" "{tmp_path}/*.yaml"': Result(
                 stdout=f"{workflow}\n", exited=0
             ),
             "gh api repos/actions/checkout/releases/latest --jq .tag_name": Result(stdout="v7.0.1\n", exited=0),

@@ -218,7 +218,7 @@ def pin(c: Context):
     if existing == declared:
         print(f"[venv.pin] .python-version already pins {declared}")
     else:
-        _ = _PYTHON_VERSION_FILE.write_text(f"{declared}\n", encoding="utf-8")
+        _ = _PYTHON_VERSION_FILE.write_text(f"{declared}\n", encoding="utf-8", newline="\n")
         was = f" (was {existing})" if existing else ""
         print(f"[venv.pin] .python-version pins {declared}{was}")
 

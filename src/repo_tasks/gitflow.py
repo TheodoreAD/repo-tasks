@@ -48,7 +48,7 @@ def _open_release_branch(c: Context, remote: bool = False) -> str | None:
     a release that exists only locally could not receive the sync PR anyway. Local mode keeps local
     refs, since it deletes its own branches as it goes and may have no remote at all."""
     if remote:
-        refs = c.run("git ls-remote --heads origin 'refs/heads/release/*'", hide=True).stdout.splitlines()
+        refs = c.run('git ls-remote --heads origin "refs/heads/release/*"', hide=True).stdout.splitlines()
         names = [line.split()[1].removeprefix("refs/heads/") for line in refs if line.strip()]
     else:
         names = c.run('git for-each-ref --format="%(refname:short)" refs/heads/release/*', hide=True).stdout.split()

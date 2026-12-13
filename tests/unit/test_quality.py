@@ -21,10 +21,10 @@ from repo_tasks import deps, docs, quality, testing
 GateStep = Task[Callable[[Context], None]]
 
 _WORKFLOW_LISTING = (
-    "git ls-files --cached --others --exclude-standard -- '.github/workflows/*.yml' '.github/workflows/*.yaml'"
+    'git ls-files --cached --others --exclude-standard -- ".github/workflows/*.yml" ".github/workflows/*.yaml"'
 )
 
-_DOCKERFILE_LISTING = "git ls-files --cached --others --exclude-standard -- 'Dockerfile' '*/Dockerfile' '*.Dockerfile'"
+_DOCKERFILE_LISTING = 'git ls-files --cached --others --exclude-standard -- "Dockerfile" "*/Dockerfile" "*.Dockerfile"'
 
 
 def test_lint_check(c):
@@ -84,13 +84,13 @@ def test_sh_files_command_failure_treated_as_empty():
 def test_shell_check_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_check.body(c)
-    c.run.assert_called_once_with("git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True)
+    c.run.assert_called_once_with('git ls-files --cached --others --exclude-standard -- "*.sh"', hide=True, warn=True)
 
 
 def test_shell_check_runs_shellcheck_when_files_found():
     c = MockContext(
         run={
-            "git ls-files --cached --others --exclude-standard -- '*.sh'": Result(stdout="./a.sh\n", exited=0),
+            'git ls-files --cached --others --exclude-standard -- "*.sh"': Result(stdout="./a.sh\n", exited=0),
             "shellcheck ./a.sh": Result(exited=0),
         }
     )
@@ -241,7 +241,7 @@ def test_check_gates_on_shell_format_check():
 def test_shell_format_check_runs_shfmt_diff_when_files_found():
     c = MockContext(
         run={
-            "git ls-files --cached --others --exclude-standard -- '*.sh'": Result(stdout="./a.sh\n", exited=0),
+            'git ls-files --cached --others --exclude-standard -- "*.sh"': Result(stdout="./a.sh\n", exited=0),
             "shfmt -d ./a.sh": Result(exited=0),
         }
     )
@@ -255,19 +255,19 @@ def test_shell_format_check_runs_shfmt_diff_when_files_found():
 def test_shell_format_check_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_format_check.body(c)
-    c.run.assert_called_once_with("git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True)
+    c.run.assert_called_once_with('git ls-files --cached --others --exclude-standard -- "*.sh"', hide=True, warn=True)
 
 
 def test_shell_format_apply_noop_when_no_sh_files():
     c = MockContext(run=Result(stdout="", exited=0))
     quality.shell_format_apply.body(c)
-    c.run.assert_called_once_with("git ls-files --cached --others --exclude-standard -- '*.sh'", hide=True, warn=True)
+    c.run.assert_called_once_with('git ls-files --cached --others --exclude-standard -- "*.sh"', hide=True, warn=True)
 
 
 def test_shell_format_apply_runs_shfmt_when_files_found():
     c = MockContext(
         run={
-            "git ls-files --cached --others --exclude-standard -- '*.sh'": Result(stdout="./a.sh\n", exited=0),
+            'git ls-files --cached --others --exclude-standard -- "*.sh"': Result(stdout="./a.sh\n", exited=0),
             "shfmt -w ./a.sh": Result(exited=0),
         }
     )
@@ -291,7 +291,7 @@ def test_unconditional_steps_preflight_their_binary(c, monkeypatch, step: GateSt
     c.run.assert_not_called()
 
 
-_SH_LISTING = "git ls-files --cached --others --exclude-standard -- '*.sh'"
+_SH_LISTING = 'git ls-files --cached --others --exclude-standard -- "*.sh"'
 
 
 @pytest.mark.parametrize(

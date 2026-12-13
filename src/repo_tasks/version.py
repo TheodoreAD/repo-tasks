@@ -361,7 +361,7 @@ def set_dev(c: Context, group: str | None = None) -> str:
         text = entry.filename.read_text(encoding="utf-8")
         if search not in text:
             raise ValueError(f"did not find {search!r} in {entry.filename.as_posix()} — nothing rewritten")
-        _ = entry.filename.write_text(text.replace(search, replace, 1), encoding="utf-8")
+        _ = entry.filename.write_text(text.replace(search, replace, 1), encoding="utf-8", newline="\n")
         print(f"[version.set_dev] {entry.filename.as_posix()}: {search.splitlines()[-1]} -> {replace.splitlines()[-1]}")
     print(f"[version.set_dev] undo with: git restore {' '.join(e.filename.as_posix() for e in entries)}")
     return new.pep440()

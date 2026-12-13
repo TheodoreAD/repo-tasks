@@ -61,7 +61,7 @@ command -v uv > /dev/null 2>&1 || {{
 def _remote_tags(c: Context) -> list[str]:
     """Every `vX.Y.Z` tag on the upstream repo, newest first — empty if it has none yet, which is
     what `update` falls back to the default branch for."""
-    result = c.run(f"git ls-remote --tags --refs --sort=-v:refname {_REPO_URL} 'v*'", hide=True, warn=True)
+    result = c.run(f'git ls-remote --tags --refs --sort=-v:refname {_REPO_URL} "v*"', hide=True, warn=True)
     if not result.ok or not result.stdout.strip():
         return []
     return [ref.rsplit("refs/tags/", 1)[-1] for ref in result.stdout.strip().splitlines()]
@@ -193,7 +193,7 @@ def update(c: Context):
     else:
         target = f"repo-tasks @ git+{_REPO_URL}"
         print("[repo-tasks.update] no tagged release found yet — installing from the default branch")
-    c.run(f"{_INSTALL_CMD} '{target}'", echo=True)
+    c.run(f'{_INSTALL_CMD} "{target}"', echo=True)
     _report_a_shadowing_invoke_tool(_installed_tools(c), reporter="repo-tasks.update", just_installed=True)
 
 
@@ -342,6 +342,6 @@ def stamp(c: Context):
             "`inv configure` if you meant to move forward."
         )
     script = _STAMP_TEMPLATE.format(install_cmd=_INSTALL_CMD, repo_url=_REPO_URL, pinned_ref=pinned_ref)
-    _STAMP_PATH.write_text(script, encoding="utf-8")
+    _STAMP_PATH.write_text(script, encoding="utf-8", newline="\n")  # bash reads it, on Windows too
     _STAMP_PATH.chmod(_STAMP_PATH.stat().st_mode | 0o111)
     print(f"[repo-tasks.stamp] wrote {_STAMP_PATH}" + (f", pinned to v{active}" if pinned_ref else ""))

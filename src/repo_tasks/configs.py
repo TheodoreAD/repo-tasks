@@ -846,7 +846,9 @@ def ensure_deps(c: Context):
         _report_self_exclusion(self_entry)
         canonical = [dep for dep in canonical if dep != self_entry]
         deps = "\n".join(f'  "{dep}",' for dep in canonical)
-        pyproject_path.write_text(_DUMMY_PYPROJECT_TEMPLATE.format(name=name, deps=deps), encoding="utf-8")
+        pyproject_path.write_text(
+            _DUMMY_PYPROJECT_TEMPLATE.format(name=name, deps=deps), encoding="utf-8", newline="\n"
+        )
         print(f"[configs.ensure-deps] created pyproject.toml (project name: {name!r})")
         for dep in canonical:
             print(f"[configs.ensure-deps] {_bare_name(dep)} added")
@@ -862,7 +864,7 @@ def ensure_deps(c: Context):
             # venv, hence the pyright suppression. Same shape scaffoldapy's own template/tasks.py
             # uses, for the same reason.
             tasks_content = 'from repo_tasks import ns  # pyright: ignore[reportMissingImports]\n\n__all__ = ["ns"]\n'
-            tasks_py.write_text(tasks_content, encoding="utf-8")
+            tasks_py.write_text(tasks_content, encoding="utf-8", newline="\n")
             print("[configs.ensure-deps] created tasks.py")
         # A repo with no pyproject.toml also has none of the canonical tool configs
         # (ruff.toml/dprint.json/pyrightconfig.json/pytest.ini/.editorconfig) — `inv quality.check`
@@ -907,4 +909,6 @@ def ensure_deps(c: Context):
             text[: array.key_start] + f"dev = [\n{insertion}]" + text[array.items_end + 1 :], encoding="utf-8"
         )
         return
-    pyproject_path.write_text(text[: array.items_end] + insertion + text[array.items_end :], encoding="utf-8")
+    pyproject_path.write_text(
+        text[: array.items_end] + insertion + text[array.items_end :], encoding="utf-8", newline="\n"
+    )

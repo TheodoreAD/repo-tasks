@@ -8,11 +8,12 @@ member, a
 member dir with no pyproject.toml, a table-less root), independent of whatever the dogfood sample
 happens to look like."""
 
+import ast
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from invoke import MockContext, Result
+from invoke import Config, Context, MockContext, Result
 
 from repo_tasks import projects
 
@@ -39,10 +40,42 @@ def test_tracked_files_quotes_every_pathspec():
     c = MockContext(run=Result(stdout="a.md\ndocs/b.md\n", exited=0))
     assert projects.tracked_files(c, "*.md", "docs/*.md") == ["a.md", "docs/b.md"]
     c.run.assert_called_once_with(
-        "git ls-files --cached --others --exclude-standard -- '*.md' 'docs/*.md'",
+        'git ls-files --cached --others --exclude-standard -- "*.md" "docs/*.md"',
         hide=True,
         warn=True,
     )
+
+
+def test_tracked_files_finds_files_through_the_real_shell(tmp_cwd):
+    # A mock cannot see quoting. Single quotes reach git as part of the pattern under cmd.exe, so
+    # every file-gated check found nothing on Windows and passed without running.
+    c = Context(Config(overrides={"run": {"in_stream": False}}))  # pytest owns stdin
+    c.run("git init -q", hide=True)
+    (tmp_cwd / "a.sh").write_text("true\n", encoding="utf-8")
+    (tmp_cwd / "docs").mkdir()
+    (tmp_cwd / "docs" / "b.md").write_text("b\n", encoding="utf-8")
+    assert projects.tracked_files(c, "*.sh", "docs/*.md") == ["a.sh", "docs/b.md"]
+
+
+def test_no_literal_command_is_single_quoted():
+    # cmd.exe does not strip single quotes, so a command written with them runs differently there.
+    source = Path(projects.__file__).parent
+    offenders = [
+        f"{module.name}:{node.lineno}"
+        for module in sorted(source.glob("*.py"))
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+        and node.args
+        and "'" in "".join(_literal_parts(node.args[0]))
+    ]
+    assert offenders == []
+
+
+def _literal_parts(node: ast.expr) -> list[str]:
+    parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+    return [part.value for part in parts if isinstance(part, ast.Constant) and isinstance(part.value, str)]
 
 
 def test_tracked_files_empty_outside_a_git_repo():

@@ -364,7 +364,7 @@ def generate(c: Context):
         # shows as modified after every `inv quality.fix` forever — the oscillation this ordering
         # exists to remove, reintroduced by the generator instead of by the renderer's padding.
         if spliced is not None and _normalized(spliced) != _normalized(current):
-            _ = path.write_text(spliced, encoding="utf-8")
+            _ = path.write_text(spliced, encoding="utf-8", newline="\n")
             print(f"[docs.generate] regenerated {name} in {path}")
     for command in docs_generators():
         c.run(command, echo=True)

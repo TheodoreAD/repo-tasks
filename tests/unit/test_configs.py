@@ -147,7 +147,7 @@ def _include_repo(tmp_cwd: Path, include: str, toml: str, *files: str) -> MockCo
         (tmp_cwd / "repo-tasks.toml").write_text(toml, encoding="utf-8")
     listing = "".join(f"{file}\n" for file in files)
     return MockContext(
-        run={"git ls-files --cached --others --exclude-standard -- '*.py'": Result(stdout=listing, exited=0)}
+        run={'git ls-files --cached --others --exclude-standard -- "*.py"': Result(stdout=listing, exited=0)}
     )
 
 
