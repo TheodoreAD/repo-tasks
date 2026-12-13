@@ -31,6 +31,8 @@ The user, 2026-12-13, after `v0.9.0` was offered as the step that lets other rep
 ## Found during the sweep
 
 - `v0.9.1` released for the Windows bugs above.
+- A repo on the global tool has no `repo_tasks` in its venv, so pyrefly reported its `tasks.py`
+  import: every generated repo failed. `v0.9.2` lists it under `ignore-missing-imports`.
 - `typecheck.adopt` seeded a stray backtick and told the reader to drop basedpyright, which the
   manifest re-adds. Fixed on `main`; rides the next release.
 - Consumers keep their `# pyright: ignore` comments and basedpyright in the dev group, so an editor
