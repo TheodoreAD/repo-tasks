@@ -7,6 +7,7 @@ past a green suite for five days. The commands are `printf`/`exit` one-liners, s
 milliseconds.
 """
 
+import io
 import re
 import sys
 
@@ -218,6 +219,43 @@ def test_configure_installs_the_failure_note_when_report_mode_is_off(monkeypatch
     namespace = Collection()
     assert runner.configure(namespace) is False
     assert namespace.configuration()["runners"]["local"] is FailureNoteLocal
+
+
+def test_the_runners_flush_this_processs_buffers_before_a_command_starts(
+    noting: Context, monkeypatch: pytest.MonkeyPatch
+):
+    # Otherwise the echo line waits in a block buffer while the child's stderr arrives above it.
+    flushed: list[str] = []
+
+    class Spy(io.StringIO):
+        # pyrefly: ignore[missing-override-decorator]
+        def flush(self) -> None:  # pyright: ignore[reportImplicitOverride]
+            flushed.append("flush")
+            super().flush()
+
+    monkeypatch.setattr(sys, "stdout", Spy())
+    noting.run("exit 0", echo=True)
+    assert flushed
+
+
+def test_no_color_takes_the_colour_codes_out_of_the_echo_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.delenv("REPO_TASKS_RUN_REPORT", raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
+    namespace = Collection()
+    runner.configure(namespace)
+    c = Context(config=Config(overrides=namespace.configuration()))
+    c.config["run"]["in_stream"] = False
+    c.run("exit 0", echo=True)
+    assert "\x1b[" not in capsys.readouterr().out
+
+
+def test_without_no_color_invokes_own_echo_format_is_left_alone(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    namespace = Collection()
+    runner.configure(namespace)
+    assert "run" not in namespace.configuration()
 
 
 def test_a_failed_echoed_command_ends_with_a_line_naming_it_and_exits_with_its_code(

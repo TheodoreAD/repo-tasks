@@ -136,7 +136,22 @@ def _fail_line(label: str, exited: int | None) -> str:
     return f"FAIL | {label} | exit={exited} (output above)"
 
 
-class FailureNoteLocal(Local):
+class _Ordered(Local):
+    """`Local` that empties this process's own buffers before a command starts.
+
+    Under a redirect `sys.stdout` is block-buffered while the child's stderr is not, so the echo line
+    naming a step sat in the buffer while that step's INFO lines arrived above it: walking six
+    consumers (2026-12-21), pyrefly's and zizmor's lines printed above the `dprint check` header, and
+    a traceback above its own `pytest` header, so the wrong step looked as if it had failed."""
+
+    # pyrefly: ignore[missing-override-decorator]
+    def start(self, command: str, shell: str, env: dict[str, str]) -> None:  # pyright: ignore[reportImplicitOverride]
+        sys.stdout.flush()
+        sys.stderr.flush()
+        super().start(command, shell, env)
+
+
+class FailureNoteLocal(_Ordered):
     """Stock `Local`, plus the one line stock invoke leaves out: which command failed.
 
     Report mode is opt-in because it changes what every run looks like, and that stays true. This is
@@ -167,7 +182,7 @@ class FailureNoteLocal(Local):
         raise UnexpectedExit(result)
 
 
-class ReportingLocal(Local):
+class ReportingLocal(_Ordered):
     """`Local`, plus a report line for every command run with `echo=True`.
 
     Anything else — an internal `hide=True` query, or a caller that named `hide` itself — is passed
@@ -271,5 +286,10 @@ def configure(namespace: Collection) -> bool:
     a last line naming a command that failed. The two modes share that line, so a consumer that
     calls this gets it either way.
     """
-    namespace.configure({"runners": {"local": ReportingLocal if enabled() else FailureNoteLocal}})
+    settings: dict[str, object] = {"runners": {"local": ReportingLocal if enabled() else FailureNoteLocal}}
+    if os.environ.get("NO_COLOR"):
+        # https://no-color.org: any non-empty value. invoke colours the echoed command itself, in a
+        # format string it reads from config, so this is the one place the codes can be taken out.
+        settings["run"] = {"echo_format": "{command}"}
+    namespace.configure(settings)
     return enabled()

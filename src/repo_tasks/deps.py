@@ -13,6 +13,7 @@ from invoke import Context, Exit, task
 from .configs import quality_dep_names
 from .nextsteps import next_steps
 from .requirements import NETWORK, requires
+from .runner import enabled as runner_enabled
 
 # The one `uv lock` failure a plain re-run never fixes: a workspace member that *moved*. uv.lock
 # records the member's `source = { editable = "<old path>" }` and uv reads that stale entry before
@@ -53,8 +54,14 @@ def lock(c: Context, upgrade: bool = False, package: list[str] | None = None):
 @task
 def check(c: Context):
     """Check uv.lock is up-to-date with pyproject.toml, read-only, no .venv needed. A gate step,
-    echoed like every effectful command, so report mode reports it (see runner.py)."""
+    echoed like every effectful command, so report mode reports it (see runner.py).
+
+    Says so when it passes. uv's own output is `Resolved 41 packages in 0.81ms`, which reads as
+    progress and not as an answer (found walking six consumers, 2026-12-21). Report mode already
+    carries uv's line as the step's summary, so the sentence is for the plain run only."""
     c.run("uv lock --check", echo=True)
+    if not runner_enabled():
+        print("[deps.check] uv.lock matches pyproject.toml")
 
 
 @requires(NETWORK)
