@@ -44,6 +44,9 @@ tab, so this is what keeps a failed run from going unnoticed; see
   replaces basedpyright and ty is kept ready: the measured comparison (speed, strictness, rule
   coverage, untyped libraries, inheritance, uv monorepos, language servers, what Ruff must cover)
   and what would reopen ty.
+- [`contributing/modes-and-doctor.md`](contributing/modes-and-doctor.md) — the two ways a repo
+  consumes repo-tasks (repo mode for a Python project, global for one without), why the mode is
+  derived and not declared, and what `inv doctor` checks and why.
 - [`contributing/javascript.md`](contributing/javascript.md) — the JavaScript half of the gate: why
   Biome and `tsc --checkJs`, why roots are declared in `repo-tasks.toml` and not found, where the
   tools live, what `biome-base.json` shares and what stays per root, and what is not in the gate.

@@ -40,11 +40,12 @@ tooling those configs need; `promote` runs the other direction and is for this r
 this package's own daily-driver global install, decoupled from any consumer's dependency groups) —
 extracted from [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own
 `tasks/` directory so a fix or improvement lands once and reaches every consumer deliberately (a
-pinned dependency bump), instead of being hand-copied and silently drifting per repo.
-`inv configure` (bare, unnested) is the one command anything outside this package should ever need
-to name directly — `venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without
-anything downstream (a [`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a
-human) noticing.
+pinned dependency bump), instead of being hand-copied and silently drifting per repo. `inv doctor`
+(bare too) checks the checkout is set up for all of this and prints the fix beside each problem; it
+is the command to run first when a task misbehaves. `inv configure` (bare, unnested) is the one
+command anything outside this package should ever need to name directly —
+`venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without anything downstream (a
+[`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a human) noticing.
 
 ## Scope
 
