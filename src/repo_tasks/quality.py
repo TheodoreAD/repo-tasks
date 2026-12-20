@@ -26,6 +26,7 @@ from .docs import build as docs_build
 from .docs import generate as docs_generate
 from .docs import generate_check as docs_generate_check
 from .docs import link_check
+from .javascript import js_apply, js_check
 from .nextsteps import next_steps
 from .projects import tracked_files
 from .runner import verdict
@@ -237,10 +238,10 @@ def dockerfile_check(c: Context):
         _nothing_to_check("dockerfile-check", "Dockerfile")
 
 
-@task(pre=[docs_generate, lint_apply, format_apply, shell_format_apply])
+@task(pre=[docs_generate, lint_apply, format_apply, shell_format_apply, js_apply])
 def fix(c: Context):
     """Fix everything auto-fixable: generate the docs blocks, then ruff --fix, ruff format,
-    dprint fmt, shfmt -w.
+    dprint fmt, shfmt -w, and Biome's fixes for each declared JavaScript root.
 
     Generation runs **first**, and the order is the decision rather than an arrangement. A generator
     that runs after the formatters has to emit output already in the formatter's own style — the
@@ -262,6 +263,7 @@ _CHECKS = (
     shell_format_check,
     workflow_check,
     dockerfile_check,
+    js_check,
     link_check,
     docs_generate_check,
     deps_check,
@@ -337,6 +339,8 @@ ns: Collection = Collection(
     shell_format_apply,
     workflow_check,
     dockerfile_check,
+    js_check,
+    js_apply,
     fix,
     check,
     precommit,

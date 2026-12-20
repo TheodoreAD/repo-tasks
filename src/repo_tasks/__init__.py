@@ -19,6 +19,7 @@ from . import (
     docs,
     gitflow,
     helm,
+    javascript,
     quality,
     release,
     runner,
@@ -58,6 +59,7 @@ ns.add_collection(Collection.from_module(agents), name="agents")
 ns.add_collection(Collection.from_module(dist), name="dist")
 ns.add_collection(Collection.from_module(docker), name="docker")
 ns.add_collection(Collection.from_module(helm), name="helm")
+ns.add_collection(Collection.from_module(javascript), name="javascript")
 ns.add_collection(Collection.from_module(configs), name="configs")
 ns.add_collection(Collection.from_module(typecheck), name="typecheck")
 # Nested like the rest, so it ships to every consumer rather than only to this repo. Harmless

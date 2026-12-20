@@ -2,11 +2,11 @@
 
 Shared, reproducible [invoke](https://www.pyinvoke.org/) tasks for personal Python repos — one
 module per facility: `quality` (`lint`/`format`/`type_check`/`verify_types`/`shell_check`/
-`shell_format`/`workflow_check`/`dockerfile_check`, and the composite `fix`/`check`/`precommit`
-graph), `test` (one target per tier — `unit`/`integration`/`smoke`/`regression`/`all`, with only the
-unit tier in the default gate, plus `untested-modules` and the standalone `coverage` report — plus
-`workflows`, which runs the repo's GitHub Actions locally through
-[act](https://github.com/nektos/act)), `venv`
+`shell_format`/`workflow_check`/`dockerfile_check`/`js_check`/`js_apply`, and the composite
+`fix`/`check`/`precommit` graph), `test` (one target per tier —
+`unit`/`integration`/`smoke`/`regression`/`all`, with only the unit tier in the default gate, plus
+`untested-modules` and the standalone `coverage` report — plus `workflows`, which runs the repo's
+GitHub Actions locally through [act](https://github.com/nektos/act)), `venv`
 (`sync`/`create`/`recreate`/`delete`/`pin`/`check`/`install_wheel` — lock-respecting venv lifecycle,
 CI/docker-aware, with `pin`/`check`/`recreate` keeping the interpreter matched to
 `requires-python`), `deps` (`lock`/`check`/`list`/`tree`/`export`/`audit` — the only tasks that ever
@@ -29,19 +29,21 @@ all of the above), `docs` (`clean`/`build`/`serve`, wrapping [zensical](https://
 `link_check`, the dependency-free relative-link check that runs in the gate), `ci`
 (`status`/`check-actions` — GitHub Actions read through `gh`: the previous push's conclusion, the
 warning annotations a green run hides, and which pinned actions are behind their latest release),
+`javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; its
+`js_check`/`js_apply` gate steps live in `quality` and no-op with none declared),
 `configs` (`pull`/`diff`/`ensure_deps`/`promote` — materializes
-`ruff.toml`/`pyrightconfig.json`/`dprint.json`/`pytest.ini`/`zizmor.yml`/ `.editorconfig` from this
-package's own canonical copies, reports what a consumer is behind on, and declares the quality
-tooling those configs need; `promote` runs the other direction and is for this repo only), and
-`repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`, managing
-this package's own daily-driver global install, decoupled from any consumer's dependency groups) —
-extracted from [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own
-`tasks/` directory so a fix or improvement lands once and reaches every consumer deliberately (a
-pinned dependency bump), instead of being hand-copied and silently drifting per repo.
-`inv configure` (bare, unnested) is the one command anything outside this package should ever need
-to name directly — `venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without
-anything downstream (a [`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a
-human) noticing.
+`ruff.toml`/`pyrightconfig.json`/`dprint.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`/`biome-base.json`
+from this package's own canonical copies, reports what a consumer is behind on, and declares the
+quality tooling those configs need; `promote` runs the other direction and is for this repo only),
+and `repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`,
+managing this package's own daily-driver global install, decoupled from any consumer's dependency
+groups) — extracted from
+[power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
+directory so a fix or improvement lands once and reaches every consumer deliberately (a pinned
+dependency bump), instead of being hand-copied and silently drifting per repo. `inv configure`
+(bare, unnested) is the one command anything outside this package should ever need to name directly
+— `venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without anything downstream (a
+[`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a human) noticing.
 
 ## Scope
 
@@ -68,8 +70,9 @@ better than a scrollback. A consumer whose `tasks.py` builds its own root `Colle
 importing `ns` calls `runner.configure(namespace)` to get that, since the variable alone reaches
 only this package's own collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero
 `*.sh` files, `workflow_check` (actionlint + zizmor) on one with no `.github/workflows`, and
-`dockerfile_check` (hadolint) on one with no Dockerfiles, so they're safe to run unconditionally —
-no per-repo opt-out needed.
+`dockerfile_check` (hadolint) on one with no Dockerfiles, and `js_check`/`js_apply` (Biome, `tsc`)
+on one that declares no JavaScript root, so they're safe to run unconditionally — no per-repo
+opt-out needed.
 
 Each tool gets its own dedicated config file (`ruff.toml`, `pyrightconfig.json`, `pytest.ini`) — not
 consolidated into `pyproject.toml` — so a template-driven config update across many repos can
@@ -209,6 +212,7 @@ with a message naming the task.
 | `inv gitflow.support-hotfix-start`    | network         |
 | `inv helm.login`                      | network         |
 | `inv helm.push`                       | network         |
+| `inv javascript.install`              | network         |
 | `inv release.create`                  | gh, network     |
 | `inv release.push-tag`                | network         |
 | `inv repo-tasks.stamp`                | network         |

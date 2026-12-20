@@ -184,6 +184,20 @@ def _pyright_setting(key: str, root: Path) -> list[str]:
     return [str(entry) for entry in cast(list[object], pyright.get(key, []))]
 
 
+def javascript_roots(root: Path = _CWD) -> list[str]:
+    """Folders this repo keeps JavaScript in — `repo-tasks.toml`'s `[javascript] roots`, relative to
+    the repo root, empty when the file or the key is absent.
+
+    **Declared, never derived.** A scan for `package.json` would find the one inside a vendored
+    upstream tree, a fixture or a docs theme, and hold a repo's gate hostage to code it does not own
+    — the same reason `[pyright] unchecked` is a declaration and not a guess. Each root is a folder
+    with its own `package.json`, lockfile and tool config, so what a root checks stays that folder's
+    business and only the discovery is shared."""
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    javascript = cast(dict[str, object], data.get("javascript", {}))
+    return [str(entry) for entry in cast(list[object], javascript.get("roots", []))]
+
+
 def security_caller_declined(root: Path = _CWD) -> str | None:
     """Why this repo calls no shared security workflow on purpose — `repo-tasks.toml`'s
     `[security] caller = false` and its `reason` — or None where it has not declined one.

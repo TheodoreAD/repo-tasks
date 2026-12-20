@@ -47,7 +47,9 @@ from .projects import (
 from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
 # `pyrefly-base.toml` is the shipped half of the pyrefly profile and is pulled verbatim like the rest; the
-# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py.
+# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py. `biome-base.json`
+# is the same split for JavaScript: formatter and lint settings shared, while a root's own `biome.json`
+# extends it and owns what differs (`files.includes`, `root`, any rule it turns off) — see javascript.py.
 _CONFIG_FILES = [
     "ruff.toml",
     "pyrightconfig.json",
@@ -56,6 +58,7 @@ _CONFIG_FILES = [
     "pytest.ini",
     "zizmor.yml",
     ".editorconfig",
+    "biome-base.json",
 ]
 
 _SOURCE_HELP = "Override the config source: git:<url> or local:<path> (default: the installed repo_tasks package)"
