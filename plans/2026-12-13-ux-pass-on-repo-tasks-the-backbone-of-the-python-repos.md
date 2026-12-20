@@ -278,24 +278,29 @@ outputs are local, in a session scratchpad. Every row below was run, not read of
   the tool's own config name. dprint finds a `dprint.json` in a subdirectory as a nested project
   config, so the child's `includes` stopped restricting that directory; ruff treats a `ruff.toml`
   inside a directory as that subtree's own config.]
-- [DECISION: **the layout is switched by the directory's presence, not by a setting**, and the move
-  is an explicit command (`configs.migrate`, never part of `pull` or the gate). Today `configs.pull`
-  overwrites the root files; a bump that made it write stubs would break every consumer with a root
-  `ruff.toml` it has edited. With no `.repo-tasks/`, `pull` behaves as it does now. `migrate` writes
-  the bases, turns a root file that equals the old canonical into a one-line extending stub, and for
-  a root file with local edits leaves it and says what to move by hand. After it, `pull` rewrites
-  only `.repo-tasks/` and never a repo-owned root file. This is a transition that the pilot repo
-  skips: it is born layered.]
-
-**Silent-pass traps the design must catch**, each measured: (1) basedpyright with a child holding
-only `extends` reported `0 errors` and exited 0 with `filesAnalyzed=0`; (2) a root `pytest.ini`
-beside `.repo-tasks/pytest.ini` ignores the base, and `-c` into the dot directory silently drops
-`testpaths`; (3) Biome with a base `files.includes` of `../src/**` checked one file and exited 0
-while `src/f.js` was broken. Two near-silent ones: ruff's base `per-file-ignores "tests/*"` and
-pyrefly's tests tier as above. So `inv doctor` verifies each layered tool **loads** its base (the
-settings the tool reports, not the file's presence), and a repo whose `.gitignore` carries `.*`
-hides new files in `.repo-tasks/` from `git ls-files --others --exclude-standard`, which doctor also
-says.
+- [DECISION: **one layout, entered through an explicit `configs.migrate`** (revised the same day
+  from "switched by the directory's presence", which would have meant two shipped sets of base
+  files, one root-relative and one directory-relative, kept in step for as long as any consumer
+  stays on the old one). Every consumer is pinned by tag and the six are the user's own, so a single
+  layout and a loud signal is simpler and safer than a transition mode. From the release that ships
+  it, `configs.pull` writes the four shipped bases into `.repo-tasks/` (always safe: nothing
+  repo-owned lives there), writes a root stub extending its base only where the root file is
+  **absent**, and never overwrites a root `ruff.toml`, `dprint.json`, `biome.json` or
+  `pyrefly.toml`. A root file that does not extend its base is reported, by `pull`, `configs.diff`
+  and `inv doctor`, as "layering inactive for <tool>", with `inv configs.migrate` as the next step:
+  that is trap 1 below turned into a finding. `migrate` is never part of `pull` or the gate; it
+  turns a root file that equals the old canonical into the extending stub, and for one with local
+  edits leaves it and prints what to move. Consumers move in a sweep
+  (`contributing/consumer-sweep.md`) when they bump, each on its own commit; a consumer that has not
+  bumped is untouched. The pilot repo is born layered.] **Silent-pass traps the design must catch**,
+  each measured: (1) basedpyright with a child holding only `extends` reported `0 errors` and exited
+  0 with `filesAnalyzed=0`; (2) a root `pytest.ini` beside `.repo-tasks/pytest.ini` ignores the
+  base, and `-c` into the dot directory silently drops `testpaths`; (3) Biome with a base
+  `files.includes` of `../src/**` checked one file and exited 0 while `src/f.js` was broken. Two
+  near-silent ones: ruff's base `per-file-ignores "tests/*"` and pyrefly's tests tier as above. So
+  `inv doctor` verifies each layered tool **loads** its base (the settings the tool reports, not the
+  file's presence), and a repo whose `.gitignore` carries `.*` hides new files in `.repo-tasks/`
+  from `git ls-files --others --exclude-standard`, which doctor also says.
 
 Not probed: `[tool.ruff] extend` inside `pyproject.toml`, and any behaviour on Linux or WSL.
 
