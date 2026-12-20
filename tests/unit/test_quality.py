@@ -8,7 +8,7 @@ own environment has every gate binary — which is the preflight's whole premise
 behaviour is covered in test_configs.py, where it lives; the tests here pin the wiring."""
 
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import pytest
 from invoke import Context, Exit, MockContext, Result, Task
@@ -335,3 +335,53 @@ def test_a_file_gated_step_says_when_it_had_nothing_to_check(
     step.body(MockContext())
 
     assert expected in capsys.readouterr().out
+
+
+# The gate as it was before `related` existed, by name. Spelled out rather than derived from
+# `_CHECKS`, so a refactor that quietly changed what the full gate runs fails here.
+_FULL_GATE = [
+    "lint_check",
+    "format_check",
+    "type_check",
+    "shell_check",
+    "shell_format_check",
+    "workflow_check",
+    "dockerfile_check",
+    "js_check",
+    "link_check",
+    "generate-check",
+    "check",
+    "untested_modules",
+    "unit",
+]
+
+
+def _names(steps: Sequence[object]) -> list[str]:
+    # A `Call` (a task with arguments) would drop out of this list and fail the equality, loudly.
+    return [step.name for step in steps if isinstance(step, Task)]
+
+
+def test_check_and_precommit_are_the_full_gate_and_unchanged_by_related():
+    assert _names(quality.check.pre) == _FULL_GATE
+    assert _names(quality.precommit.pre) == ["fix", *_FULL_GATE, "build"]
+    assert testing.related not in quality.check.pre
+    assert testing.related not in quality.precommit.pre
+
+
+def test_related_swaps_the_unit_step_for_the_related_run_and_does_not_add_to_it():
+    # Both would pay the unit tier twice, which is the cost this task exists to cut.
+    assert testing.related in quality.related.pre
+    assert testing.unit not in quality.related.pre
+    assert _names(quality.related.pre) == [*_FULL_GATE[:-1], "related"]
+
+
+def test_related_is_published_once_as_quality_related():
+    assert "related" in quality.ns.tasks
+    assert "unit" not in quality.ns.tasks
+
+
+def test_related_ends_with_the_verdict_line(monkeypatch):
+    seen: list[str] = []
+    monkeypatch.setattr(quality, "verdict", seen.append)
+    quality.related.body(MockContext())
+    assert seen == ["quality.related"]

@@ -1,0 +1,104 @@
+# Related tests
+
+`inv test.related` runs the unit tests a change can affect instead of all of them, and
+`inv quality.related` is the gate with its test step swapped for that run. This file is why it
+exists, what it does, and the one rule that keeps it honest. The selector is
+`src/repo_tasks/related.py`; the task is in `src/repo_tasks/testing.py`.
+
+## Why
+
+A one-line change pays the whole gate. Measured 2026-12-21 over six consumers, `quality.check` took
+4 s in one repo and 124 s and 141 s in two others, and `test.unit` runs the same pytest again, so a
+person who runs both pays the suite twice. One repo ran 42 tests serially for 112 s. Nothing in the
+output said that a narrower run or xdist existed. The gate is the part that has to stay whole; the
+inner loop does not, and the unit tier is where the time goes.
+
+[DECISION: **swap the step, do not add one.** `quality.related` is the `check` steps with `unit`
+replaced by `related`, never `unit` followed by `related`. Both would run the unit tier, which is
+the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `unit` appended for
+`check` and `precommit` and `related` for `quality.related`, and a test pins `check`'s and
+`precommit`'s steps by name so a refactor cannot change what the full gate runs.]
+
+## What it does
+
+- **Input**: the branch against its merge base with a base (`--base`, else detected: `origin/HEAD`,
+  `main`, `master`, `origin/main`, `origin/master`, the branch's upstream — never `main` assumed),
+  plus the working tree and untracked files; or `--staged`, the index against HEAD. Read through git
+  with `--no-renames`, so a rename arrives as an old path that is gone and a new one.
+- **Mapping**, each recorded with its reason: the test file itself changed; the transitive import
+  closure over `src/` and `tests/`, read with `ast` and never imported, at any depth; the
+  `test_<stem>.py` name (`__init__.py` to `test_init.py`, the convention `test.untested-modules`
+  enforces). A changed file none of those reach is looked up in the tests' text by path or file
+  name, so a test that reads `README.md` or `dprint.json` is its test.
+- **The tier** is `tests/unit` where that exists, which is what `pytest.ini`'s `testpaths` names,
+  and `tests/` otherwise. The Docker tiers are out.
+- **Running**: the xdist rule `unit` uses, one helper for both, so a selection is never serial where
+  the full tier is parallel. A long list is split across commands at 6000 characters, since cmd.exe
+  stops at 8191. Pytest's exit 5 is a pass, as everywhere here. A fallback runs exactly what
+  `test.unit` runs.
+- **Output**: one line, `[test.related] 6 of 41 test files, for 3 changed files`, or the fallback
+  and the file that caused it. `--explain` prints each changed file, the tests it selects and why,
+  then `unattributed:` and `beyond depth:`, each `none` when empty. `--dry-run` prints the command
+  only.
+
+## The rule: unattributable means everything, never ignore
+
+A selector that selects too little is a silent pass: the gate goes green on a change whose breaking
+test was never run, and nothing says so. That is the one failure that matters here, so every rule
+errs toward more tests, and a change the selector cannot place runs the whole tier and names the
+file. The cases:
+
+| file                                                         | why it cannot be attributed                       |
+| ------------------------------------------------------------ | ------------------------------------------------- |
+| `pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`         | the configuration every test runs under           |
+| any `conftest.py`                                            | fixtures any test may take, with no import to see |
+| a deleted or renamed Python file that is not a test          | what imported it can no longer be followed        |
+| a Python file under `src/` or `tests/` that does not parse   | an import graph with a hole in it proves nothing  |
+| a non-Python file (or Python outside those) no test mentions | nothing connects it to any test                   |
+
+A module a test loads by string (`importlib.import_module`) cannot be seen by an `ast` walk. It is
+not a fallback: it lands in `unattributed`, which `--explain` and the summary line print, so it is
+visible rather than absent. The full gate is the net for it.
+
+[DECISION: **no depth bound for the unit tier.** The design this was ported from bounded the walk at
+three hops for unit tests, tuned for a 5,000-test game. Here the tier is cheap and a bound is
+exactly a silent miss, so there is none. `select(depth=)` exists, and what it cuts is reported in
+`indirect` and printed as `beyond depth:` rather than dropped. That the field and its printing exist
+is the point: the original computed it and never printed it.]
+
+[PITFALL: **a package whose `__init__.py` imports its submodules is a hub, and the closure is
+correct to treat it as one.** Importing `repo_tasks.deps` runs `repo_tasks/__init__.py`, which
+imports every module, so any test importing anything from the package is reached by a change to any
+module. The selector counts that edge on purpose: a module that fails at import breaks every
+importer of the package. It means a one-line change in a hub-shaped repo selects most of the tier
+(measured on this repo), and the saving there is smaller than in a repo with a quiet `__init__.py`.
+Narrowing it would mean separating an import-time break from a behaviour change, which an `ast` walk
+cannot do.]
+
+## Detecting too little
+
+- `--explain` always prints `unattributed:` and `beyond depth:`.
+- `quality.check` and `quality.precommit` stay the full gate, which CI runs, so a selection that
+  missed a test is caught there rather than not at all.
+- A unit test pins the main risk: the closure is transitive, and one test fails if it is cut to a
+  single hop (`test_the_closure_is_transitive_and_not_cut_to_one_hop`).
+
+## Deliberately not in this slice
+
+- **`--verify`**: run the selection and the whole tier, and fail where the full run fails and the
+  selection passed, naming the missed test and the changed file that should have reached it. The way
+  to measure the selector against reality, and the next piece.
+- **A heavy list**: files that run only when they are the change's own area, with their recorded
+  seconds. A repo with none skips nothing, which is the safe direction.
+- **A capacity ledger**: a machine-wide limit on concurrent heavy runs, for a box shared by several
+  sessions. State would live under `$XDG_STATE_HOME`, not a temp directory.
+- **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
+  glob mapped to tests), no inert globs (so a docs-only change in a repo whose tests never name the
+  file runs everything), and no per-repo depth. They arrive with that directory; the selector reads
+  no configuration of its own until then.
+- **Docker tiers and a smoke subset**: the integration tier needs a daemon and is out of the unit
+  gate by design (see [`test-tiers.md`](test-tiers.md)).
+
+The selector was written from a game repo's existing implementation, not from scratch; what was left
+behind there is its project-specific coupling tables, its hardcoded `main` and its machine-wide
+ledger.

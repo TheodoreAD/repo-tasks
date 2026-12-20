@@ -30,6 +30,7 @@ from .javascript import js_apply, js_check
 from .nextsteps import next_steps
 from .projects import tracked_files
 from .runner import verdict
+from .testing import related as related_tests
 from .testing import unit, untested_modules
 from .typecheck import config_problems, uses_pyrefly
 
@@ -255,7 +256,10 @@ def fix(c: Context):
 # steps, and the whole point of the verdict is that it is the last line. A tuple spread into each
 # `pre=[...]`: `pre` wants a list of unparameterized tasks, and a shared list literal infers the
 # narrower union of these tasks' signatures, which an invariant list cannot widen back.
-_CHECKS = (
+#
+# Two tuples and not one with `unit` filtered out: `related` swaps the last step for the related
+# run, and a gate that ran both would pay the unit tier twice, which is the cost it exists to cut.
+_STATIC_CHECKS = (
     lint_check,
     format_check,
     type_check,
@@ -268,8 +272,9 @@ _CHECKS = (
     docs_generate_check,
     deps_check,
     untested_modules,
-    unit,
 )
+
+_CHECKS = (*_STATIC_CHECKS, unit)
 
 
 @task(pre=[*_CHECKS])
@@ -324,6 +329,24 @@ def precommit(c: Context):
     verdict("quality.precommit")
 
 
+@task(pre=[*_STATIC_CHECKS, related_tests])
+def related(c: Context):
+    """The gate with its test step narrowed to what the change can affect: every step of `check`,
+    with `test.unit` swapped for `test.related`, not added to it, so the unit tier is paid once.
+
+    The inner-loop gate, for the commit that touches two files in a repo whose tests take minutes.
+    `check` and `precommit` are unchanged and stay the full gate, which is also what CI runs and the
+    net under this one: a selector that selects too little is a green run on a broken change, and the
+    only protection is that the full run still exists. It falls back to every test, naming the file,
+    wherever a change cannot be attributed. Nothing is fixed here, as in `check`, and it has no
+    options: invoke passes a pre-task its defaults, so the change is read as `test.related` reads it
+    by default. Run `inv test.related --staged` or `--base` for the others. See
+    `contributing/related-tests.md`.
+
+    Ends with the same verdict line as `check`."""
+    verdict("quality.related")
+
+
 # Explicit namespace, not Collection.from_module's auto-scan: `unit` is imported above for
 # `check`'s pre-chain, and the auto-scan adds every Task object it finds in the module — which
 # published testing.py's `unit` a second time as `inv quality.unit`. One task, one name.
@@ -343,5 +366,6 @@ ns: Collection = Collection(
     js_apply,
     fix,
     check,
+    related,
     precommit,
 )
