@@ -245,6 +245,60 @@ on every failure (2, then 6's ordering); the mode derived from the project and s
 doctor (3); `.repo-tasks/` and the override rule (4); a related-tests selection with an explain mode
 (5); report output on by default, grouped task list, daily commands marked (6, 7).
 
+## Layering probes, 2026-12-21 (what `.repo-tasks/` can and cannot do)
+
+Measured with a probe tree per tool (ruff 0.16.3, dprint 0.56.1, Biome 2.6.11, pyrefly 1.5.3,
+basedpyright 1.39.10, pytest 9.1.1, zizmor 1.30.1, shfmt 3.13.1; Windows only). The raw trees and
+outputs are local, in a session scratchpad. Every row below was run, not read off a doc.
+
+| tool         | extends a file in `.repo-tasks/`                          | merges / replaces                                                                                                                                     | base-file paths resolve against | missing base                       |
+| ------------ | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------- |
+| ruff         | `extend = ".repo-tasks/ruff-base.toml"`                   | `ignore` and `extend-*` merge; `select` replaces and drops the parent's `ignore`; `per-file-ignores`, `exclude`, the whole `banned-api` table replace | the base's own directory        | exit 2, loud                       |
+| dprint       | `"extends": ".repo-tasks/dprint-base.json"`               | `excludes` and `plugins` add; plugin sections deep-merge; a child `!x` does not undo a base exclude                                                   | the root                        | exit 11, loud                      |
+| Biome        | `"extends": ["./.repo-tasks/biome-base.json"]` (an array) | objects deep-merge; `files.includes` concatenates                                                                                                     | the root                        | exit 1, loud                       |
+| pyrefly      | `extends = ".repo-tasks/pyrefly-base.toml"`               | `[errors]` merges per key; a child `[[sub-config]]` replaces the base's list                                                                          | the base's own directory        | exit 1, loud                       |
+| basedpyright | `"extends": ".repo-tasks/pyrightconfig.json"`             | rule keys merge; `include`, `executionEnvironments` inherit but base-relative; a child list replaces                                                  | the base's own directory        | **continues on defaults** (exit 3) |
+| pytest       | none                                                      | nothing merges; `-c` re-roots to the base's directory                                                                                                 | n/a                             | n/a                                |
+| zizmor       | none (`extends:` is an unknown field)                     | no merge                                                                                                                                              | n/a                             | n/a                                |
+| editorconfig | none (shfmt finds it only by walking up from the script)  | no merge; a partial root loses keys                                                                                                                   | n/a                             | silent (shfmt falls back to tabs)  |
+
+- [DECISION: **four tools layer through `.repo-tasks/` and three cannot**, which is exactly the
+  user's rule ("one config file per tool ... except where we can't extend something"). ruff, dprint,
+  Biome and pyrefly get a shipped base in `.repo-tasks/` and a repo-owned root file that extends it.
+  pytest, zizmor and editorconfig stay shipped to the repo root, as today, and a repo's changes to
+  them come from the small written merge. basedpyright is no longer the shipped type checker
+  (pyrefly replaced it), so its `include` and `executionEnvironments` problem leaves the design with
+  it.]
+- [DECISION: **a base file is written for its own directory.** Every path in it is relative to
+  `.repo-tasks/`, so a tests tier is `../tests/*` and not `tests/*`, and `project-includes` does not
+  belong in a base at all. The shipped files are rewritten that way and a test per tool asserts the
+  base actually applies: ruff's `per-file-ignores "tests/*"` written the old way passed `extends`
+  and never matched, and pyrefly's tests tier was silently absent unless written `../tests/**`.]
+- [DECISION: **the base is named for what it is** (`ruff-base.toml`, `dprint-base.json`, ...), never
+  the tool's own config name. dprint finds a `dprint.json` in a subdirectory as a nested project
+  config, so the child's `includes` stopped restricting that directory; ruff treats a `ruff.toml`
+  inside a directory as that subtree's own config.]
+- [DECISION: **the layout is switched by the directory's presence, not by a setting**, and the move
+  is an explicit command (`configs.migrate`, never part of `pull` or the gate). Today `configs.pull`
+  overwrites the root files; a bump that made it write stubs would break every consumer with a root
+  `ruff.toml` it has edited. With no `.repo-tasks/`, `pull` behaves as it does now. `migrate` writes
+  the bases, turns a root file that equals the old canonical into a one-line extending stub, and for
+  a root file with local edits leaves it and says what to move by hand. After it, `pull` rewrites
+  only `.repo-tasks/` and never a repo-owned root file. This is a transition that the pilot repo
+  skips: it is born layered.]
+
+**Silent-pass traps the design must catch**, each measured: (1) basedpyright with a child holding
+only `extends` reported `0 errors` and exited 0 with `filesAnalyzed=0`; (2) a root `pytest.ini`
+beside `.repo-tasks/pytest.ini` ignores the base, and `-c` into the dot directory silently drops
+`testpaths`; (3) Biome with a base `files.includes` of `../src/**` checked one file and exited 0
+while `src/f.js` was broken. Two near-silent ones: ruff's base `per-file-ignores "tests/*"` and
+pyrefly's tests tier as above. So `inv doctor` verifies each layered tool **loads** its base (the
+settings the tool reports, not the file's presence), and a repo whose `.gitignore` carries `.*`
+hides new files in `.repo-tasks/` from `git ls-files --others --exclude-standard`, which doctor also
+says.
+
+Not probed: `[tool.ruff] extend` inside `pyproject.toml`, and any behaviour on Linux or WSL.
+
 ## Progress
 
 - 2026-12-21: the user chose to build the new shape with `herdr-tsukimori` as the greenfield pilot,
