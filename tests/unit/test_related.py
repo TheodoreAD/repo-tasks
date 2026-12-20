@@ -288,3 +288,9 @@ def test_explain_lists_each_file_its_tests_and_both_trailing_lists(tree):
 def test_explain_prints_none_for_an_empty_unattributed_list(tree):
     text = "\n".join(explain_lines(select(tree, ["src/pkg/solo.py"])))
     assert "unattributed:\n  none\nbeyond depth:\n  none" in text
+
+
+def test_the_summary_line_says_when_a_change_selects_nothing(tree):
+    _write(tree, {"tests/integration/test_slow.py": "X = 1\n"})
+    line = summary_line(select(tree, ["tests/integration/test_slow.py"]))
+    assert line == "0 of 5 test files, for 1 changed file, nothing to run; 1 unattributed (inv test.related --explain)"

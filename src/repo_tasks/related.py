@@ -381,6 +381,8 @@ def summary_line(selection: Selection) -> str:
     if not selection.changed:
         return "no changed files, nothing to run"
     line = f"{len(selection.tests)} of {selection.total} test files, for {files}"
+    if not selection.tests:
+        line += ", nothing to run"
     if selection.unattributed:
         line += f"; {len(selection.unattributed)} unattributed (inv test.related --explain)"
     if selection.indirect:
