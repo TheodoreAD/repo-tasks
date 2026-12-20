@@ -187,6 +187,64 @@ A pass, in this order, each step its own commit and its own measured result:
 invoke and repo-tasks tool conflict (2026-08-23), Windows support (2026-09-06), and the consumer
 sweep (2026-09-13).
 
+## Step 1 and step 8 results, 2026-12-21
+
+**Evidence is local and not committed:** the walk notes and raw timings are in a session scratchpad,
+and the prior-art notes (tox, nox, just, mise, poethepoet, hatch, pre-commit, clig.dev, each read
+from source) are `docs/task-runner-prior-art-2026-12-21.md` in the user's research library with the
+clones beside it. What follows is what they found, enough to continue without them.
+
+**The walk.** Six consumers, each a fresh clone of its committed HEAD, `uv sync --locked`, Windows.
+Three repos fail on Windows for their own reasons; the finding is how the failure is reported.
+
+1. **The default gate is the whole suite.** `quality.check` took 4 s in one repo and 124 s and 141 s
+   in two others, and `test.unit` runs the same pytest again. One repo ran 42 tests serially for 112
+   s. Nothing says related-tests or xdist exists. (Step 5.)
+2. **A failed gate has no verdict and no next step.** Three repos end in a raw pytest traceback,
+   with no "quality.check failed at pytest" line in plain mode or in report mode. (Steps 2 and 6.)
+3. **The good output is off by default.** Under `REPO_TASKS_RUN_REPORT=1` the gate prints one line
+   per step with its time and ends `quality.check | PASS | 10 steps | 4.0s`; the plain run prints
+   raw tool output with no PASS and no timing. (Step 6.)
+4. **Output order is wrong when redirected**: tool INFO lines print above the step header that owns
+   them, so the wrong step looks like it failed. (Step 6.)
+5. **The mode is invisible.** `repo-tasks.status` says "up to date" while a newer release exists,
+   and never says repo or global mode; two consumers have no repo-tasks in their venv or lock and
+   nothing says so. (Step 3, which now derives the mode from the project.)
+6. **Task names differ between repos**, and a repo's own JavaScript tasks go by three names
+   (`javascript.install`, `quality.js-check`, `js.pull-types`). Not reproduced: the claim that
+   `AGENTS.md` names a removed task; no stale reference exists at the current HEAD.
+7. **`inv -l` is 230 to 435 lines**, summaries cut mid-sentence, `configure` unnamespaced at the
+   top, the daily five not marked; `inv --help quality.check` is a 24-line docstring ending
+   "Options: none".
+8. **Smaller:** `deps.check` and `deps.audit` answer only "Resolved N packages"; a mistyped task
+   name gets no suggestion; `inv -l` outside a project says "Can't find any collection named
+   'tasks'!" with no next step; `NO_COLOR=1` does not remove the ANSI step headers; an unusable
+   dprint cache gave "Error creating cache directory" and a gate exit with no verdict.
+
+Not reproduced: the plan's earlier report that `inv <task> --help` runs the task (it printed help in
+0.10.0). Not run: `ci.status` (needs `gh` auth), anything that writes or installs.
+
+**Prior art, the part that bears on a decision.**
+
+- [DECISION: **steal five patterns.** (1) The daily job is the bare command, and it says so when it
+  did nothing (pre-commit). (2) The task list is grouped, each task with a one-line description and
+  a visible placeholder when it has none (tox, just, poethepoet). (3) "Run only what changed" has an
+  explain mode and falls back to everything when a change cannot be attributed (mise `--affected`,
+  `--affected-explain`). (4) Every replace-by-default key has an additive twin (hatch
+  `extra-dependencies`, mise's block without a command only adds metadata). (5) Print which
+  interpreter, environment and config files are in use and which were ignored (mise doctor, tox's
+  provision warning, hatch status). Only mise has a doctor command.]
+- [PITFALL: **three traps to design against.** A shared or included file that is missing or shadowed
+  is dropped without a word (poethepoet), the family of pyright's `extends` trap. Override rules
+  that depend on depth or order (just, mise): whatever merges, print which definition won. A
+  recorded environment path that outlives the environment, followed by a generic message
+  (pre-commit), which is this repo's wrong-PATH-message case.]
+
+**Build order from the evidence**, each its own commit and measured result: messages and a verdict
+on every failure (2, then 6's ordering); the mode derived from the project and said by `inv` and a
+doctor (3); `.repo-tasks/` and the override rule (4); a related-tests selection with an explain mode
+(5); report output on by default, grouped task list, daily commands marked (6, 7).
+
 ## Progress
 
 - 2026-12-21: the user chose to build the new shape with `herdr-tsukimori` as the greenfield pilot,
