@@ -15,9 +15,16 @@ from invoke import Collection, Config, Context, Exit
 from invoke.exceptions import UnexpectedExit
 
 from repo_tasks import runner
-from repo_tasks.runner import ReportingLocal
+from repo_tasks.runner import FailureNoteLocal, ReportingLocal
 
 _DURATION = re.compile(r"\d+\.\ds")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> list[str]:
+    """The lines of captured output with invoke's colour codes taken off its echo line."""
+    return _ANSI.sub("", text).splitlines()
+
 
 # These commands are run by the platform's own shell, which on Windows is cmd.exe: it has no `seq` or
 # `printf` and reads quotes and `$(...)` differently, so the assertion would measure cmd.exe rather
@@ -56,6 +63,14 @@ def reporting() -> Context:
     c = _context()
     c.config["runners"]["local"] = ReportingLocal
     runner.reset()
+    return c
+
+
+@pytest.fixture
+def noting() -> Context:
+    """A context whose runner is the failure-note one, as `configure` wires it with report mode off."""
+    c = _context()
+    c.config["runners"]["local"] = FailureNoteLocal
     return c
 
 
@@ -196,13 +211,44 @@ def test_configure_installs_the_runner_on_a_collection_this_package_did_not_buil
     assert namespace.configuration()["runners"]["local"] is ReportingLocal
 
 
-def test_configure_touches_nothing_when_report_mode_is_off(monkeypatch: pytest.MonkeyPatch):
-    """Stock invoke unless asked, extended to a consumer's namespace: no `runners` key at all, so a
-    consumer can prove the claim by reading its own config rather than by trusting a branch."""
+def test_configure_installs_the_failure_note_when_report_mode_is_off(monkeypatch: pytest.MonkeyPatch):
+    """Report mode stays opt-in, but a consumer's namespace still gets the one added line: a command
+    that failed, named, at the end of the run. It reads the same in both modes."""
     monkeypatch.delenv("REPO_TASKS_RUN_REPORT", raising=False)
     namespace = Collection()
     assert runner.configure(namespace) is False
-    assert "runners" not in namespace.configuration()
+    assert namespace.configuration()["runners"]["local"] is FailureNoteLocal
+
+
+def test_a_failed_echoed_command_ends_with_a_line_naming_it_and_exits_with_its_code(
+    noting: Context, capsys: pytest.CaptureFixture[str]
+):
+    # The last line says which command, where stock invoke says nothing. Short on purpose: a long one
+    # is elided in the middle, as in report mode.
+    with pytest.raises(Exit) as raised:
+        noting.run("exit 7", echo=True)
+    assert raised.value.code == 7
+    assert _plain(capsys.readouterr().out) == ["exit 7", "FAIL | exit 7 | exit=7 (output above)"]
+
+
+def test_a_passing_echoed_command_is_exactly_what_stock_invoke_prints(
+    noting: Context, capsys: pytest.CaptureFixture[str]
+):
+    command = f'"{sys.executable}" -c "print(\'fine\')"'
+    result = noting.run(command, echo=True)
+    assert result.ok
+    assert _plain(capsys.readouterr().out) == [command, "fine"]
+
+
+def test_the_failure_note_leaves_a_warning_caller_a_hidden_command_and_an_unechoed_one_alone(noting: Context):
+    # `warn`: the caller owns the exit code (pytest's 5 is a pass in a repo with no tests yet).
+    assert noting.run("exit 5", echo=True, warn=True).exited == 5
+    # `hide` named: the caller has said what it wants, as in report mode.
+    with pytest.raises(UnexpectedExit):
+        noting.run("exit 3", echo=True, hide=True)
+    # No `echo`: an internal command, whose failure is its caller's to report.
+    with pytest.raises(UnexpectedExit):
+        noting.run("exit 4")
 
 
 def test_a_context_built_from_a_configured_collection_actually_reports(

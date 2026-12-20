@@ -67,13 +67,14 @@ ran, except a step that would involve a secret (none here do). Output is invoke'
 setting `REPO_TASKS_RUN_REPORT` collapses each echoed command to one line
 (`basedpyright | ok | 2.5s | 0 errors, 0 warnings, 0 notes`), folds its output on success, replays
 it whole on failure, and ends a gate with a verdict — for agent sessions, which read a summary
-better than a scrollback. A consumer whose `tasks.py` builds its own root `Collection` rather than
-importing `ns` calls `runner.configure(namespace)` to get that, since the variable alone reaches
-only this package's own collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero
-`*.sh` files, `workflow_check` (actionlint + zizmor) on one with no `.github/workflows`, and
-`dockerfile_check` (hadolint) on one with no Dockerfiles, and `js_check`/`js_apply` (Biome, `tsc`)
-on one that declares no JavaScript root, so they're safe to run unconditionally — no per-repo
-opt-out needed.
+better than a scrollback. With it off, a command that fails still ends the run with one line,
+`FAIL | <command> | exit=N (output above)`, and the same exit code; everything else is invoke's own.
+A consumer whose `tasks.py` builds its own root `Collection` rather than importing `ns` calls
+`runner.configure(namespace)` to get that, since the variable alone reaches only this package's own
+collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero `*.sh` files,
+`workflow_check` (actionlint + zizmor) on one with no `.github/workflows`, and `dockerfile_check`
+(hadolint) on one with no Dockerfiles, and `js_check`/`js_apply` (Biome, `tsc`) on one that declares
+no JavaScript root, so they're safe to run unconditionally — no per-repo opt-out needed.
 
 Each tool gets its own dedicated config file (`ruff.toml`, `pyrightconfig.json`, `pytest.ini`) — not
 consolidated into `pyproject.toml` — so a template-driven config update across many repos can

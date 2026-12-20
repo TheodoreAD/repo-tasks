@@ -1,6 +1,7 @@
 """Report mode: one delimited line per effectful command, output folded on success, replayed whole
-on failure. Off unless `REPO_TASKS_RUN_REPORT` is set, and when it is off this module is not
-imported into invoke's config at all — `inv` behaves exactly as its own documentation says.
+on failure. Off unless `REPO_TASKS_RUN_REPORT` is set, and when it is off `inv` behaves as its own
+documentation says, with one addition: a command that fails and that nobody asked to handle ends the
+run with a `FAIL` line naming it (see `FailureNoteLocal`).
 
     ruff check . | ok | 0.0s | All checks passed!
     ruff format . | ok | 0.0s | 1 file reformatted
@@ -127,6 +128,39 @@ def _replay(result: Result) -> None:
         stream.flush()
 
 
+def _fail_line(label: str, exited: int | None) -> str:
+    """The last line of a failed run, the same in both modes: which command, which exit code, and
+    that its output is above. The command is the next step: it is copyable, and is the one to re-run
+    on its own."""
+    return f"FAIL | {label} | exit={exited} (output above)"
+
+
+class FailureNoteLocal(Local):
+    """Stock `Local`, plus the one line stock invoke leaves out: which command failed.
+
+    Report mode is opt-in because it changes what every run looks like, and that stays true. This is
+    the part of it that adds and takes nothing away. Measured 2026-12-21 across six consumers: with
+    report mode off, a gate that fails ends in the failing tool's own output (a pytest traceback) and
+    the process exits non-zero, with nothing naming the step. invoke does not print its own
+    "bad command exit code" block when the output was streamed, so the traceback is the last thing the
+    reader sees and it reads as though a different step failed. Output still streams as it does
+    today, and the exit code is the command's own.
+
+    Only the commands `ReportingLocal` would report — `echo=True`, with no `hide` and no `warn` named
+    by the caller — and only when they fail; every other command is passed through untouched. A
+    `warn=True` caller owns its exit code, as there."""
+
+    # pyrefly: ignore[missing-override-decorator]
+    def run(self, command: str, **kwargs: object) -> Result:  # pyright: ignore[reportImplicitOverride]
+        if not kwargs.get("echo") or "hide" in kwargs or kwargs.get("warn"):
+            return super().run(command, **kwargs)
+        result = super().run(command, **{**kwargs, "warn": True})
+        if result.ok:
+            return result
+        print(_fail_line(_elide(command), result.exited), flush=True)
+        raise Exit(code=result.exited)
+
+
 class ReportingLocal(Local):
     """`Local`, plus a report line for every command run with `echo=True`.
 
@@ -172,7 +206,7 @@ class ReportingLocal(Local):
         _replay(result)
         if caller_warns:
             return result
-        print(f"FAIL | {label} | exit={result.exited} (output above)", flush=True)
+        print(_fail_line(label, result.exited), flush=True)
         raise Exit(code=result.exited)
 
 
@@ -208,7 +242,8 @@ def verdict(gate: str) -> None:
 
 
 def configure(namespace: Collection) -> bool:
-    """Install report mode on a root `Collection` when the env var is set. Returns whether it was.
+    """Install a runner on a root `Collection`: report mode when the env var is set, and otherwise
+    the failure note. Returns whether report mode is on.
 
     A consumer whose `tasks.py` is `from repo_tasks import ns` needs nothing — `__init__.py` calls
     this for that collection. **A consumer that hand-builds its own root `Collection` has to call it
@@ -225,11 +260,10 @@ def configure(namespace: Collection) -> bool:
     `enabled()` is true, the gate prints stock invoke output, and nothing anywhere says the mode is
     off. Observed live in a consumer 2026-09-05.
 
-    Returns False having touched nothing when report mode is off, so the "stock invoke unless asked"
-    property the module docstring describes holds for a consumer's namespace exactly as it does for
-    this package's own.
+    With report mode off the runner is still installed, as `FailureNoteLocal`: the "stock invoke
+    unless asked" property holds for how a run looks and what it exits with, and the one addition is
+    a last line naming a command that failed. The two modes share that line, so a consumer that
+    calls this gets it either way.
     """
-    if not enabled():
-        return False
-    namespace.configure({"runners": {"local": ReportingLocal}})
-    return True
+    namespace.configure({"runners": {"local": ReportingLocal if enabled() else FailureNoteLocal}})
+    return enabled()

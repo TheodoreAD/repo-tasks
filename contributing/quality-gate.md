@@ -75,7 +75,7 @@ needs nothing — that collection is configured at import. **A consumer that han
 ```python
 from repo_tasks import runner
 
-runner.configure(namespace)  # no-op unless REPO_TASKS_RUN_REPORT is set
+runner.configure(namespace)  # report mode if REPO_TASKS_RUN_REPORT is set, else the failure note
 ```
 
 Without it the export does nothing there, and **nothing says so**: the variable is set,
@@ -97,6 +97,26 @@ under a `CLAUDECODE`-guarded `zshenv` snippet in `power-user-linux-setup` that s
 exactly the same reason. Setting the variable there means the session that would never reach for a
 flag does not have to: agents get the report, humans and CI get stock invoke. The old design
 conflated "the default" with "what agents get" because it had no mechanism to separate them.]
+
+[DECISION: **with report mode off, a failed gate still ends with a line naming the failing command**
+(the user, 2026-12-21, choosing "keep opt-in, add a failure line" over report mode on when output is
+not a terminal, and over on everywhere). Walking six consumers that day, a gate that failed in plain
+mode ended in the failing tool's own output, a pytest traceback, and exited non-zero with nothing
+naming the step: invoke prints no "bad command exit code" block when the output was streamed, so the
+traceback is the last thing read and it looks as though another step failed. `FailureNoteLocal` is
+installed by `runner.configure` when the variable is unset, streams exactly as today, and on a
+failing `echo=True` command with no `hide` and no `warn` prints
+`FAIL | <command> | exit=N (output above)` and exits with the command's own code. The command is the
+next step: copyable, and the one to re-run.
+
+It does reintroduce one of the two things the fold-by-default design was reverted for: the failure
+reaches the caller as `Exit` and not `UnexpectedExit`. In this package nothing catches
+`UnexpectedExit`, and the exit code and the streamed output are unchanged, so what a person or a CI
+log sees differs by one last line. A consumer's own task that wraps an echoed `c.run` in
+`try/except
+UnexpectedExit` would now see `Exit`; none is known, and the fix there is `warn=True`,
+which is passed through untouched. The other reason, reaching only some call sites, does not apply:
+the runner is swapped at invoke's `runners.local`, so it reaches all of them.]
 
 [DECISION: a `Local` subclass swapped in through `config.runners.local`, not a wrapper at each call
 site and not a monkeypatch. `Context.run` builds its runner from that key and the stock config

@@ -37,15 +37,16 @@ def test_quality_module_is_individually_importable():
     assert quality.precommit is not None
 
 
-def test_ns_configures_a_runner_only_when_report_mode_is_on():
-    """The property the whole design rests on: without `REPO_TASKS_RUN_REPORT`, this package does
-    not touch invoke's config at all, so `inv` behaves exactly as invoke documents.
+def test_ns_installs_report_mode_when_it_is_on_and_the_failure_note_when_it_is_not():
+    """Report mode stays opt-in, so without `REPO_TASKS_RUN_REPORT` the runner is the one that only
+    adds a last line naming a command that failed, and everything else is invoke's own.
 
-    Asserted as a biconditional against the collection built at import, rather than as a flat "no
-    runners key". The suite has to pass under both — `REPO_TASKS_RUN_REPORT=1 inv quality.check`
-    runs this very file with the variable set, and a one-sided assertion fails there for a reason
-    that has nothing to do with the code."""
-    assert ("runners" in ns.configuration()) is runner.enabled()
+    Asserted as a biconditional against the collection built at import, rather than for one value.
+    The suite has to pass under both — `REPO_TASKS_RUN_REPORT=1 inv quality.check` runs this very
+    file with the variable set, and a one-sided assertion fails there for a reason that has nothing
+    to do with the code."""
+    expected = runner.ReportingLocal if runner.enabled() else runner.FailureNoteLocal
+    assert ns.configuration()["runners"]["local"] is expected
 
 
 def test_ns_installs_the_reporting_runner_when_report_mode_is_on(monkeypatch: pytest.MonkeyPatch):
