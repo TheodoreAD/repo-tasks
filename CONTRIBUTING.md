@@ -44,6 +44,9 @@ tab, so this is what keeps a failed run from going unnoticed; see
   replaces basedpyright and ty is kept ready: the measured comparison (speed, strictness, rule
   coverage, untyped libraries, inheritance, uv monorepos, language servers, what Ruff must cover)
   and what would reopen ty.
+- [`contributing/javascript.md`](contributing/javascript.md) — the JavaScript half of the gate: why
+  Biome and `tsc --checkJs`, why roots are declared in `repo-tasks.toml` and not found, where the
+  tools live, what `biome-base.json` shares and what stays per root, and what is not in the gate.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
   why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
   the shared tool manifest or a shipped config changes.
