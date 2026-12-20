@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-13
+status: in-progress
+updated: 2026-12-21
 source_repo: personal/ataraxia
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
 source_moment: 2026-12-13T00:17:00Z
@@ -115,16 +115,29 @@ also the machine tools `power-user-linux-setup` installs? This plan assumes the 
   next step, a default that is fast enough to run on every commit, and a way to change any default
   for one repo without forking the tool._ Confirm or correct it first, since every item below is
   judged against it.]
-- [NEEDS CLARIFICATION: one mode or two? Repo mode (a pinned dependency) removes the PATH fault and
-  makes per-repo task code possible; configs-only is lighter but forces the tool to work around a
-  missing venv. Recommended: **repo mode for every consumer**, with configs-only kept only if a
-  reason survives the pass. Moving agent-skills to repo mode on 2026-12-13 is the first case.]
-- [NEEDS CLARIFICATION: how does a consumer override a shipped config? The exploration above settles
-  the shape: per tool, native layering where the tool has it (ruff) and a merge written by
-  `configs.pull` from `repo-tasks.toml` where it does not (pyright, pytest). Candidates for the
-  merge input: a section per config in `repo-tasks.toml` (as `extra-include` already is), or an
-  `overrides/` folder of fragments. Recommended: **sections in `repo-tasks.toml`**, one place,
-  validated, and `configs.pull` shows the diff of what it will change before it writes.]
+- [DECISION: **two modes, chosen by the kind of project and not by a setting** (the user,
+  2026-12-21: "let's keep both, as some repos might not have a venv, and we shouldn't force that.
+  projects without python won't have a good reason to keep a uv managed venv around just because,
+  right? for python projects we could make a rule to always use repo mode"). A repo with a
+  `pyproject.toml` is in **repo mode** (repo-tasks pinned as a dev dependency, a venv): always, as a
+  rule, which is what removes the PATH fault. A repo with none uses the global tool and the shipped
+  configs, with no venv forced on it. A mixed repo (Python plus JavaScript, as herdr-tsukimori will
+  be) is a Python repo. Derived, so there is nothing to declare and nothing to get wrong; `inv` says
+  which mode it is in. Supersedes the "one mode or two" question and its recommendation of repo mode
+  for every consumer.]
+- [DECISION: **overrides: one config file per tool, the project's overrides in the tool's own
+  canonical file in the repo root, extending a shipped base in `.repo-tasks/`** (the user,
+  2026-12-21: "the .repo-tasks dir seems cleaner, i want to have one config file per tool, not an
+  overcrowded toml file for everything. we don't do that for pyproject.toml, and we shouldn't here
+  either, except where we can't extend something. ideally the project overrides live in the
+  canonical file in the project root"). `configs.pull` writes the shipped files into `.repo-tasks/`;
+  where the tool can extend (ruff `extend`, Biome `extends`, dprint `extends`, pyrefly's `extends`)
+  the root file is the repo's own and extends it. **Only where a tool cannot extend** (pytest, which
+  has no inheritance; pyright's `include` and `executionEnvironments`, which `extends` does not
+  carry) does a small merge from `repo-tasks.toml` remain, as `[pyright] extra-include` already is.
+  Supersedes the "sections in `repo-tasks.toml`" recommendation, which would have been the
+  overcrowded file. The two measured traps in the next section still apply and each tool's row is
+  verified by a probe before it is trusted.]
 - [NEEDS CLARIFICATION: what is the cheap gate? `quality.related` in the game repo is the model.
   Recommended: a generic `test.related` and `quality.related` in repo-tasks (an import-graph
   selector plus a heavy list), so every repo gets them, not a second copy in each.]
@@ -176,5 +189,12 @@ sweep (2026-09-13).
 
 ## Progress
 
+- 2026-12-21: the user chose to build the new shape with `herdr-tsukimori` as the greenfield pilot,
+  and to do the whole pass in the order above before that repo is created ("it's a great moment to
+  try out a new repo tasks shape"). Decisions on modes and overrides are above. The JavaScript gate
+  (`javascript.py`, `biome-base.json`; v0.11.0, v0.11.1) already landed and is a first example of
+  the override shape: the root `biome.json` extends the shipped base. It is pulled today into the
+  repo root and only where a JavaScript root is declared; the `.repo-tasks/` move changes its path
+  and nothing else.
 - 2026-12-13: filed with the user's words and the evidence of the evening. Agent-skills moved to
   repo mode as the first case (its `e793ddf`). Nothing else built.
