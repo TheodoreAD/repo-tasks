@@ -109,14 +109,14 @@ failing `echo=True` command with no `hide` and no `warn` prints
 `FAIL | <command> | exit=N (output above)` and exits with the command's own code. The command is the
 next step: copyable, and the one to re-run.
 
-It does reintroduce one of the two things the fold-by-default design was reverted for: the failure
-reaches the caller as `Exit` and not `UnexpectedExit`. In this package nothing catches
-`UnexpectedExit`, and the exit code and the streamed output are unchanged, so what a person or a CI
-log sees differs by one last line. A consumer's own task that wraps an echoed `c.run` in
-`try/except
-UnexpectedExit` would now see `Exit`; none is known, and the fix there is `warn=True`,
-which is passed through untouched. The other reason, reaching only some call sites, does not apply:
-the runner is swapped at invoke's `runners.local`, so it reaches all of them.]
+It raises the `UnexpectedExit` stock invoke would, with the same `.result`, and not `Exit`. The
+first version of this raised `Exit`, which reintroduced one of the two things the fold-by-default
+design was reverted for on 2026-09-05 (a different exception type for everyone), and the cost was
+not needed: invoke's `Program` prints an excerpt for `UnexpectedExit` only when its result was
+hidden (`e.result.hide`), and this output is streamed, so the line stays last either way. Report
+mode does raise `Exit`, because there the output is hidden and the excerpt would follow the replay.
+The other reason for the revert, reaching only some call sites, does not apply: the runner is
+swapped at invoke's `runners.local`, so it reaches all of them.]
 
 [DECISION: a `Local` subclass swapped in through `config.runners.local`, not a wrapper at each call
 site and not a monkeypatch. `Context.run` builds its runner from that key and the stock config

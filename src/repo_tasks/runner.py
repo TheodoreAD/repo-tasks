@@ -54,6 +54,7 @@ import time
 from dataclasses import dataclass
 
 from invoke import Collection, Exit, Result
+from invoke.exceptions import UnexpectedExit
 from invoke.runners import Local
 
 _ENV_VAR = "REPO_TASKS_RUN_REPORT"
@@ -144,7 +145,8 @@ class FailureNoteLocal(Local):
     the process exits non-zero, with nothing naming the step. invoke does not print its own
     "bad command exit code" block when the output was streamed, so the traceback is the last thing the
     reader sees and it reads as though a different step failed. Output still streams as it does
-    today, and the exit code is the command's own.
+    today, and what is raised is the `UnexpectedExit` stock invoke raises, so the exit code and
+    anything that catches it are the command's own.
 
     Only the commands `ReportingLocal` would report — `echo=True`, with no `hide` and no `warn` named
     by the caller — and only when they fail; every other command is passed through untouched. A
@@ -158,7 +160,11 @@ class FailureNoteLocal(Local):
         if result.ok:
             return result
         print(_fail_line(_elide(command), result.exited), flush=True)
-        raise Exit(code=result.exited)
+        # The exception stock invoke would have raised, carrying the same result. Not `Exit`: invoke
+        # prints an excerpt for `UnexpectedExit` only when the output was hidden, and it was streamed,
+        # so the line above stays the last thing printed and a task that catches the exception keeps
+        # catching it and reading `.result`.
+        raise UnexpectedExit(result)
 
 
 class ReportingLocal(Local):

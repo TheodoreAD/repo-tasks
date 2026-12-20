@@ -225,9 +225,9 @@ def test_a_failed_echoed_command_ends_with_a_line_naming_it_and_exits_with_its_c
 ):
     # The last line says which command, where stock invoke says nothing. Short on purpose: a long one
     # is elided in the middle, as in report mode.
-    with pytest.raises(Exit) as raised:
+    with pytest.raises(UnexpectedExit) as raised:
         noting.run("exit 7", echo=True)
-    assert raised.value.code == 7
+    assert raised.value.result.exited == 7  # the same exception and result stock invoke raises
     assert _plain(capsys.readouterr().out) == ["exit 7", "FAIL | exit 7 | exit=7 (output above)"]
 
 
