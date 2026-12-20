@@ -184,6 +184,19 @@ def _pyright_setting(key: str, root: Path) -> list[str]:
     return [str(entry) for entry in cast(list[object], pyright.get(key, []))]
 
 
+def mode(root: Path = _CWD) -> str:
+    """How this repo is meant to consume repo-tasks: `"repo"` or `"global"`. Derived from the project,
+    never declared (the user, 2026-12-21).
+
+    A repo with a `pyproject.toml` is in **repo mode**: repo-tasks is a pinned dev dependency, in a
+    venv, always — which is what removes the wrong-`PATH` fault and lets a repo carry its own task
+    code. A repo with none (a JavaScript-only or docs-only one) uses the **global** tool and the
+    shipped configs, because nothing there has a reason to keep a uv-managed venv around. A repo
+    with both Python and JavaScript is a Python repo. A setting would only be one more thing to get
+    wrong; the file either exists or it does not, and `inv doctor` says what follows from it."""
+    return "repo" if (root / "pyproject.toml").is_file() else "global"
+
+
 def javascript_roots(root: Path = _CWD) -> list[str]:
     """Folders this repo keeps JavaScript in — `repo-tasks.toml`'s `[javascript] roots`, relative to
     the repo root, empty when the file or the key is absent.

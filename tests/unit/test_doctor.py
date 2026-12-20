@@ -1,0 +1,207 @@
+"""Tests for repo_tasks.doctor and `projects.mode`: what each finding says in each direction, so a
+check that cannot fail is caught here and not by a user trusting a green line."""
+
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from invoke import Context, Exit, MockContext, Result
+from invoke.config import Config
+
+from repo_tasks import doctor, projects
+from repo_tasks.configs import Drift
+from repo_tasks.runner import FailureNoteLocal, ReportingLocal
+
+_CLEAN = Drift(config_files=[], missing_deps=[], unconstrained_deps=[], skipped_self=None)
+
+
+@pytest.fixture(autouse=True)
+def clean_drift(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drift reads the tree's configs and its dev group; what is being tested here is how it is
+    reported, so it is a fixed answer unless a test says otherwise."""
+    monkeypatch.setattr(doctor, "drift_summary", lambda: _CLEAN)
+
+
+def _context(runner_class: type | None = FailureNoteLocal, *, lock_ok: bool = True) -> MockContext:
+    c = MockContext(run={"uv lock --check": Result(exited=0 if lock_ok else 1)})
+    if runner_class is not None:
+        c.config = Config(overrides={"runners": {"local": runner_class}})
+    return c
+
+
+def _run(c: Context, capsys: pytest.CaptureFixture[str]) -> tuple[str, int]:
+    """The doctor's output and its exit code."""
+    code = 0
+    try:
+        doctor.doctor.body(c)
+    except Exit as stopped:
+        code = stopped.code or 0
+    return capsys.readouterr().out, code
+
+
+def _repo(tmp_cwd: Path, write_pyproject: Callable[..., Path], *, venv: bool = True) -> None:
+    write_pyproject(tmp_cwd, name="consumer")
+    if venv:
+        (tmp_cwd / ".venv").mkdir()
+        (tmp_cwd / ".venv" / "pyvenv.cfg").write_text("version_info = 3.12.1\n", encoding="utf-8")
+
+
+def test_a_repo_with_a_pyproject_is_in_repo_mode_and_one_without_is_global(tmp_cwd, write_pyproject):
+    assert projects.mode() == "global"
+
+    write_pyproject(tmp_cwd)
+
+    assert projects.mode() == "repo"
+
+
+def test_the_mode_is_derived_from_the_project_and_not_from_a_setting(tmp_cwd, write_pyproject):
+    # A `[mode]` in repo-tasks.toml is ignored: the file either exists or it does not.
+    (tmp_cwd / "repo-tasks.toml").write_text('[mode]\nname = "global"\n', encoding="utf-8")
+    write_pyproject(tmp_cwd)
+
+    assert projects.mode() == "repo"
+
+
+def test_a_repo_without_python_is_global_and_asked_for_nothing_a_venv_would_hold(tmp_cwd, capsys):
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "mode: global" in out
+    assert "uv.lock" not in out
+    assert ".venv" not in out.replace("no venv", "")
+
+
+def test_a_python_repo_with_no_venv_fails_and_names_the_command(tmp_cwd, write_pyproject, capsys):
+    _repo(tmp_cwd, write_pyproject, venv=False)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "FAIL no .venv" in out
+    assert "inv venv.sync" in out
+
+
+def test_a_python_repo_with_a_venv_and_a_matching_lock_is_fine(tmp_cwd, write_pyproject, capsys):
+    _repo(tmp_cwd, write_pyproject)
+    (tmp_cwd / "uv.lock").write_text("", encoding="utf-8")
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "mode: repo" in out
+    assert "uv.lock matches pyproject.toml" in out
+    assert "shipped configs and the dev group are current" in out
+
+
+def test_a_stale_lock_fails_and_names_the_fix(tmp_cwd, write_pyproject, capsys):
+    _repo(tmp_cwd, write_pyproject)
+    (tmp_cwd / "uv.lock").write_text("", encoding="utf-8")
+
+    out, code = _run(_context(lock_ok=False), capsys)
+
+    assert code == 1
+    assert "FAIL uv.lock does not match pyproject.toml" in out
+    assert "inv deps.lock" in out
+
+
+def test_drift_is_a_warning_with_its_fix_and_does_not_fail_the_run(tmp_cwd, write_pyproject, monkeypatch, capsys):
+    _repo(tmp_cwd, write_pyproject)
+    behind = Drift(config_files=["ruff.toml"], missing_deps=["zizmor"], unconstrained_deps=[], skipped_self=None)
+    monkeypatch.setattr(doctor, "drift_summary", lambda: behind)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "warn shipped configs behind: ruff.toml" in out
+    assert "warn dev group lacks: zizmor" in out
+    assert "inv configs.pull" in out
+
+
+def test_python_on_a_different_version_than_declared_is_a_warning(tmp_cwd, write_pyproject, capsys):
+    write_pyproject(tmp_cwd, requires_python=">=3.11")
+    (tmp_cwd / ".venv").mkdir()
+    (tmp_cwd / ".venv" / "pyvenv.cfg").write_text("version_info = 3.14.0\n", encoding="utf-8")
+
+    out, _code = _run(_context(), capsys)
+
+    assert ".venv is on Python 3.14, but requires-python declares 3.11" in out
+    assert "inv venv.recreate" in out
+
+
+def test_a_run_from_another_copy_of_repo_tasks_is_called_out_in_repo_mode(tmp_cwd, write_pyproject, capsys):
+    # The venv here is the tmp one, and the running copy is this repo's own source tree.
+    _repo(tmp_cwd, write_pyproject)
+
+    out, _code = _run(_context(), capsys)
+
+    assert "warn this run is not the project's own repo-tasks" in out
+
+
+@pytest.mark.parametrize(
+    ("runner_class", "expected"),
+    [
+        (ReportingLocal, "report mode (REPO_TASKS_RUN_REPORT is set)"),
+        (FailureNoteLocal, "plus a last line naming a command that failed"),
+    ],
+)
+def test_the_output_line_says_which_runner_the_namespace_installed(tmp_cwd, capsys, runner_class, expected):
+    out, _code = _run(_context(runner_class), capsys)
+
+    assert expected in out
+    assert "warn output" not in out
+
+
+def test_a_namespace_that_never_called_configure_is_a_warning_naming_the_call(tmp_cwd, capsys):
+    out, code = _run(Context(), capsys)  # invoke's own `Local`
+
+    assert code == 0
+    assert "warn output: stock invoke; this namespace never called `runner.configure`" in out
+    assert "runner.configure(namespace)" in out
+
+
+def test_the_variable_set_where_nothing_reads_it_is_said_so(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setenv("REPO_TASKS_RUN_REPORT", "1")
+
+    out, _code = _run(Context(), capsys)
+
+    assert "REPO_TASKS_RUN_REPORT is set, which does nothing here" in out
+
+
+def test_a_declared_javascript_root_with_no_tools_fails_and_names_the_install(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+    (tmp_cwd / "app").mkdir()
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "FAIL JavaScript root app: tools not installed" in out
+    assert "inv javascript.install" in out
+
+
+def test_a_javascript_root_with_its_tools_is_fine(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+    (tmp_cwd / "app" / "node_modules" / ".bin").mkdir(parents=True)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "JavaScript root app: tools installed" in out
+
+
+def test_javascript_roots_without_node_fail(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda tool: None)
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "node and npx are not on PATH" in out
+
+
+def test_doctor_is_published_unnested_beside_configure():
+    from repo_tasks import ns  # noqa: PLC0415  (the root collection is built by importing the package)
+
+    assert "doctor" in ns.task_names

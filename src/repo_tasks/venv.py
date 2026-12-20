@@ -57,7 +57,7 @@ def expose_project_venv(start: Path | None = None) -> Path | None:
     return venv
 
 
-def _venv_python() -> str | None:
+def venv_python() -> str | None:
     """The `major.minor` .venv was built with, or None when there is no venv (or an unreadable one).
 
     Read out of `pyvenv.cfg`'s `version_info` rather than by running `.venv/bin/python -V`: no
@@ -177,7 +177,7 @@ def check(c: Context):
     shared gate should have an opinion about — the four-interpreter unit matrix is what actually
     holds `requires-python` to its claim."""
     declared = python_floor()
-    actual = _venv_python()
+    actual = venv_python()
     if declared is None:
         print("[venv.check] no requires-python declared — nothing to check against")
         return
