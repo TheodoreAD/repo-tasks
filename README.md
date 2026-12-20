@@ -30,20 +30,21 @@ all of the above), `docs` (`clean`/`build`/`serve`, wrapping [zensical](https://
 (`status`/`check-actions` — GitHub Actions read through `gh`: the previous push's conclusion, the
 warning annotations a green run hides, and which pinned actions are behind their latest release),
 `javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; its
-`js_check`/`js_apply` gate steps live in `quality` and no-op with none declared),
-`configs` (`pull`/`diff`/`ensure_deps`/`promote` — materializes
-`ruff.toml`/`pyrightconfig.json`/`dprint.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`/`biome-base.json`
-from this package's own canonical copies, reports what a consumer is behind on, and declares the
-quality tooling those configs need; `promote` runs the other direction and is for this repo only),
-and `repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`,
-managing this package's own daily-driver global install, decoupled from any consumer's dependency
-groups) — extracted from
-[power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
-directory so a fix or improvement lands once and reaches every consumer deliberately (a pinned
-dependency bump), instead of being hand-copied and silently drifting per repo. `inv configure`
-(bare, unnested) is the one command anything outside this package should ever need to name directly
-— `venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without anything downstream (a
-[`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a human) noticing.
+`js_check`/`js_apply` gate steps live in `quality` and no-op with none declared; `configs.pull` adds
+`biome-base.json` only to a repo that declares a root), `configs`
+(`pull`/`diff`/`ensure_deps`/`promote` — materializes
+`ruff.toml`/`pyrightconfig.json`/`dprint.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig` from this
+package's own canonical copies, reports what a consumer is behind on, and declares the quality
+tooling those configs need; `promote` runs the other direction and is for this repo only), and
+`repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`, managing
+this package's own daily-driver global install, decoupled from any consumer's dependency groups) —
+extracted from [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own
+`tasks/` directory so a fix or improvement lands once and reaches every consumer deliberately (a
+pinned dependency bump), instead of being hand-copied and silently drifting per repo.
+`inv configure` (bare, unnested) is the one command anything outside this package should ever need
+to name directly — `venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without
+anything downstream (a [`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a
+human) noticing.
 
 ## Scope
 

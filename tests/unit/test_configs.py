@@ -210,6 +210,26 @@ def test_pull_overwrites_existing_file(c, tmp_cwd):
     assert (tmp_cwd / "ruff.toml").read_text(encoding="utf-8") != "stale content"
 
 
+def test_a_repo_with_no_javascript_is_not_given_the_biome_base(c, tmp_cwd):
+    # Pulled and committed into every Python-only consumer, it would be a file nothing reads.
+    configs.pull.body(c, source=None)
+
+    assert not (tmp_cwd / "biome-base.json").exists()
+    assert "biome-base.json" not in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+
+
+def test_a_repo_declaring_a_javascript_root_gets_the_biome_base_verbatim_and_is_told_when_it_is_behind(c, tmp_cwd):
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+
+    assert "biome-base.json" in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+
+    configs.pull.body(c, source=None)
+
+    shipped = (configs._source_dir(None) / "biome-base.json").read_text(encoding="utf-8")
+    assert (tmp_cwd / "biome-base.json").read_text(encoding="utf-8") == shipped
+    assert "biome-base.json" not in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+
+
 def test_pull_from_local_source(c, tmp_path, monkeypatch):
     source_dir = tmp_path / "source"
     source_dir.mkdir()

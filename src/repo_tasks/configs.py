@@ -38,6 +38,7 @@ from invoke import Context, Exit, task
 
 from .nextsteps import next_steps
 from .projects import (
+    javascript_roots,
     locked_dev_packages,
     pyright_extra_include,
     pyright_unchecked,
@@ -47,9 +48,7 @@ from .projects import (
 from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
 # `pyrefly-base.toml` is the shipped half of the pyrefly profile and is pulled verbatim like the rest; the
-# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py. `biome-base.json`
-# is the same split for JavaScript: formatter and lint settings shared, while a root's own `biome.json`
-# extends it and owns what differs (`files.includes`, `root`, any rule it turns off) — see javascript.py.
+# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py.
 _CONFIG_FILES = [
     "ruff.toml",
     "pyrightconfig.json",
@@ -58,8 +57,23 @@ _CONFIG_FILES = [
     "pytest.ini",
     "zizmor.yml",
     ".editorconfig",
-    "biome-base.json",
 ]
+
+# Shipped only to a repo that declares JavaScript (`repo-tasks.toml`'s `[javascript] roots`), which is
+# the rule for this list and not a one-off: a Python-only repo must not gain a file it never reads, and
+# commit it. `biome-base.json` is the shared half of Biome's config, the way `pyrefly-base.toml` is of
+# pyrefly's — a root's own `biome.json` extends it and owns what differs (`files.includes`, `root`, any
+# rule it turns off); see javascript.py. Not in `_CONFIG_FILES`, so `configs.promote`'s round trip from
+# a consumer does not cover it; the shipped copy is edited in place.
+_JAVASCRIPT_CONFIG_FILES = ["biome-base.json"]
+
+
+def _config_files() -> list[str]:
+    """Every shipped file this repo gets: the always-shipped ones, plus the JavaScript ones where it
+    declares a root. One answer for `pull` and for the drift report, so a file `pull` would not write
+    is never reported as missing."""
+    return [*_CONFIG_FILES, *(_JAVASCRIPT_CONFIG_FILES if javascript_roots() else [])]
+
 
 _SOURCE_HELP = "Override the config source: git:<url> or local:<path> (default: the installed repo_tasks package)"
 
@@ -560,10 +574,11 @@ def _report_shadowed_tables(root: Path) -> None:
 @task(help={"source": _SOURCE_HELP})
 def pull(c: Context, source: str | None = None):
     """Materialize ruff.toml/pyrightconfig.json/dprint.json/pytest.ini/zizmor.yml/.editorconfig
-    from the canonical source into this repo's root. Overwrites unconditionally. Verbatim, except
+    (and biome-base.json, where this repo declares a JavaScript root) from the canonical source into
+    this repo's root. Overwrites unconditionally. Verbatim, except
     for the two lines `_derive_for_project` resolves against what this project declares."""
     with _staged_source(source) as src_dir:
-        for name in _CONFIG_FILES:
+        for name in _config_files():
             derived = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
             path = Path(name)
             before = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -586,7 +601,7 @@ def drifted_config_files(source: str | None) -> list[tuple[str, str, str]]:
     needs from here, and private-by-underscore siblings around it are the ones that are not."""
     with _staged_source(source) as src_dir:
         drift: list[tuple[str, str, str]] = []
-        for name in _CONFIG_FILES:
+        for name in _config_files():
             src_text = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
             dst_path = Path(name)
             dst_text = dst_path.read_text(encoding="utf-8") if dst_path.exists() else ""

@@ -75,8 +75,15 @@ first command the only one that needs the network for JavaScript, as `uv sync` i
 width, quote style, semicolons, trailing commas and `"preset": "recommended"`. A root's own
 `biome.json` extends it (`"extends": ["../../biome-base.json"]`, relative to the file, which Biome
 resolves) and owns what differs: `root`, `files.includes`, and any rule it turns off. Nothing
-per-repo goes in the shipped file, by the same rule as every other config here. Pulling it puts one
-more file at the root of every consumer, JavaScript or not, as `pyrefly-base.toml` does.
+per-repo goes in the shipped file, by the same rule as every other config here.
+
+[DECISION: **it is pulled only into a repo that declares a root.** `v0.11.0` shipped it to every
+consumer, as `pyrefly-base.toml` is, and the user objected the same day: "other repos shouldn't have
+the js stuff committed if they don't need it". A Python-only repo would have committed a file
+nothing reads, and `configs.diff` would have called it behind until it did. `configs._config_files`
+adds it to the always-shipped list when `[javascript] roots` is non-empty, for `pull` and for the
+drift report alike. Fixed in `v0.11.1`; `v0.11.0` stays as tagged, since a version tag is never
+moved.]
 
 ## What is deliberately not in the gate
 
