@@ -12,7 +12,8 @@ _BASE = "# shipped\n"
 
 
 def _adopted(root: Path, floor: str | None = None, extra: str = "") -> None:
-    """A repo that has adopted pyrefly: the shipped base beside its own `pyrefly.toml`."""
+    """A repo that has adopted pyrefly: the shipped base in `.repo-tasks/` and its own `pyrefly.toml`."""
+    (root / typecheck.PYREFLY_BASE).parent.mkdir(exist_ok=True)
     (root / typecheck.PYREFLY_BASE).write_text(_BASE, encoding="utf-8")
     lines = [
         f'extends = "{typecheck.PYREFLY_BASE}"',
@@ -34,7 +35,7 @@ def test_the_seed_extends_the_base_and_takes_its_trees_and_floor_from_what_the_r
     write_pyproject(tmp_cwd, version=None, requires_python=">=3.13")
     (tmp_cwd / "repo-tasks.toml").write_text('[pyright]\nextra-include = ["template*"]\n', encoding="utf-8")
     text = typecheck.seed_text()
-    assert 'extends = "pyrefly-base.toml"' in text
+    assert 'extends = ".repo-tasks/pyrefly-base.toml"' in text
     assert 'project-includes = ["src*", "tests*", "tasks*", "template*"]' in text
     assert 'python-version = "3.13"' in text
 
@@ -51,7 +52,8 @@ def test_the_seed_does_not_repeat_a_tree_the_shipped_list_already_has(tmp_cwd):
 
 def test_the_seed_is_itself_a_sound_config(tmp_cwd, write_pyproject):
     write_pyproject(tmp_cwd, version=None, requires_python=">=3.12")
-    (tmp_cwd / "pyrefly-base.toml").write_text(_BASE, encoding="utf-8")
+    (tmp_cwd / typecheck.PYREFLY_BASE).parent.mkdir()
+    (tmp_cwd / typecheck.PYREFLY_BASE).write_text(_BASE, encoding="utf-8")
     (tmp_cwd / "pyrefly.toml").write_text(typecheck.seed_text(), encoding="utf-8")
     assert typecheck.config_problems() == []
 
@@ -99,13 +101,31 @@ def test_a_config_that_names_no_platform_is_reported(tmp_cwd):
 def test_a_missing_base_is_reported(tmp_cwd):
     _adopted(tmp_cwd)
     (tmp_cwd / typecheck.PYREFLY_BASE).unlink()
-    assert any("pyrefly-base.toml is missing" in p for p in typecheck.config_problems())
+    assert any(".repo-tasks/pyrefly-base.toml is missing" in p for p in typecheck.config_problems())
 
 
 def test_a_config_that_does_not_extend_the_base_is_reported(tmp_cwd):
     _adopted(tmp_cwd)
     (tmp_cwd / "pyrefly.toml").write_text('project-includes = ["src*"]\n', encoding="utf-8")
     assert any("does not say" in p for p in typecheck.config_problems())
+
+
+def test_a_config_still_extending_the_old_root_level_base_is_reported_with_the_fix(tmp_cwd):
+    _adopted(tmp_cwd)
+    (tmp_cwd / "pyrefly.toml").write_text(
+        'extends = "pyrefly-base.toml"\nproject-includes = ["src*"]\n', encoding="utf-8"
+    )
+    (problem,) = [p for p in typecheck.config_problems() if "does not say" in p]
+    assert "inv configs.migrate" in problem
+
+
+def test_a_dot_slash_extends_is_the_same_path(tmp_cwd):
+    _adopted(tmp_cwd)
+    (tmp_cwd / "pyrefly.toml").write_text(
+        'extends = "./.repo-tasks/pyrefly-base.toml"\nproject-includes = ["src*"]\npython-platform = "linux"\n',
+        encoding="utf-8",
+    )
+    assert typecheck.config_problems() == []
 
 
 def test_a_config_without_project_includes_is_reported(tmp_cwd):
@@ -135,7 +155,8 @@ def test_an_unparseable_config_is_one_problem_not_a_traceback(tmp_cwd):
 
 def test_adopt_writes_the_seed_and_names_what_to_do_next(c, tmp_cwd, write_pyproject, capsys):
     write_pyproject(tmp_cwd, version=None, requires_python=">=3.13")
-    (tmp_cwd / "pyrefly-base.toml").write_text(_BASE, encoding="utf-8")
+    (tmp_cwd / ".repo-tasks").mkdir()
+    (tmp_cwd / typecheck.PYREFLY_BASE).write_text(_BASE, encoding="utf-8")
     typecheck.adopt.body(c)
     assert (tmp_cwd / "pyrefly.toml").read_text(encoding="utf-8") == typecheck.seed_text(tmp_cwd)
     out = capsys.readouterr().out
@@ -144,7 +165,8 @@ def test_adopt_writes_the_seed_and_names_what_to_do_next(c, tmp_cwd, write_pypro
 
 
 def test_adopt_writes_lf_line_endings_whatever_the_platform(c, tmp_cwd):
-    (tmp_cwd / "pyrefly-base.toml").write_text(_BASE, encoding="utf-8")
+    (tmp_cwd / ".repo-tasks").mkdir()
+    (tmp_cwd / typecheck.PYREFLY_BASE).write_text(_BASE, encoding="utf-8")
     typecheck.adopt.body(c)
     assert b"\r" not in (tmp_cwd / "pyrefly.toml").read_bytes()
 
@@ -249,10 +271,16 @@ def test_check_include_fails_on_a_pyrefly_toml_with_no_list_to_read(tmp_cwd):
 
 def test_pull_writes_lf_line_endings_whatever_the_platform(c, tmp_cwd):
     configs.pull.body(c, source=None)
-    assert all(b"\r" not in (tmp_cwd / name).read_bytes() for name in configs._CONFIG_FILES)
+    written = [
+        *configs._CONFIG_FILES,
+        "ruff.toml",
+        "dprint.json",
+        *(f".repo-tasks/{name}" for name in configs.base_files()),
+    ]
+    assert all(b"\r" not in (tmp_cwd / name).read_bytes() for name in written)
 
 
 def test_pull_ships_the_base_but_never_the_repo_owned_config(c, tmp_cwd):
     configs.pull.body(c, source=None)
-    assert (tmp_cwd / "pyrefly-base.toml").is_file()
+    assert (tmp_cwd / ".repo-tasks" / "pyrefly-base.toml").is_file()
     assert not (tmp_cwd / "pyrefly.toml").exists()

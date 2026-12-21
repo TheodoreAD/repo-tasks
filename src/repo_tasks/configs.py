@@ -1,17 +1,23 @@
-"""Canonical tool config distribution — ruff.toml/pyrightconfig.json/dprint.json/pytest.ini/
-zizmor.yml/.editorconfig, shipped as package data so a fix or improvement lands once and reaches every
-consumer deliberately (a pinned dependency bump), instead of being hand-copied and silently
-drifting per repo. Every file is copied verbatim but for three lines, each derived from something
-the consumer itself declares — pyrightconfig.json's `pythonVersion` from its `requires-python` and
-its `include` extended by `repo-tasks.toml`'s `[pyright] extra-include`, and pytest.ini's
-`anyio_mode` from whether its lock resolves AnyIO (see `_derive_for_project`). Everything else is
-byte-identical to the package copy. `pull`/`diff` read from the installed package by
-default, or from `--source git:<url>`/`local:<path>` to stage a candidate from elsewhere instead.
-The reverse direction — promoting a repo's own tuned root config into the shipped baseline — is
-`configs.promote` in repo-tasks' own `tasks.py`, not exported here: every consumer's `check`
-still runs unconditionally against whatever `pull` last wrote, no per-repo `configs.local.toml`
-override exists today (the distribution mechanism is documented in `power-user-linux-setup`'s
-`contributing/repo-family-architecture.md`).
+"""Canonical tool config distribution, shipped as package data so a fix or improvement lands once and
+reaches every consumer deliberately (a pinned dependency bump), instead of being hand-copied and
+silently drifting per repo. Two shapes, by whether the tool can extend another file:
+
+- **Layered** — ruff, dprint, Biome and pyrefly (`layering.py`). The shipped base is written to
+  `.repo-tasks/<tool>-base.<ext>` and overwritten by every pull; the tool's own canonical file in the
+  repo (`ruff.toml`, `dprint.json`, `biome.json`, `pyrefly.toml`) is the repo's, extends the base, and is
+  never overwritten. A pull writes the file only where it is absent.
+- **Copied** — pyrightconfig.json, pytest.ini, zizmor.yml and .editorconfig, which cannot extend
+  anything. Written to the repo root, verbatim but for three lines, each derived from something the
+  consumer itself declares: pyrightconfig.json's `pythonVersion` from its `requires-python` and its
+  `include` extended by `repo-tasks.toml`'s `[pyright] extra-include`, and pytest.ini's `anyio_mode`
+  from whether its lock resolves AnyIO (see `_derive_for_project`). Everything else is byte-identical to
+  the package copy.
+
+`pull`/`diff` read from the installed package by default, or from `--source git:<url>`/`local:<path>`
+to stage a candidate from elsewhere instead. The reverse direction — promoting a repo's own tuned
+config into the shipped baseline — is `configs.promote` in repo-tasks' own `tasks.py`, not exported
+here. `configs.migrate` moves a repo from the old shape, where all of these were copied whole, to the
+layered one, and is never part of a pull. See `contributing/config-layering.md`.
 
 This module also owns the other half of what a consumer snapshots: the `repo-tasks-quality`
 dependency manifest. `ensure_deps` splices it in, `diff` reports what a consumer has fallen behind
@@ -29,16 +35,29 @@ import tempfile
 import tomllib
 from collections.abc import Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 from typing import NoReturn, cast
 
 from invoke import Context, Exit, task
 
+from .layering import (
+    ALL_BASES,
+    DPRINT,
+    PYREFLY,
+    REPO_TASKS_DIR,
+    RUFF,
+    Inactive,
+    Layer,
+    active_layers,
+    inactive_layering,
+    root_files,
+    stub_text,
+)
+from .layering import migrate as migrate_layering
 from .nextsteps import next_steps
 from .projects import (
-    javascript_roots,
     locked_dev_packages,
     pyright_extra_include,
     pyright_unchecked,
@@ -47,32 +66,42 @@ from .projects import (
 )
 from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
-# `pyrefly-base.toml` is the shipped half of the pyrefly profile and is pulled verbatim like the rest; the
-# repo-owned half, `pyrefly.toml`, is deliberately not in this list — see typecheck.py.
+# The files copied whole into the repo root. The layered four are not here: they are `layering.py`'s,
+# written into `.repo-tasks/` and extended by a repo-owned file. A file belongs in this list only because
+# its tool cannot extend another (pytest, zizmor, editorconfig) or because the extension does not carry
+# what matters (pyright's `include`); see contributing/config-layering.md.
 _CONFIG_FILES = [
-    "ruff.toml",
     "pyrightconfig.json",
-    "pyrefly-base.toml",
-    "dprint.json",
     "pytest.ini",
     "zizmor.yml",
     ".editorconfig",
 ]
 
-# Shipped only to a repo that declares JavaScript (`repo-tasks.toml`'s `[javascript] roots`), which is
-# the rule for this list and not a one-off: a Python-only repo must not gain a file it never reads, and
-# commit it. `biome-base.json` is the shared half of Biome's config, the way `pyrefly-base.toml` is of
-# pyrefly's — a root's own `biome.json` extends it and owns what differs (`files.includes`, `root`, any
-# rule it turns off); see javascript.py. Not in `_CONFIG_FILES`, so `configs.promote`'s round trip from
-# a consumer does not cover it; the shipped copy is edited in place.
-_JAVASCRIPT_CONFIG_FILES = ["biome-base.json"]
-
 
 def _config_files() -> list[str]:
-    """Every shipped file this repo gets: the always-shipped ones, plus the JavaScript ones where it
-    declares a root. One answer for `pull` and for the drift report, so a file `pull` would not write
-    is never reported as missing."""
-    return [*_CONFIG_FILES, *(_JAVASCRIPT_CONFIG_FILES if javascript_roots() else [])]
+    """Every file copied whole into this repo's root. One answer for `pull` and for the drift report,
+    so a file `pull` would not write is never reported as missing."""
+    return list(_CONFIG_FILES)
+
+
+def _layers() -> list[Layer]:
+    """The layered configs this repo gets — Biome's only where it declares a JavaScript root, the
+    rule `javascript_roots` was introduced under: a Python-only repo must not gain a file it never
+    reads and would have to commit."""
+    return active_layers()
+
+
+PROMOTABLE_FILES = [RUFF.base, DPRINT.base, PYREFLY.base, *_CONFIG_FILES]
+"""What `configs.promote`, in this repo's own `tasks.py`, can carry root -> package: the three bases
+every repo gets, from `.repo-tasks/`, and the copied files. Biome's base is left out the way it always
+was: this repo declares no JavaScript, so there is no pulled copy to promote and the shipped one is
+edited in place."""
+
+
+def repo_path(name: str) -> Path:
+    """Where a shipped file lives in a repo: `.repo-tasks/<name>` for a base, the root for the rest.
+    Public because `configs.promote` reads from it."""
+    return Path(REPO_TASKS_DIR) / name if name in ALL_BASES else Path(name)
 
 
 _SOURCE_HELP = "Override the config source: git:<url> or local:<path> (default: the installed repo_tasks package)"
@@ -571,61 +600,119 @@ def _report_shadowed_tables(root: Path) -> None:
             print(f"[configs.pull] pyproject.toml's [tool.{tool}] is ignored: {name} takes precedence over it")
 
 
+def _write_file(path: Path, text: str) -> None:
+    """Write `text` as UTF-8 with LF, creating the folder. Bytes, not `write_text`: on Windows text
+    mode turns every "\\n" into "\\r\\n", so a pull rewrote all seven files and `git status` showed
+    six of them modified with no content change. The canonical copies are LF and every repo's
+    .gitattributes stores LF."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+_MIGRATE_STEP = "inv configs.migrate        # moves each file to the layered shape, printing what it changes"
+
+
+def _report_inactive_layering(inactive: list[Inactive], tag: str) -> None:
+    for item in inactive:
+        print(f"[{tag}] {item}")
+
+
 @task(help={"source": _SOURCE_HELP})
 def pull(c: Context, source: str | None = None):
-    """Materialize ruff.toml/pyrightconfig.json/dprint.json/pytest.ini/zizmor.yml/.editorconfig
-    (and biome-base.json, where this repo declares a JavaScript root) from the canonical source into
-    this repo's root. Overwrites unconditionally. Verbatim, except
-    for the two lines `_derive_for_project` resolves against what this project declares."""
+    """Materialize the shipped configs from the canonical source into this repo.
+
+    The bases (ruff-base.toml, dprint-base.json, pyrefly-base.toml, and biome-base.json where this
+    repo declares a JavaScript root) go to `.repo-tasks/` and are overwritten. Each tool's own file
+    (ruff.toml, dprint.json, biome.json) is written only where it is absent, as a stub extending its
+    base, and is never overwritten: it is the repo's. pyrefly.toml is not written at all, since having
+    one is what adopts pyrefly (`inv typecheck.adopt`). A repo-owned file that does not extend its base
+    is reported, with `inv configs.migrate` as the next step. Pyrightconfig.json, pytest.ini,
+    zizmor.yml and .editorconfig, which cannot extend anything, are written to the root, overwriting,
+    verbatim except for the lines `_derive_for_project` resolves against what this project declares."""
     with _staged_source(source) as src_dir:
+        for name in base_files():
+            path = Path(REPO_TASKS_DIR) / name
+            text = (src_dir / name).read_text(encoding="utf-8")
+            before = path.read_text(encoding="utf-8") if path.exists() else ""
+            _write_file(path, text)
+            print(f"[configs.pull] {path.as_posix()} pulled")
+            _report_dropped_lines(path.as_posix(), before, text)
         for name in _config_files():
             derived = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
             path = Path(name)
             before = path.read_text(encoding="utf-8") if path.exists() else ""
-            # Bytes, not `write_text`: on Windows text mode turns every "\n" into "\r\n", so a pull
-            # rewrote all seven files and `git status` showed six of them modified with no content
-            # change. The canonical copies are LF and every repo's .gitattributes stores LF.
-            path.write_bytes(derived.encode("utf-8"))
+            _write_file(path, derived)
             print(f"[configs.pull] {name} pulled")
             _report_dropped_lines(name, before, derived)
+    for layer in _layers():
+        for root_file in root_files(layer):
+            if layer.seeded_by_pull and not root_file.exists():
+                _write_file(root_file, stub_text(layer, root_file))
+                print(f"[configs.pull] {root_file.as_posix()} written, extending {layer.base_path} (it is yours now)")
+    inactive = inactive_layering()
+    _report_inactive_layering(inactive, "configs.pull")
+    if inactive:
+        next_steps(_MIGRATE_STEP)
     _report_shadowed_tables(Path())
 
 
 def drifted_config_files(source: str | None) -> list[tuple[str, str, str]]:
     """Every shipped config file whose content differs from what `pull` would write here, as
-    (name, current text, pulled text). Reads the tree it is standing in and writes nothing.
+    (name, current text, pulled text) — a base under `.repo-tasks/` named by its path there, and a
+    repo-owned file a pull would create (an absent ruff.toml) with its stub as the pulled text. A
+    repo-owned file that exists is never here, whatever it says; one that does not extend its base is
+    `inactive_layering`'s. Reads the tree it is standing in and writes nothing.
 
     Split out of `_diff_config_files` 2026-09-13 so `consumers.diff` can ask which files drifted
     without printing a unified diff of each: across five consumers that is the difference between a
     report and a wall of text. Public because it is the one thing another module in this package
     needs from here, and private-by-underscore siblings around it are the ones that are not."""
+    drift: list[tuple[str, str, str]] = []
     with _staged_source(source) as src_dir:
-        drift: list[tuple[str, str, str]] = []
+        for name in base_files():
+            path = Path(REPO_TASKS_DIR) / name
+            src_text = (src_dir / name).read_text(encoding="utf-8")
+            dst_text = path.read_text(encoding="utf-8") if path.exists() else ""
+            if src_text != dst_text:
+                drift.append((path.as_posix(), dst_text, src_text))
         for name in _config_files():
             src_text = _derive_for_project(name, (src_dir / name).read_text(encoding="utf-8"), Path())
             dst_path = Path(name)
             dst_text = dst_path.read_text(encoding="utf-8") if dst_path.exists() else ""
             if src_text != dst_text:
                 drift.append((name, dst_text, src_text))
-        return drift
+    drift.extend(
+        (root_file.as_posix(), "", stub_text(layer, root_file))
+        for layer in _layers()
+        for root_file in root_files(layer)
+        if layer.seeded_by_pull and not root_file.exists()
+    )
+    return drift
+
+
+def base_files() -> list[str]:
+    """The shipped bases this repo gets, by their names in the package and in `.repo-tasks/`."""
+    return [layer.base for layer in _layers()]
 
 
 @dataclass(frozen=True)
 class Drift:
     """What one repo has fallen behind the shipped configs and the manifest on.
 
-    The four things `diff` already reported, as data rather than as printed lines, so a caller
-    measuring several repos can lay them side by side. `diff` keeps printing; this is what it prints
-    *about*."""
+    The things `diff` already reported, as data rather than as printed lines, so a caller measuring
+    several repos can lay them side by side. `diff` keeps printing; this is what it prints *about*."""
 
     config_files: list[str]
     missing_deps: list[str]
     unconstrained_deps: list[str]
     skipped_self: str | None
+    inactive_layering: list[Inactive] = field(default_factory=list[Inactive])
+    """Repo-owned ruff/dprint/Biome/pyrefly files that do not extend their base. Not a stale file: the
+    tool simply never reads what a pull wrote, which is how a repo stays on an old copy unnoticed."""
 
     @property
     def clean(self) -> bool:
-        return not (self.config_files or self.missing_deps or self.unconstrained_deps)
+        return not (self.config_files or self.missing_deps or self.unconstrained_deps or self.inactive_layering)
 
 
 def drift_summary(source: str | None = None) -> Drift:
@@ -641,6 +728,7 @@ def drift_summary(source: str | None = None) -> Drift:
         missing_deps=_missing_quality_deps(),
         unconstrained_deps=_unconstrained_quality_deps(),
         skipped_self=_self_referential_dep(),
+        inactive_layering=inactive_layering(),
     )
 
 
@@ -695,24 +783,45 @@ def diff(c: Context, source: str | None = None):
     if (problem := unreadable_pyproject()) is not None:
         raise Exit(f"[configs.diff] {problem}")
     changed = _diff_config_files(source)
+    inactive = inactive_layering()
+    _report_inactive_layering(inactive, "configs.diff")
     _report_self_exclusion(_self_referential_dep())
     missing = _missing_quality_deps()
     unconstrained = _unconstrained_quality_deps()
     if missing:
         print(f"[configs.diff] dependency-groups.dev is missing: {', '.join(missing)}")
     _report_unconstrained(unconstrained)
-    if not changed and not missing and not unconstrained:
+    if not changed and not inactive and not missing and not unconstrained:
         print("[configs.diff] up to date")
         return
     steps: list[str] = []
     if changed:
         steps.append("inv configs.pull                # overwrite the drifted files with the canonical copies")
+    if inactive:
+        steps.append(_MIGRATE_STEP)
     if unconstrained:
         steps.append("edit the entries named above by hand — ensure-deps is additive and will not rewrite them")
     if missing or unconstrained:
         steps.extend(_DEV_GROUP_FIX)
     next_steps(*steps)
     raise Exit(code=1)
+
+
+@task
+def migrate(c: Context):
+    """Move this repo's ruff, dprint, Biome and pyrefly files from the old shape, where each was
+    shipped whole and overwritten by every pull, to the layered one: the repo's own file extends the
+    base in `.repo-tasks/`. Explicit and never part of `pull` or the gate, because it rewrites files the
+    repo owns. It prints a diff before it writes each one, and a second run changes nothing.
+
+    Per file: a root file that equals the shipped copy becomes the stub; an absent one is written as
+    the stub (not pyrefly's, which `inv typecheck.adopt` writes); a pyrefly.toml or biome.json that
+    already extended the old root-level base is pointed at the new one, and that base removed if
+    nobody edited it; a file with local edits is **left untouched** and the settings that differ from
+    the base are listed so they can be moved by hand, and the task then exits 1. Needs the bases
+    already in `.repo-tasks/` (`inv configs.pull`). Never touches `.gitignore`, but says when it
+    would hide `.repo-tasks/`. See contributing/config-layering.md."""
+    migrate_layering(c)
 
 
 def _derive_project_name(c: Context) -> str:

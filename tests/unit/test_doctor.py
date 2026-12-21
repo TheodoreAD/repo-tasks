@@ -11,6 +11,8 @@ from invoke.config import Config
 
 from repo_tasks import doctor, projects
 from repo_tasks.configs import Drift
+from repo_tasks.layering import Inactive
+from repo_tasks.layering_probes import Probe
 from repo_tasks.runner import FailureNoteLocal, ReportingLocal
 
 _CLEAN = Drift(config_files=[], missing_deps=[], unconstrained_deps=[], skipped_self=None)
@@ -18,9 +20,11 @@ _CLEAN = Drift(config_files=[], missing_deps=[], unconstrained_deps=[], skipped_
 
 @pytest.fixture(autouse=True)
 def clean_drift(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Drift reads the tree's configs and its dev group; what is being tested here is how it is
-    reported, so it is a fixed answer unless a test says otherwise."""
+    """Drift reads the tree's configs and its dev group, and the layering probes run each tool;
+    what is being tested here is how they are reported, so both are fixed answers unless a test says
+    otherwise."""
     monkeypatch.setattr(doctor, "drift_summary", lambda: _CLEAN)
+    monkeypatch.setattr(doctor, "layering_probes", lambda c, which: [])
 
 
 def _context(runner_class: type | None = FailureNoteLocal, *, lock_ok: bool = True) -> MockContext:
@@ -116,6 +120,69 @@ def test_drift_is_a_warning_with_its_fix_and_does_not_fail_the_run(tmp_cwd, writ
     assert "warn shipped configs behind: ruff.toml" in out
     assert "warn dev group lacks: zizmor" in out
     assert "inv configs.pull" in out
+
+
+def test_a_file_that_does_not_extend_its_base_is_a_warning_naming_the_migration(
+    tmp_cwd, write_pyproject, monkeypatch, capsys
+):
+    _repo(tmp_cwd, write_pyproject)
+    inactive = Drift([], [], [], None, [Inactive("ruff", "ruff.toml", ".repo-tasks/ruff-base.toml")])
+    monkeypatch.setattr(doctor, "drift_summary", lambda: inactive)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "warn layering inactive for ruff: ruff.toml does not extend .repo-tasks/ruff-base.toml" in out
+    assert "inv configs.migrate" in out
+
+
+def test_each_layered_tool_gets_its_own_line_and_a_failed_load_fails_the_run(
+    tmp_cwd, write_pyproject, monkeypatch, capsys
+):
+    _repo(tmp_cwd, write_pyproject)
+    probes = [
+        Probe("ok", "ruff loads .repo-tasks/ruff-base.toml (resolved: line-length = 120)"),
+        Probe(
+            "fail",
+            "pyrefly reads pyrefly.toml but not what .repo-tasks/pyrefly-base.toml sets: the tests tier",
+            "inv configs.pull",
+        ),
+    ]
+    monkeypatch.setattr(doctor, "layering_probes", lambda c, which: probes)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "ok   ruff loads .repo-tasks/ruff-base.toml" in out
+    assert "FAIL pyrefly reads pyrefly.toml but not what" in out
+    assert "inv configs.pull" in out
+
+
+def test_a_gitignore_that_hides_the_dot_directory_is_a_warning_with_the_line_to_add(tmp_cwd, write_pyproject, capsys):
+    _repo(tmp_cwd, write_pyproject)
+    (tmp_cwd / ".repo-tasks").mkdir()
+    c = MockContext(
+        run={
+            "uv lock --check": Result(exited=0),
+            "git check-ignore -q -- .repo-tasks/ruff-base.toml": Result(exited=0),
+        }
+    )
+    c.config = Config(overrides={"runners": {"local": FailureNoteLocal}})
+
+    out, code = _run(c, capsys)
+
+    assert code == 0
+    assert "warn .gitignore hides new files in .repo-tasks/" in out
+    assert "!/.repo-tasks/" in out
+
+
+def test_doctor_does_not_ask_git_about_a_dot_directory_that_is_not_there(tmp_cwd, write_pyproject, capsys):
+    """The context answers nothing but `uv lock --check`: an unexpected command raises."""
+    _repo(tmp_cwd, write_pyproject)
+
+    _out, code = _run(_context(), capsys)
+
+    assert code == 0
 
 
 def test_python_on_a_different_version_than_declared_is_a_warning(tmp_cwd, write_pyproject, capsys):

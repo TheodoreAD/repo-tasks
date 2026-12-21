@@ -1,4 +1,4 @@
-"""Pins what the shipped `pyrefly-base.toml` actually does, by running pyrefly against it.
+"""Pins what the shipped `pyrefly-base.toml` (written to `.repo-tasks/`) actually does, by running pyrefly against it.
 
 A type-checker profile is code nobody executes until a violation turns up: a kind misspelled, a
 severity that does not fail the run, a tests tier that quietly stopped applying — each reads as a
@@ -12,8 +12,9 @@ Three groups, each stating what it protects:
   project and checked in a single pyrefly run so the whole table costs one process.
 - **The shape**: how the base and a consumer's file combine — `extends`, the tests tier, a local
   override, a warning failing the run, `required-version` — including the traps measured on 1.5.3
-  (a base in another directory silently drops the tests tier; a child's own `[[sub-config]]`
-  replaces the tests tier). Those are pinned as they behave so that a pyrefly release fixing one is
+  (a path in the base is relative to the base's own directory, so the tests tier is `../tests/**`
+  and the base must sit exactly one level below the repo; a child's own `[[sub-config]]` replaces
+  the tests tier). Those are pinned as they behave so that a pyrefly release fixing one is
   noticed, and `contributing/type-checker-selection.md` corrected, rather than discovered later.
 - **The gaps**: what basedpyright's profile enforced and pyrefly 1.5.3 cannot. Each is a strict
   `xfail`, so the release that closes it turns the test red and the profile can start using it.
@@ -39,7 +40,7 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 _BASE = Path(str(resources.files("repo_tasks"))) / "configs" / "pyrefly-base.toml"
-_CHILD = 'extends = "pyrefly-base.toml"\nproject-includes = ["src*", "tests*"]\npython-version = "3.12"\n'
+_CHILD = 'extends = ".repo-tasks/pyrefly-base.toml"\nproject-includes = ["src*", "tests*"]\npython-version = "3.12"\n'
 
 
 @dataclass(frozen=True)
@@ -85,9 +86,9 @@ def _check(root: Path, *args: str) -> Result:
 
 
 def _project(root: Path, files: dict[str, str], *, child: str = _CHILD, base: str | None = None) -> Path:
-    """A consumer: the shipped base and its own `pyrefly.toml` side by side, as `configs.pull` lays them out."""
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "pyrefly-base.toml").write_text(
+    """A consumer: the shipped base in `.repo-tasks/` and its own `pyrefly.toml` extending it, as a pull lays them."""
+    (root / ".repo-tasks").mkdir(parents=True, exist_ok=True)
+    (root / ".repo-tasks" / "pyrefly-base.toml").write_text(
         base if base is not None else _BASE.read_text(encoding="utf-8"), encoding="utf-8"
     )
     (root / "pyrefly.toml").write_text(child, encoding="utf-8")
@@ -557,9 +558,10 @@ def _base_in_another_directory(tmp_path: Path, child: str, files: dict[str, str]
 
 def test_a_base_in_another_directory_silently_loses_the_tests_tier(tmp_path: Path):
     """The trap that dictates the layout. With its own `project-includes` the child checks its files,
-    but the base's `tests/**` tier resolves against the base's folder, so no consumer test ever gets it
-    and every untyped fixture is an error. If a release fixes this the base no longer has to sit beside
-    the child: update the layout and delete this."""
+    but the base's `../tests/**` tier resolves against the base's folder, so a base that is not one
+    level below the repo gives no consumer test the tier and every untyped fixture is an error. If a
+    release resolves it against the child, the base's paths stop depending on where it sits: update
+    `.repo-tasks/` and delete this."""
     child = 'extends = "../package/pyrefly-base.toml"\nproject-includes = ["src*", "tests*"]\npython-version = "3.12"\n'
     consumer = _base_in_another_directory(tmp_path, child, {"tests/t.py": "def f(x):\n    return x\n"})
     assert "implicit-any-parameter" in _check(consumer).kinds("tests/t.py")
@@ -576,6 +578,18 @@ def test_a_child_that_declares_its_own_sub_config_loses_the_tests_tier(tmp_path:
 def test_the_tests_tier_applies_when_the_child_does_not_restate_it(tmp_path: Path):
     root = _project(tmp_path, {"tests/t.py": "def f(x):\n    return x\n"})
     assert _check(root).kinds("tests/t.py") == set()
+
+
+def test_a_tests_tier_written_for_the_repo_root_never_applies_from_the_dot_directory(tmp_path: Path):
+    """Why the base says `../tests/**`: written `tests/**`, as it was when the base sat at the root, it
+    resolves to `.repo-tasks/tests/**` and silently matches nothing. Pinned as it behaves, on 1.5.3."""
+    base = _BASE.read_text(encoding="utf-8").replace('matches = "../tests/**"', 'matches = "tests/**"')
+    root = _project(tmp_path, {"tests/t.py": "def f(x):\n    return x\n"}, base=base)
+    assert "implicit-any-parameter" in _check(root).kinds("tests/t.py")
+
+
+def test_the_shipped_tests_tier_is_written_for_its_own_directory():
+    assert 'matches = "../tests/**"' in _BASE.read_text(encoding="utf-8")
 
 
 def test_files_outside_project_includes_are_not_checked(tmp_path: Path):

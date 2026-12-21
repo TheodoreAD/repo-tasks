@@ -54,6 +54,10 @@ tab, so this is what keeps a failed run from going unnoticed; see
 - [`contributing/javascript.md`](contributing/javascript.md) — the JavaScript half of the gate: why
   Biome and `tsc --checkJs`, why roots are declared in `repo-tasks.toml` and not found, where the
   tools live, what `biome-base.json` shares and what stays per root, and what is not in the gate.
+- [`contributing/config-layering.md`](contributing/config-layering.md) — why ruff, dprint, Biome and
+  pyrefly ship as bases in `.repo-tasks/` that a repo's own file extends, and the other four stay
+  root copies; why a base is written for its own directory and named `*-base.*`; the three silent
+  passes and what `inv doctor` asks each tool; `configs.migrate`; and what was rejected.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
   why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
   the shared tool manifest or a shipped config changes.

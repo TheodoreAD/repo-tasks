@@ -13,16 +13,18 @@ repo is on **pyrefly** when it has a `pyrefly.toml`, and on **basedpyright** oth
 never moves one. Everything below this section describes the basedpyright profile and stays correct
 for a repo that has not moved. What differs for pyrefly:
 
-- **Two files, one shipped and one owned.** `configs.pull` writes `pyrefly-base.toml` byte-identical
-  (preset `strict`, `min-severity = "warn"` so a warning fails the run, an `[errors]` table, the
-  tests tier, a `required-version` pin). The repo's own `pyrefly.toml` is created once by
+- **Two files, one shipped and one owned.** `configs.pull` writes `.repo-tasks/pyrefly-base.toml`
+  byte-identical (preset `strict`, `min-severity = "warn"` so a warning fails the run, an `[errors]`
+  table, the tests tier, a `required-version` pin). The repo's own `pyrefly.toml` is created once by
   `inv typecheck.adopt`, `extends` the base, and is never rewritten: it carries the repo's trees,
   its Python floor and any kind it lowers locally. That is the consumer override the copied
-  `pyrightconfig.json` never had.
-- **The two files must sit in the same directory**, and a repo that declares its own
-  `[[sub-config]]` replaces the base's list, losing the tests tier. Both fail silently, so
-  `typecheck.check-config` (run first by `quality.type-check`) reports them, along with a
-  `python-version` that disagrees with `requires-python`, which pyrefly never reads.
+  `pyrightconfig.json` never had. The base was at the repo root beside the child until 2026-12-21;
+  [`config-layering.md`](config-layering.md) has the move, and `inv configs.migrate` does it.
+- **A path in the base is relative to the base**, so the tests tier is `../tests/**` and the base
+  sits exactly one level below the repo, and a repo that declares its own `[[sub-config]]` replaces
+  the base's list, losing the tests tier. Both fail silently, so `typecheck.check-config` (run first
+  by `quality.type-check`) and `inv doctor` report them, along with a `python-version` that
+  disagrees with `requires-python`, which pyrefly never reads.
 - **Suppressions are `# pyrefly: ignore[kind]`**, bulk-written by `pyrefly suppress`. A
   `# pyright: ignore` comment is not read, and neither is basedpyright's `reportAny`:
   `explicit-any-use` was measured 75 findings against 0, so the profile uses `explicit-any` and

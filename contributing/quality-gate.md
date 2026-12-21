@@ -661,9 +661,13 @@ tree.]
 
 ## What the gate's shipped configs commit every consumer to
 
-`pytest.ini`, `ruff.toml`, and `zizmor.yml` exist twice: the root copy governs this repo and
+`pytest.ini` and `zizmor.yml` exist twice: the root copy governs this repo and
 `src/repo_tasks/configs/` is the shipped canonical copy. Changes land in the root copy, then
-`inv configs.promote --apply`.
+`inv configs.promote --apply`. ruff, dprint and pyrefly are different since 2026-12-21: this repo's
+root `ruff.toml`, `dprint.json` and `pyrefly.toml` extend the bases in `.repo-tasks/`, which are the
+pulled copies, so a change to one lands in `.repo-tasks/<tool>-base.<ext>` and is promoted from
+there (`inv configs.promote --apply --file ruff-base.toml`). See
+[`config-layering.md`](config-layering.md).
 
 **`zizmor.yml` had to become a shipped config at all** because since zizmor v1.20.0 the default
 `unpinned-uses` policy is a blanket hash-pin, which contradicts the decision below to pin

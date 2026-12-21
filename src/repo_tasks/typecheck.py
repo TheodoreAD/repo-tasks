@@ -1,12 +1,11 @@
-"""The consumer-owned half of type checking: a repo's `pyrefly.toml`, which sits beside the shipped
-`pyrefly-base.toml` and inherits it.
+"""The consumer-owned half of type checking: a repo's `pyrefly.toml`, which extends the shipped
+`.repo-tasks/pyrefly-base.toml`.
 
-Every other config this package ships is copied byte for byte, or derived line by line, by
-`configs.pull`, and a repo cannot change one without the next pull undoing it. The profile is the
-one thing that needed an override, so it is the one file that is **not** pulled: the shipped base is
-(and stays byte-identical, drift-checked like the rest), and `pyrefly.toml` is created once by
-`typecheck.adopt` and owned by the repo from then on — its trees, its Python floor, and whatever
-kind it lowers locally under its own `[errors]`. `contributing/type-checker-selection.md` has the
+`configs.pull` rewrites the shipped base (byte-identical in every repo, drift-checked like the rest)
+and never touches `pyrefly.toml`: it is created once by `typecheck.adopt` and owned by the repo from
+then on — its trees, its Python floor, and whatever kind it lowers locally under its own `[errors]`.
+Ruff, dprint and Biome are layered the same way now (`layering.py`); pyrefly is the one whose file is
+not written by a pull, because having it is what adopts pyrefly. `contributing/type-checker-selection.md` has the
 measurements behind the shape, and `tests/unit/test_pyrefly_profile.py` pins the behaviours it
 depends on.
 
@@ -36,7 +35,7 @@ from .nextsteps import next_steps
 from .projects import pyright_extra_include, python_floor
 
 PYREFLY_CONFIG = "pyrefly.toml"
-PYREFLY_BASE = "pyrefly-base.toml"
+PYREFLY_BASE = ".repo-tasks/pyrefly-base.toml"
 
 # The same three top-level globs the basedpyright config shipped, spelled with the trailing `*` for
 # the same reason: a literal path that does not exist is a hard config error, a glob is a no-op.
@@ -62,8 +61,8 @@ def seed_text(root: Path = _CWD) -> str:
     floor = python_floor(root)
     lines = [
         "# This repo's type-checking config. Owned by this repo: `configs.pull` never rewrites it. The shipped",
-        f"# profile it inherits is `{PYREFLY_BASE}`, beside it and byte-identical in every repo, so a profile",
-        "# change reaches this repo through a pull and a local choice stays here.",
+        f"# profile it inherits is `{PYREFLY_BASE}`, byte-identical in every repo, so a profile change",
+        "# reaches this repo through a pull and a local choice stays here.",
         f'extends = "{PYREFLY_BASE}"',
         "",
         "# This repo's own trees, as top-level globs. `inv configs.check-include` reports tracked Python none",
@@ -108,10 +107,14 @@ def config_problems(root: Path = _CWD) -> list[str]:
     except (OSError, tomllib.TOMLDecodeError) as error:
         return [f"{PYREFLY_CONFIG} cannot be read: {error}"]
     problems: list[str] = []
-    if config.get("extends") != PYREFLY_BASE:
-        problems.append(f'{PYREFLY_CONFIG} does not say `extends = "{PYREFLY_BASE}"`, so it inherits nothing shipped')
+    extends = config.get("extends")
+    if not isinstance(extends, str) or extends.removeprefix("./") != PYREFLY_BASE:
+        problems.append(
+            f'{PYREFLY_CONFIG} does not say `extends = "{PYREFLY_BASE}"`, so it inherits nothing shipped '
+            "(`inv configs.migrate` points an old one at it)"
+        )
     if not (root / PYREFLY_BASE).is_file():
-        problems.append(f"{PYREFLY_BASE} is missing beside it (`inv configs.pull` writes it)")
+        problems.append(f"{PYREFLY_BASE} is missing (`inv configs.pull` writes it)")
     if not config.get("project-includes"):
         problems.append(
             "it declares no `project-includes`; the shipped base has none either, so nothing scopes the run"
@@ -152,7 +155,7 @@ def adopt(c: Context):
     """Create this repo's `pyrefly.toml`, which switches `quality.type-check` from basedpyright to
     pyrefly. Never overwrites: a repo that has one keeps it.
 
-    Needs `pyrefly-base.toml` beside it, which `inv configs.pull` writes. What a repo's first run
+    Needs `.repo-tasks/pyrefly-base.toml`, which `inv configs.pull` writes. What a repo's first run
     reports is real findings plus a different rule semantics, so the next steps name how the old
     suppressions are carried over — it is deliberate that adopting is a step a person takes, not
     something a pull does to a repo that did not ask."""
