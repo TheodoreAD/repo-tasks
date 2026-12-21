@@ -65,9 +65,9 @@ def test_bump_passes_the_root_lock_only_when_it_exists(c, tmp_cwd, monkeypatch):
 
     original_config = version._bumpversion_config
 
-    def _capture(project, charts, tag, lock_path=None):
+    def _capture(project, charts, tag, lock_path=None, new=None):
         seen["lock_path"] = lock_path
-        return original_config(project, charts, tag, lock_path=lock_path)
+        return original_config(project, charts, tag, lock_path=lock_path, new=new)
 
     monkeypatch.setattr(version, "_bumpversion_config", _capture)
     monkeypatch.setattr(version, "discover_helm_charts", lambda c: [])
@@ -93,9 +93,9 @@ def test_bump_includes_only_charts_sharing_the_bumped_group(c, monkeypatch):
 
     original_config = version._bumpversion_config
 
-    def _capture(project, charts, tag, lock_path=None):
+    def _capture(project, charts, tag, lock_path=None, new=None):
         seen["charts"] = charts
-        return original_config(project, charts, tag, lock_path=lock_path)
+        return original_config(project, charts, tag, lock_path=lock_path, new=new)
 
     monkeypatch.setattr(version, "_bumpversion_config", _capture)
     version.bump.body(c, part="minor")
@@ -340,3 +340,64 @@ def test_set_dev_fails_loudly_when_a_search_string_is_absent(tmp_cwd, monkeypatc
     monkeypatch.setattr(version, "discover_helm_charts", lambda c: [chart])
     with pytest.raises(ValueError, match="did not find"):
         version.set_dev.body(c)
+
+
+def test_a_versioned_javascript_root_moves_with_the_bump_through_npm_and_is_staged(tmp_cwd):
+    declaration = '[javascript]\nroots = ["."]\nversioned = [".", "site"]\n'
+    (tmp_cwd / "repo-tasks.toml").write_text(declaration, encoding="utf-8")
+    project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
+    new = version.Version.parse("0.2.0rc1")
+
+    config = version._bumpversion_config(project, charts=[], tag=True, lock_path=Path("uv.lock"), new=new)
+
+    hooks = tomllib.loads(config)["tool"]["bumpversion"]["pre_commit_hooks"]
+    assert hooks == [
+        "uv lock --check",
+        version._python_command("-m", "repo_tasks.npm_version", ".", "0.2.0-rc.1"),
+        version._python_command("-m", "repo_tasks.npm_version", "site", "0.2.0-rc.1"),
+    ]
+    assert "allow_shell_hooks" not in config  # nothing in them needs a shell
+    # Not text entries: a search for `"version": "X"` in a lock also matches every dependency at X.
+    assert "package.json" not in [f["filename"] for f in tomllib.loads(config)["tool"]["bumpversion"]["files"]]
+
+
+def test_a_repo_with_no_versioned_root_gets_the_same_hooks_as_before(tmp_cwd):
+    project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
+
+    new = version.Version(0, 2, 0)
+    config = version._bumpversion_config(project, charts=[], tag=True, lock_path=Path("uv.lock"), new=new)
+
+    assert tomllib.loads(config)["tool"]["bumpversion"]["pre_commit_hooks"] == ["uv lock --check"]
+
+
+def test_bump_hands_the_hooks_the_version_it_will_produce(tmp_cwd, monkeypatch, c):
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["."]\nversioned = ["."]\n', encoding="utf-8")
+    seen = {}
+    original = version._bumpversion_config
+
+    def _capture(project, charts, tag, lock_path=None, new=None):
+        seen["new"] = new
+        return original(project, charts, tag, lock_path=lock_path, new=new)
+
+    monkeypatch.setattr(version, "_bumpversion_config", _capture)
+    monkeypatch.setattr(version, "discover_helm_charts", lambda c: [])
+    sample = projects.PythonProject("sample", Path(), "0.1.0")
+    monkeypatch.setattr(version, "discover_python_projects", lambda c: [sample])
+
+    version.bump.body(c, part="minor")
+    assert seen["new"] == version.Version(0, 2, 0, rc=1)
+
+    version.bump.body(c, part="patch", rc=False)
+    assert seen["new"] == version.Version(0, 1, 1)
+
+
+def test_an_interpreter_path_with_shell_syntax_turns_shell_hooks_on_for_that_bump_only(tmp_cwd, monkeypatch):
+    # `C:\Program Files (x86)\...` has a `(`, which bump-my-version refuses in an argv hook.
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["."]\nversioned = ["."]\n', encoding="utf-8")
+    project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
+    monkeypatch.setattr(version.sys, "executable", "/opt/py (x86)/python")
+
+    config = version._bumpversion_config(project, charts=[], tag=True, new=version.Version(0, 2, 0))
+
+    assert tomllib.loads(config)["tool"]["bumpversion"]["allow_shell_hooks"] is True
+    assert "allow_shell_hooks" not in version._bumpversion_config(project, charts=[], tag=True)
