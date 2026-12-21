@@ -232,6 +232,19 @@ def test_a_task_is_described_with_its_options_and_what_it_needs():
     assert "Needs" not in text
 
 
+def test_an_option_with_no_help_text_leaves_no_trailing_spaces():
+    @task
+    def bare(c: Context, quiet: bool = False):
+        """Do it."""
+
+    root = Collection(bare)
+
+    text = tasklist.describe(root, "bare", width=80)
+
+    assert "--quiet" in text
+    assert [line for line in text.splitlines() if line != line.rstrip()] == []
+
+
 def test_a_task_that_needs_something_says_so_and_one_without_options_says_none():
     text = tasklist.describe(_consumer(), "misc.fetch", width=100)
 

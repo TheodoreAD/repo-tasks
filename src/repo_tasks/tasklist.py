@@ -180,7 +180,8 @@ def _columns(pairs: list[tuple[str, str]], width: int) -> list[str]:
             continue
         lines.append(" " * _INDENT + name.ljust(name_width) + " " * _GAP + wrapped[0])
         lines.extend(pad + piece for piece in wrapped[1:])
-    return lines
+    # An option with no help text would leave its padding behind as trailing spaces.
+    return [line.rstrip() for line in lines]
 
 
 def _wrapped(text: str, width: int, indent: int = _INDENT) -> list[str]:
