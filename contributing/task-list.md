@@ -1,7 +1,8 @@
 # The task list: `inv help`, and what a bare `inv` shows
 
 What `inv help` is, why it exists beside invoke's own `inv -l`, what it cannot change, and the
-choices that were weighed. The decision record is here.
+choices that were weighed. The decision record is here; the page a person reads is
+[`which-command.md`](which-command.md).
 
 ## What it replaces
 

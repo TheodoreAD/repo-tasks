@@ -135,8 +135,13 @@ root `Collection` with every task module this package ships already nested under
 `inv quality.precommit` is the one command, identical across every consumer repo, and stays that way
 automatically as new modules (`helm`, ...) land here — nothing to change on the consumer side when
 they do. Every leaf task (`lint_check`, `type_check`, `test`, ...) is also individually invocable
-(`inv quality.lint-check`, `inv test.unit`, etc.) — each has its own docstring, so `inv -l` alone is
-enough to know what's available.
+(`inv quality.lint-check`, `inv test.unit`, etc.). A bare `inv` prints the five commands to run
+every day and the areas the rest are grouped into, each in a whole sentence from its docstring;
+`inv help --all` lists every task and `inv help -t quality.check` describes one. That is
+`tasklist.show`, in `ns` and the root's default task, so a consumer that hand-builds its own root
+`Collection` lists it beside `configure` and `doctor` to get the same:
+`Collection(configure.configure, doctor.doctor, tasklist.show)`. Which command for which job is in
+[`contributing/which-command.md`](contributing/which-command.md).
 
 Each module is also importable on its own (`from repo_tasks import quality`) for a consumer that
 wants to hand-pick a subset rather than take the full `ns` — see `src/repo_tasks/__init__.py` for
