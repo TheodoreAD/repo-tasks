@@ -317,6 +317,22 @@ def test_inactive_layering_is_drift_for_consumers_diff_and_for_doctor(c, tmp_cwd
     assert summary.clean is False
 
 
+def test_repo_path_puts_a_base_in_the_dot_directory_and_a_copied_file_at_the_root():
+    assert configs.repo_path("ruff-base.toml") == Path(".repo-tasks/ruff-base.toml")
+    assert configs.repo_path("biome-base.json") == Path(".repo-tasks/biome-base.json")
+    assert configs.repo_path("pytest.ini") == Path("pytest.ini")
+
+
+def test_every_promotable_file_is_shipped_and_is_where_a_pull_writes_it(c, tmp_cwd):
+    """What `configs.promote`, in this repo's tasks.py, reads from: one list, so a file it offers to
+    promote is never missing from either side."""
+    configs.pull.body(c, source=None)
+
+    for name in configs.PROMOTABLE_FILES:
+        assert (configs._source_dir(None) / name).is_file(), name
+        assert configs.repo_path(name).is_file(), name
+
+
 def test_pull_from_local_source(c, tmp_path, monkeypatch):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
