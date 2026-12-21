@@ -10,7 +10,10 @@ SemVer 2 in `Chart.yaml` and as the docker tag (`1.1.0-rc.1`). Nothing translate
 another; `docker.py`/`helm.py` ask for `semver()` and `dist.py` reads the PEP 440 form as-is. See
 contributing/versioning.md."""
 
+import json
 import re
+import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +21,13 @@ from pathlib import Path
 from dunamai import Version as GitVersion
 from invoke import Context, task
 
-from .projects import HelmChart, PythonProject, discover_helm_charts, discover_python_projects
+from .projects import (
+    HelmChart,
+    PythonProject,
+    discover_helm_charts,
+    discover_python_projects,
+    javascript_versioned,
+)
 
 _PEP440 = re.compile(
     r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"
@@ -230,8 +239,41 @@ def _file_entries(project: PythonProject, charts: list[HelmChart], lock_path: Pa
     return entries
 
 
+# What bump-my-version treats as shell syntax in a hook: it refuses such a hook unless the config
+# says `allow_shell_hooks = true`, and runs everything else as an argv with no shell.
+_SHELL_SYNTAX = re.compile(r"[|;&`$<>()\n\r]")
+
+
+def _python_command(*args: str) -> str:
+    """A command line that runs this interpreter, quoted so both parsers read it back: `sys.executable`
+    and not a bare `python`, which on a machine where `inv` was started from the venv's own shim is
+    still the base interpreter when a hook looks it up, and has no `repo_tasks` in it (measured)."""
+    argv = [sys.executable, *args]
+    # `list2cmdline` on every OS and no branch on the platform: its double quotes are what Windows'
+    # `CreateProcess` parses and what `shlex.split` (how bump-my-version reads a hook elsewhere)
+    # parses, and the type checker folds a platform test to one branch, which left the other branch's
+    # import looking unused.
+    return subprocess.list2cmdline(argv)
+
+
+def _javascript_hooks(new: Version | None) -> list[str]:
+    """The pre-commit hooks that carry the version into the declared JavaScript roots: one
+    `python -m repo_tasks.npm_version` per root, which writes npm's own way and stages what it wrote
+    (bump-my-version stages only the files its own config lists). See `npm_version.py` for why the
+    hook is a module and not `npm version`, and for why it is not a text entry in the config: a text
+    search in a lockfile also matches every dependency locked at the same number."""
+    versioned = javascript_versioned()
+    if not versioned or new is None:
+        return []
+    return [_python_command("-m", "repo_tasks.npm_version", root, new.semver()) for root in versioned]
+
+
 def _bumpversion_config(
-    project: PythonProject, charts: list[HelmChart], tag: bool, lock_path: Path | None = None
+    project: PythonProject,
+    charts: list[HelmChart],
+    tag: bool,
+    lock_path: Path | None = None,
+    new: Version | None = None,
 ) -> str:
     tag_config = 'tag = true\ntag_name = "v{new_version}"' if tag else "tag = false"
     # uv.lock embeds the project's own version, and `uv sync --locked` rejects a lock whose copy
@@ -241,7 +283,12 @@ def _bumpversion_config(
     # as a pre-commit hook proves the rewrite left the lock consistent before anything is
     # committed, so a pattern that ever misfires fails the bump instead of shipping. Measured:
     # a text-rewritten version passes both `uv lock --check` and `uv sync --locked`.
-    hook_config = 'pre_commit_hooks = ["uv lock --check"]\n' if lock_path is not None else ""
+    hooks = [*(["uv lock --check"] if lock_path is not None else []), *_javascript_hooks(new)]
+    hook_config = f"pre_commit_hooks = {json.dumps(hooks)}\n" if hooks else ""
+    # Only for a hook that has shell syntax in it, which a quoted interpreter path with a `(` in it
+    # does (`Program Files (x86)`): the shell then parses what list2cmdline or shlex quoted.
+    if any(_SHELL_SYNTAX.search(hook) for hook in hooks):
+        hook_config += "allow_shell_hooks = true\n"
     # `pre_l`/`pre_n` give the scheme its rc cycle: every major/minor/patch bump resets them to
     # their first values (`rc`, `1`), `pre_n` counts candidates, and `pre_l` moving to its
     # optional value `final` drops both from the serialized string. Chart.yaml entries override
@@ -287,7 +334,14 @@ def bump_version(c: Context, part: str, group: str | None = None, tag: bool = Tr
         raise ValueError(f"unknown version part {part!r} (expected one of {', '.join(_PARTS)})")
     project = _resolve_project(c, group)
     charts = [chart for chart in discover_helm_charts(c) if chart.group == project.name]
-    config = _bumpversion_config(project, charts, tag, lock_path=_lock_path())
+    # The version the bump will produce, known before bump-my-version runs because `next_version` is
+    # pinned against it by tests/integration. npm needs it as a literal: a hook cannot be handed the
+    # new version portably (`$BVHOOK_NEW_VERSION` is not spelled the same in cmd.exe and a POSIX
+    # shell), and bump-my-version's own spelling is PEP 440, not the SemVer a package.json holds.
+    # Only when a JavaScript root is versioned: every other repo keeps asking bump-my-version alone,
+    # so a part that `next_version` rejects (`rc` on a final version) is still its answer to give.
+    new = Version.parse(next_version(project.version, part, rc=rc)) if javascript_versioned() else None
+    config = _bumpversion_config(project, charts, tag, lock_path=_lock_path(), new=new)
     with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
         _ = f.write(config)
         config_path = Path(f.name)
@@ -364,5 +418,14 @@ def set_dev(c: Context, group: str | None = None) -> str:
             raise ValueError(f"did not find {search!r} in {entry.filename.as_posix()} — nothing rewritten")
         _ = entry.filename.write_text(text.replace(search, replace, 1), encoding="utf-8", newline="\n")
         print(f"[version.set_dev] {entry.filename.as_posix()}: {search.splitlines()[-1]} -> {replace.splitlines()[-1]}")
-    print(f"[version.set_dev] undo with: git restore {' '.join(e.filename.as_posix() for e in entries)}")
+    written = [e.filename.as_posix() for e in entries]
+    for root in javascript_versioned():
+        # Imported here and not at the top: `python -m repo_tasks.npm_version` is what the bump hook
+        # runs, and a module the package itself imports is "found in sys.modules" when run that way.
+        from .npm_version import set_version  # noqa: PLC0415 — see the comment above
+
+        print(f"[version.set_dev] npm version {new.semver()} in {root}")
+        set_version(root, new.semver())
+        written += [f"{root}/package.json", f"{root}/package-lock.json"]
+    print(f"[version.set_dev] undo with: git restore {' '.join(written)}")
     return new.pep440()

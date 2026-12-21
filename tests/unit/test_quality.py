@@ -348,6 +348,8 @@ _FULL_GATE = [
     "workflow_check",
     "dockerfile_check",
     "js_check",
+    "test",
+    "lock-check",
     "link_check",
     "generate-check",
     "check",

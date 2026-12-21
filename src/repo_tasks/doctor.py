@@ -25,6 +25,7 @@ from invoke import Context, Exit, task
 import repo_tasks
 
 from .configs import drift_summary
+from .javascript import lock_problems
 from .layering import GITIGNORE_FIX, REPO_TASKS_DIR, gitignore_hides_repo_tasks
 from .layering_probes import layering_probes
 from .ledger import default_ledger
@@ -160,12 +161,25 @@ def _javascript_findings() -> list[Finding]:
         return []
     if shutil.which("node") is None or shutil.which("npx") is None:
         return [Finding("fail", "JavaScript roots are declared but node and npx are not on PATH", "install Node.js")]
-    return [
-        Finding("ok", f"JavaScript root {root}: tools installed")
-        if (Path(root) / "node_modules" / ".bin").is_dir()
-        else Finding("fail", f"JavaScript root {root}: tools not installed", "inv javascript.install")
-        for root in roots
-    ]
+    findings: list[Finding] = []
+    for root in roots:
+        findings.append(
+            Finding("ok", f"JavaScript root {root}: tools installed")
+            if (Path(root) / "node_modules" / ".bin").is_dir()
+            else Finding("fail", f"JavaScript root {root}: tools not installed", "inv javascript.install")
+        )
+        # Read from the files, so the answer is the one `javascript.lock-check` gives in the gate.
+        drift = lock_problems(Path(root))
+        findings.append(
+            Finding("ok", f"JavaScript root {root}: package.json and package-lock.json agree")
+            if not drift
+            else Finding(
+                "fail",
+                f"JavaScript root {root}: {drift[0]}" + (f" (and {len(drift) - 1} more)" if len(drift) > 1 else ""),
+                "inv javascript.lock-check, then `npm install --package-lock-only --ignore-scripts` in the root",
+            )
+        )
+    return findings
 
 
 def _heavy_findings() -> list[Finding]:

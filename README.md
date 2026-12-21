@@ -29,17 +29,21 @@ all of the above), `docs` (`clean`/`build`/`serve`, wrapping [zensical](https://
 `link_check`, the dependency-free relative-link check that runs in the gate), `ci`
 (`status`/`check-actions` — GitHub Actions read through `gh`: the previous push's conclusion, the
 warning annotations a green run hides, and which pinned actions are behind their latest release),
-`javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; its
-`js_check`/`js_apply` gate steps live in `quality` and no-op with none declared; `configs.pull` adds
-`biome-base.json` only to a repo that declares a root), `configs`
-(`pull`/`diff`/`migrate`/`ensure_deps`/`promote` — materializes this package's canonical configs and
-reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as bases into
-`.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`, `pyrefly-base.toml`) and
-the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml` extends them and is never
-overwritten; `pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend
-anything, are copied to the root. `migrate` moves a repo from the old copied shape, explicitly.
-`configs` also declares the quality tooling those configs need; `promote` runs the other direction
-and is for this repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
+`javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; `test`
+(`node --test` over the declared `test-dirs`, a gate step) and `coverage`; `lock-check` (a gate
+step: `package.json` and `package-lock.json` agree, offline); `audit` (`npm audit` and registry
+signatures, outside the gate); its `js_check`/`js_apply` gate steps live in `quality`, and all of
+them no-op with none declared; `configs.pull` adds `biome-base.json` only to a repo that declares a
+root; a root listed under `versioned` has its `package.json` and lock moved by `version.bump`),
+`configs` (`pull`/`diff`/`migrate`/`ensure_deps`/`promote` — materializes this package's canonical
+configs and reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as
+bases into `.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`,
+`pyrefly-base.toml`) and the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml`
+extends them and is never overwritten;
+`pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend anything, are
+copied to the root. `migrate` moves a repo from the old copied shape, explicitly. `configs` also
+declares the quality tooling those configs need; `promote` runs the other direction and is for this
+repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
 `update`/`status`/`version`/`stamp`, managing this package's own daily-driver global install,
 decoupled from any consumer's dependency groups) — extracted from
 [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
@@ -78,8 +82,9 @@ A consumer whose `tasks.py` builds its own root `Collection` rather than importi
 `runner.configure(namespace)` to get that, since the variable alone reaches only this package's own
 collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero `*.sh` files,
 `workflow_check` (actionlint + zizmor) on one with no `.github/workflows`, and `dockerfile_check`
-(hadolint) on one with no Dockerfiles, and `js_check`/`js_apply` (Biome, `tsc`) on one that declares
-no JavaScript root, so they're safe to run unconditionally — no per-repo opt-out needed.
+(hadolint) on one with no Dockerfiles, and `js_check`/`js_apply` (Biome, `tsc`), `javascript.test`
+and `javascript.lock-check` on one that declares no JavaScript root or test directory, so they're
+safe to run unconditionally — no per-repo opt-out needed.
 
 Each tool gets its own dedicated config file (`ruff.toml`, `pyrightconfig.json`, `pytest.ini`) — not
 consolidated into `pyproject.toml`, and not into a section of `repo-tasks.toml` either. Where a tool
@@ -227,6 +232,7 @@ with a message naming the task.
 | `inv gitflow.support-hotfix-start`    | network         |
 | `inv helm.login`                      | network         |
 | `inv helm.push`                       | network         |
+| `inv javascript.audit`                | network         |
 | `inv javascript.install`              | network         |
 | `inv release.create`                  | gh, network     |
 | `inv release.push-tag`                | network         |

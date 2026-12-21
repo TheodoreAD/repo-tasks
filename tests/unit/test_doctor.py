@@ -1,6 +1,7 @@
 """Tests for repo_tasks.doctor and `projects.mode`: what each finding says in each direction, so a
 check that cannot fail is caught here and not by a user trusting a green line."""
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -248,15 +249,39 @@ def test_a_declared_javascript_root_with_no_tools_fails_and_names_the_install(tm
     assert "inv javascript.install" in out
 
 
+def _lock(root, *, manifest_dependencies, locked_dependencies):
+    """A root's package.json and lockfile, as `npm install --package-lock-only` would leave them."""
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = {"name": "app", "devDependencies": manifest_dependencies}
+    lock = {"lockfileVersion": 3, "packages": {"": {"name": "app", "devDependencies": locked_dependencies}}}
+    (root / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+
+
 def test_a_javascript_root_with_its_tools_is_fine(tmp_cwd, monkeypatch, capsys):
     monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
     (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
     (tmp_cwd / "app" / "node_modules" / ".bin").mkdir(parents=True)
+    _lock(tmp_cwd / "app", manifest_dependencies={"biome": "2.6.11"}, locked_dependencies={"biome": "2.6.11"})
 
     out, code = _run(_context(), capsys)
 
     assert code == 0
     assert "JavaScript root app: tools installed" in out
+    assert "JavaScript root app: package.json and package-lock.json agree" in out
+
+
+def test_a_javascript_root_whose_lock_has_drifted_fails_and_names_the_fix(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+    (tmp_cwd / "app" / "node_modules" / ".bin").mkdir(parents=True)
+    _lock(tmp_cwd / "app", manifest_dependencies={"biome": "2.7.0"}, locked_dependencies={"biome": "2.6.11"})
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "FAIL JavaScript root app: devDependencies.biome: package.json says 2.7.0, the lock says 2.6.11" in out
+    assert "npm install --package-lock-only" in out
 
 
 def test_javascript_roots_without_node_fail(tmp_cwd, monkeypatch, capsys):
