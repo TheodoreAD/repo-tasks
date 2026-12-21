@@ -336,3 +336,43 @@ def test_outside_inv_the_listing_stops_and_says_what_to_run(c):
         tasklist.show.body(c)
 
     assert "run `inv help`" in (stopped.value.message or "")
+
+
+def test_a_bare_inv_prints_the_short_list_where_the_namespace_lists_help(tmp_cwd: Path, capsys):
+    out = _run(_consumer(), capsys=capsys)
+
+    assert "Areas" in out
+    assert "inv help --all" in out
+    # invoke's own fallback for a namespace with no default task, which this replaces.
+    assert "Usage:" not in out
+    assert "Core options" not in out
+    # The short form: areas with a count, not every task.
+    assert "wordy" not in out
+
+
+def test_a_bare_inv_prints_what_the_same_namespace_prints_for_help(tmp_cwd: Path, capsys):
+    assert _run(_consumer(), capsys=capsys) == _run(_consumer(), "help", capsys=capsys)
+
+
+def test_a_namespace_without_help_keeps_invokes_own_bare_screen(tmp_cwd: Path, capsys):
+    out = _run(Collection(quick), capsys=capsys)
+
+    assert "Core options" in out
+    assert "Areas" not in out
+
+
+def test_this_packages_root_defaults_to_help_and_the_list_says_so(tmp_cwd: Path, capsys):
+    assert repo_tasks.ns.default == "help"
+
+    out = _run(repo_tasks.ns, "--list", capsys=capsys)
+
+    assert "Default task: help" in out
+
+
+def test_a_consumer_with_a_default_task_of_its_own_is_refused_when_it_adds_help():
+    @task(default=True)
+    def mine(c: Context):
+        """Its own default."""
+
+    with pytest.raises(ValueError, match="cannot be the default because 'mine' already is"):
+        Collection(mine, tasklist.show)

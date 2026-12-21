@@ -362,8 +362,13 @@ def _invoked_collection() -> Collection | None:
     return None
 
 
+# `default=True` is invoke's own mechanism for a root default task, and it is what a bare `inv` runs:
+# `Executor.normalize` substitutes `collection.default` when no task was named, and `Program` skips
+# its own "print global help" fallback when `collection.default` is set. It works on any root
+# Collection, including a hand-built one, because `Collection.add_task` reads `task.is_default`.
 @task(
     name="help",
+    default=True,
     help={
         "all_": "List every task, grouped by area, instead of the areas alone",
         "json_": "Print the same as JSON, for a script",

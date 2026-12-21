@@ -72,6 +72,38 @@ terminal.** `COLUMNS` is honoured through `shutil.get_terminal_size`, 80 when no
 heading is bold only on a tty that is not `TERM=dumb` and with `NO_COLOR` unset or empty
 ([no-color.org](https://no-color.org)); a pipe, a file and a CI log are plain.]
 
+## A bare `inv`
+
+`help` is the root collection's default task, so `inv` with no arguments prints its short form: the
+daily commands, the areas with a count, and `inv help --all` for the rest. 2026-12-21, invoke 3.0.3:
+a bare `inv` here goes from invoke's own "Usage: inv[oke] [--core-opts] task1 ..." screen and its
+core-options table, which says nothing about this repo's tasks, to 53 lines naming the five commands
+that matter; in a hand-built consumer-shaped namespace it is 35.
+
+[DECISION: **invoke's own mechanism, `@task(default=True)`, and nothing else.** Read in `program.py`
+and `executor.py`: `Program.parse_cleanup` skips its "no tasks given, print global help" fallback
+when `collection.default` is set, and `Executor.normalize` substitutes that default when no task was
+named. `Collection.add_task` reads `task.is_default`, so a root
+`Collection(configure.configure,
+doctor.doctor, tasklist.show)` built by hand gets the same bare
+`inv` as this package's `ns` with no second line. `inv -l` ends "Default task: help" as a result,
+which is true. The explicit flag `inv --help` still prints invoke's own core help, since only a bare
+invocation is substituted.]
+
+[PITFALL: **a consumer that already has a default task of its own cannot list `help`.** invoke
+allows one default per collection and raises `'help' cannot be the default because 'x' already is!`
+at import, in the consumer's `tasks.py`. That is the loud answer to a choice only that repo can
+make, and `tests/unit/test_tasklist.py` pins it, so it is not a thing to work around here: the
+consumer either drops its default or does not list `help`, and keeps invoke's own bare screen, which
+the same test file also pins. [UNVERIFIED: whether any consumer declares a root default today; no
+consumer checkout was opened for this.]]
+
+[PITFALL: **a bare `inv` with no `tasks.py` is still invoke's.**
+`Can't find any collection named
+'tasks'!` is printed by `Program.load_collection` before any task
+exists, outside a project. Nothing in this package runs there, and a global tool cannot add a
+default to a collection that was never loaded.]
+
 ## What it cannot change
 
 [PITFALL: **`inv help quality.check` is not possible, and `inv help -t quality.check` is the form.**
