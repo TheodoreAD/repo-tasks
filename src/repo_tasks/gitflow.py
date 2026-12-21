@@ -246,10 +246,11 @@ def _release_branch(c: Context) -> str:
 @requires(NETWORK)
 @task(help={"group": "Version group to bump (default: the repo's own root project)"})
 def release_candidate(c: Context, group: str | None = None):
-    """Cut the next release candidate on the current release/hotfix branch: bump `rcN` to
-    `rcN+1`, tag `vX.Y.ZrcN+1` on the branch, and push branch and tag — so the tag-triggered
-    workflows build and publish staging artifacts. The first candidate is `release-start`'s own
-    rc1; this is every one after it."""
+    """Cut the next release candidate on the current release/hotfix branch.
+
+    Bumps `rcN` to `rcN+1`, tags `vX.Y.ZrcN+1` on the branch, and pushes branch and tag — so the
+    tag-triggered workflows build and publish staging artifacts. The first candidate is
+    `release-start`'s own rc1; this is every one after it."""
     branch = _release_branch(c)
     tag = f"v{next_version(current_version(c, group=group), 'rc')}"
     _require_tag_absent(c, tag)
@@ -318,10 +319,12 @@ _FINISH_HELP = {
 @requires(GH, NETWORK)
 @task(help=_FINISH_HELP)
 def release_finish(c: Context, push: bool = False, local: bool = False, group: str | None = None):
-    """Drop the release candidate (`X.Y.0rcN` → `X.Y.0`, one more commit on the branch), then —
-    PR mode (default) — open a PR merging the release branch into the trunk and stop; run
-    release_finalize once it's merged. --local does the old direct merge+tag+develop-merge+delete
-    in one step; push (--local only) additionally pushes branches + tag to the remote."""
+    """Finish the release: drop the release candidate (`X.Y.0rcN` → `X.Y.0`, one more commit on the
+    branch), then open a PR merging the release branch into the trunk.
+
+    PR mode (default) stops there; run release_finalize once it's merged. --local does the old
+    direct merge+tag+develop-merge+delete in one step; push (--local only) additionally pushes
+    branches + tag to the remote."""
     if local:
         _local_finish(c, "release", push, group)
         return
@@ -331,10 +334,12 @@ def release_finish(c: Context, push: bool = False, local: bool = False, group: s
 @requires(GH, NETWORK)
 @task(help=_FINISH_HELP)
 def hotfix_finish(c: Context, push: bool = False, local: bool = False, group: str | None = None):
-    """Drop the release candidate if the hotfix ran one (`--rc`), then — PR mode (default) — open
-    a PR merging the hotfix branch into the trunk and stop; run hotfix_finalize once it's merged.
-    --local does the old direct merge+tag+develop-or-release-merge+delete in one step; push
-    (--local only) additionally pushes branches + tag to the remote."""
+    """Finish the hotfix: drop its release candidate if it ran one (`--rc`), then open a PR merging
+    the hotfix branch into the trunk.
+
+    PR mode (default) stops there; run hotfix_finalize once it's merged. --local does the old
+    direct merge+tag+develop-or-release-merge+delete in one step; push (--local only) additionally
+    pushes branches + tag to the remote."""
     if local:
         _local_finish(c, "hotfix", push, group)
         return
@@ -397,22 +402,24 @@ def release_finalize(c: Context):
 @requires(GH, NETWORK)
 @task
 def hotfix_finalize(c: Context):
-    """Run once the PR from hotfix_finish has been merged on GitHub: fetches and tags main, then
-    opens a second PR carrying the hotfix into develop — or into an open release/* branch instead,
-    per nvie, if one exists. PR mode only — local mode's hotfix_finish already does all of this in
-    one step."""
+    """Run once the PR from hotfix_finish has been merged on GitHub: fetch and tag main.
+
+    Then it opens a second PR carrying the hotfix into develop — or into an open release/* branch
+    instead, per nvie, if one exists. PR mode only — local mode's hotfix_finish already does all of
+    this in one step."""
     _finalize(c, "hotfix")
 
 
 @task
 def support_start(c: Context, version: str, base: str):
     """Branch support/<version> off <base> (a commit on main — a tag, SHA, or old release branch),
-    for maintaining an old release line in parallel with ongoing development. Matches nvie's own
-    git-flow tool's scope for this exactly (its README: "For support branches, the <base> arg must
-    be a commit on master") — start only, no finish/merge-back task, because there isn't one: a
-    support branch is a long-lived, permanently diverging line, not a short-lived branch that
-    reconverges with develop/main. Branch creation itself is always local, same as
-    release_start/hotfix_start — nothing to protect yet."""
+    for maintaining an old release line in parallel with ongoing development.
+
+    Matches nvie's own git-flow tool's scope for this exactly (its README: "For support branches,
+    the <base> arg must be a commit on master") — start only, no finish/merge-back task, because
+    there isn't one: a support branch is a long-lived, permanently diverging line, not a
+    short-lived branch that reconverges with develop/main. Branch creation itself is always local,
+    same as release_start/hotfix_start — nothing to protect yet."""
     c.run(f"git checkout -b support/{version} {base}", echo=True)
     next_steps(
         f"support/{version} created — protect it exactly like main: it ships to prod just the same.",
@@ -437,10 +444,12 @@ def _support_hotfix_start(c: Context, support: str, bump: str, group: str | None
 @task
 def support_hotfix_start(c: Context, support: str, bump: str, group: str | None = None):
     """Branch a patch off support/<support> to fix something on that maintenance line, then bump
-    the version on the patch branch straight to its final value (no tag yet, no candidate cycle —
-    a support patch is the narrowest change there is). support/* is protected exactly like main —
-    it produces artifacts that ship to prod — so patching it goes through the same start/finish/
-    finalize shape as a regular hotfix, just targeting the support branch instead of main. Never
+    the version on the patch branch straight to its final value.
+
+    There is no tag yet and no candidate cycle: a support patch is the narrowest change there is.
+    support/* is protected exactly like main — it produces artifacts that ship to prod — so
+    patching it goes through the same start/finish/finalize shape as a regular hotfix, just
+    targeting the support branch instead of main. Never
     touches develop or the release-branch redirect rule: those exist to keep an active mainline
     release in sync, which has nothing to do with an already-diverged support line."""
     branch = _support_hotfix_start(c, support, bump, group=group)

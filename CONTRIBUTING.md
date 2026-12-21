@@ -20,7 +20,8 @@ tab, so this is what keeps a failed run from going unnoticed; see
 - [`contributing/task-module-conventions.md`](contributing/task-module-conventions.md) — the rules
   every task module follows: never silently mutate, single-writer ownership of `uv.lock` and version
   fields, no-op cleanly when an artifact kind is absent, zero-config defaults, stop loudly and say
-  what to run next, one module per facility, sibling imports.
+  what to run next, one module per facility, sibling imports, and how a docstring opens so the task
+  list and `inv help --topic` can show its first sentence and first paragraph.
 - [`contributing/release-flow.md`](contributing/release-flow.md) — how gitflow is applied (branch
   first, then bump; PR mode as two steps; the hotfix redirect; `support/*`), the known bad states
   and how to get out of each.
@@ -58,6 +59,13 @@ tab, so this is what keeps a failed run from going unnoticed; see
   pyrefly ship as bases in `.repo-tasks/` that a repo's own file extends, and the other four stay
   root copies; why a base is written for its own directory and named `*-base.*`; the three silent
   passes and what `inv doctor` asks each tool; `configs.migrate`; and what was rejected.
+- [`contributing/which-command.md`](contributing/which-command.md) — one page: the five daily
+  commands, then one command per job (one file changed, before a commit, a failing test, a setup
+  that looks wrong, bumping repo-tasks, a release) and what each prints.
+- [`contributing/task-list.md`](contributing/task-list.md) — `inv help`, the grouped task list that
+  replaces reading `inv -l`: the daily commands, why the name, how a summary is cut from a
+  docstring, how it finds a consumer's own namespace, and what invoke's own text cannot be made to
+  say.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
   why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
   the shared tool manifest or a shipped config changes.

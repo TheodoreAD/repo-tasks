@@ -368,12 +368,13 @@ def _report(
     }
 )
 def diff(c: Context, source: str | None = None, name: str | None = None):
-    """Report what every repo declared as a consumer of this package is behind on — drifted config
-    files, dev-group entries the manifest has grown, constraints it declares without, an unpinned or
-    stale `bootstrap-repo-tasks.sh` or git-declared `repo-tasks`, and a missing or stale caller for
-    the shipped reusable security
-    workflow — without writing anything anywhere. Exits nonzero if any of them is behind or any
-    declared checkout is absent.
+    """Report what every repo declared as a consumer of this package is behind on, writing nothing
+    anywhere.
+
+    That is drifted config files, dev-group entries the manifest has grown, constraints it declares
+    without, an unpinned or stale `bootstrap-repo-tasks.sh` or git-declared `repo-tasks`, and a
+    missing or stale caller for the shipped reusable security workflow. Exits nonzero if any of
+    them is behind or any declared checkout is absent.
 
     A consumer with no CI at all is reported without counting as behind: whether that repo should have
     workflows is an open question about it, not drift from here. So is one that declines the

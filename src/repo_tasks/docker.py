@@ -80,13 +80,14 @@ def build(
 @task(help={"project": "Image to check (default: every discovered image)"})
 def check(c: Context, project: str | None = None):
     """Run BuildKit's own build checks (`docker build --check`) over each discovered image's
-    Dockerfile — build semantics and casing rules hadolint does not look at: `FromAsCasing`,
-    `StageNameCasing`, `LegacyKeyValueFormat`, `UndefinedVar`, `CopyIgnoredFile`,
-    `SecretsUsedInArgOrEnv`. It resolves base-image metadata and evaluates the build graph, so it
-    needs a reachable Docker daemon and the network behind it.
+    Dockerfile. They cover build semantics and casing rules hadolint does not look at. It needs a
+    reachable Docker daemon and the network behind it.
 
-    That is why this is standalone and hadolint is the gate step, rather than either replacing the
-    other: `quality.dockerfile-check` has to run offline in every consumer, and this cannot.
+    The rules are `FromAsCasing`, `StageNameCasing`, `LegacyKeyValueFormat`, `UndefinedVar`,
+    `CopyIgnoredFile` and `SecretsUsedInArgOrEnv`. It resolves base-image metadata and evaluates
+    the build graph, which is why the daemon and the network. That is also why this is standalone
+    and hadolint is the gate step, rather than either replacing the other:
+    `quality.dockerfile-check` has to run offline in every consumer, and this cannot.
     tests/integration/ is what runs it against this repo's own images.
 
     No-ops cleanly in a repo with no images. `--check` builds nothing and writes no image; it
@@ -126,10 +127,12 @@ def push(c: Context, project: str | None = None, tag: str | None = None):
 @requires(DOCKER)
 @task(help={"project": "Image to release (default: the sole/first discovered image)"})
 def release(c: Context, project: str | None = None):
-    """Build and push an image tagged with its group's current version — plus `latest`, for a
-    final version only: a pre-release (rc or dev build) is opt-in for whoever pulls it, the same
-    way helm and pip treat theirs, and `latest` is the one tag that opts everyone in. No-ops
-    cleanly, as one unit, in a repo with no images."""
+    """Build and push an image tagged with its group's current version, plus `latest` for a final
+    version only.
+
+    A pre-release (rc or dev build) is opt-in for whoever pulls it, the same way helm and pip treat
+    theirs, and `latest` is the one tag that opts everyone in. No-ops cleanly, as one unit, in a
+    repo with no images."""
     image = _resolve_image(c, project)
     if image is None:
         print(f"[docker.release] {_NO_IMAGES}")

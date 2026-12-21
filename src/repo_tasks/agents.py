@@ -52,10 +52,11 @@ def skills_cli() -> list[str] | None:
 
 @task(help={"dir": "Project directory whose skills/ to install (default: current directory)"})
 def install_skills(c: Context, dir: str = "."):  # noqa: A002
-    """Install this repo's own skills, authored in skills/<name>/, for every agent: one copy per skill
-    in .agents/skills/ and a link per skill in .claude/skills/ for Claude Code, through the `skills`
-    CLI. Re-run after editing a skill — the installed copies do not follow the source, and
-    `skills update` skips local sources. A no-op in a repo with no skills/ directory.
+    """Install this repo's own skills, authored in skills/<name>/, for every agent.
+
+    One copy per skill in .agents/skills/ and a link per skill in .claude/skills/ for Claude Code,
+    through the `skills` CLI. Re-run after editing a skill — the installed copies do not follow the
+    source, and `skills update` skips local sources. A no-op in a repo with no skills/ directory.
 
     Runs the CLI directly rather than through `c.run`, with an argument list and no shell, so the
     same call works under cmd.exe on Windows.

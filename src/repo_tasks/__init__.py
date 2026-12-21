@@ -25,6 +25,7 @@ from . import (
     release,
     runner,
     selfinstall,
+    tasklist,
     testing,
     trunkflow,
     typecheck,
@@ -43,7 +44,12 @@ _ = venv_module.expose_project_venv()
 # to the constructor, not `ns.add_task()` — invoke's `@task` decorator has no type stub, so
 # pyright falls back to the plain undecorated function signature for anything decorated with it;
 # the constructor's `*args: Any` tolerates that, `add_task`'s `task: Task` parameter doesn't.
-ns: Collection = Collection(configure.configure, doctor.doctor)
+#
+# `tasklist.show` is `inv help`, and the collection's default task: it is what a bare `inv` runs. A
+# consumer that hand-builds its own root lists it in the same constructor and gets the same bare `inv`;
+# one that already has a default task of its own gets invoke's "cannot be the default" at import, which
+# is the loud answer to a choice only it can make.
+ns: Collection = Collection(configure.configure, doctor.doctor, tasklist.show)
 ns.add_collection(Collection.from_module(quality), name="quality")
 ns.add_collection(Collection.from_module(testing), name="test")
 ns.add_collection(Collection.from_module(version), name="version")

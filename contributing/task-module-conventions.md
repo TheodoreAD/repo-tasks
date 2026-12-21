@@ -161,6 +161,26 @@ genuinely must stay out of a collection, the mechanism is an explicit `Collectio
 it publishes, which is what `quality.py`, `docker.py`, `helm.py`, `dist.py` and `dev_env.py` already
 do for exactly this reason.]
 
+## A docstring is read in three places, and the first two are short
+
+`inv help` shows a task by the **first sentence** of its docstring, `inv help --topic <task>` shows
+its **first paragraph** with the options and what it needs, and `inv --help <task>` prints all of
+it. So a docstring opens with one complete sentence that says what the task does (at most 180
+characters; it is what the list wraps and never cuts), then, in the same paragraph, when to run it
+(at most 400 characters in all). A blank line, then everything else: the reasoning, what it beat,
+the measurement. A task with no docstring is listed as `[no description]`.
+
+The reasoning does not move out of the docstring: a decision lives in one docstring (above), and
+this is only about where in it the short part goes. `tests/unit/test_tasklist.py` fails a shipped
+task whose first sentence passes 180 characters, or whose first paragraph passes 400, or that has no
+docstring. The daily five were the worst case, `quality.check` opened with a five-line history of
+its shell-formatting step; its opening is now the two sentences a reader needs.
+
+[PITFALL: invoke prints a task's whole docstring under `inv --help <task>` and then `Options: none`
+for a task with no options, and no docstring convention changes that: the `Docstring:` block is
+`inspect.getdoc`, unabridged. What the convention buys is the _other_ command, `inv help --topic`,
+reading a short top. See [`task-list.md`](task-list.md).]
+
 ## Release-time actions stay out of the quality composite
 
 `fix`/`check`/`precommit` are every-commit actions. Building and publishing are not, so `dist.*`,
