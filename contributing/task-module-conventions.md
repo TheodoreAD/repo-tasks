@@ -398,3 +398,9 @@ text read or write naming no encoding — the same walk that found the 182 and c
 committed rather than described, and shown failing by putting one back. It guards this repo only; a
 consumer inherits the convention through this document, and its own copy of that test if it wants
 one.]
+
+[PITFALL: **no branch on the platform where an import is used in only one branch.** pyrefly folds
+`sys.platform == "win32"` and `os.name == "nt"` to a single branch for the machine it checks, so a
+module imported for the other branch is reported unused (`unused-import`), and ruff's autofix then
+deletes it. `version._python_command` hit this twice, 2026-12-21, and the answer was a call that is
+correct on both OSes (`subprocess.list2cmdline`) instead of two calls.]
