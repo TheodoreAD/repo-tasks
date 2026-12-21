@@ -319,6 +319,28 @@ grouping (steps 5-7), related tests `--verify`, heavy list and ledger, and the c
 **Known, not ours:** `test_ensure_deps_output_is_dprint_clean` fails on Windows at the commit before
 this work too (it writes a CRLF `pyproject.toml`).
 
+- 2026-12-21, branch `ux-list`, unmerged: **the grouped task list and the bare `inv`** (findings 7
+  and 8 and the first two of the five stolen patterns; step 7's "which command for which job"). The
+  task is `inv help` (`tasklist.py`): the daily five first, each with the first complete sentence of
+  its docstring, then the areas with a count, `--all`, `-t <area or task>`, `--json`, widths from
+  the terminal, a `[no description]` placeholder. It is the root default task, so a bare `inv`
+  prints it; a consumer that hand-builds its root lists `tasklist.show` beside `doctor`. Decisions
+  are in `contributing/task-list.md`; the ones to carry: the name follows the community one
+  (`make help`, `git help`); the daily five are a constant, `quality.related`, `quality.precommit`,
+  `quality.check`, `test.unit`, `doctor`; the namespace is found by walking the stack to invoke's
+  `Executor` because a task's `Context` leads nowhere; **a positional topic is impossible in
+  invoke** (optional positionals do not exist, so it is `inv help -t quality.check`). 18 docstring
+  first sentences were split and tests pin a 180-character sentence and a 400-character first
+  paragraph. `inv -l` for this package's own namespace is 252 lines on `main` and 246 after the
+  split; `inv
+  help` is 53, and 35 in a hand-built consumer-shaped namespace where `inv -l` is 127.
+  **Not changed, because it is invoke's own text:** `inv -l`, `inv --help <task>` ending
+  `Options:
+  none`, a mistyped task name with no suggestion, and
+  `Can't find any collection named 'tasks'!` outside a project. [NEEDS CLARIFICATION: whether
+  `power-user-linux-setup`, the one hand-built root among the consumers, adds `tasklist.show` and
+  takes the bare `inv`; no consumer checkout was opened.] [DEFERRED: report mode on by default (step
+  6), still open.]
 - 2026-12-21: the user chose to build the new shape with `herdr-tsukimori` as the greenfield pilot,
   and to do the whole pass in the order above before that repo is created ("it's a great moment to
   try out a new repo tasks shape"). Decisions on modes and overrides are above. The JavaScript gate
