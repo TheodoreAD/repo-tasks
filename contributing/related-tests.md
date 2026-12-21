@@ -38,8 +38,16 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
   `test.unit` runs.
 - **Output**: one line, `[test.related] 6 of 41 test files, for 3 changed files`, or the fallback
   and the file that caused it. `--explain` prints each changed file, the tests it selects and why,
-  then `unattributed:` and `beyond depth:`, each `none` when empty. `--dry-run` prints the command
-  only.
+  then `unattributed:`, `beyond depth:` and `outside the unit tier:`, each `none` when empty.
+  `--dry-run` prints the command only.
+- **Why, in a kind a reader can search for**: `test changed`, `direct import of <file>`,
+  `transitive import of <file> via a.py -> b.py (3 hops)`, `named for <file>`,
+  `text mention of <file>`. A test the optional depth bound cut is listed under `beyond depth:` with
+  the reason it would have been selected (`beyond depth 1: transitive import of ...`), which the
+  design this was ported from computed and never printed. A file that selects nothing says which of
+  three it is: `(every test, because it ...)` for the file that forced the fallback,
+  `(outside the
+  unit tier: not run here)`, or `(no test)` for one no rule reaches.
 
 ## The rule: unattributable means everything, never ignore
 
@@ -55,6 +63,17 @@ file. The cases:
 | a deleted or renamed Python file that is not a test          | what imported it can no longer be followed        |
 | a Python file under `src/` or `tests/` that does not parse   | an import graph with a hole in it proves nothing  |
 | a non-Python file (or Python outside those) no test mentions | nothing connects it to any test                   |
+| a Python helper in the unit tier that no test imports        | pytest may load it by name (`pytest_plugins`, -p) |
+
+[DECISION: **a change in another tier's directory is listed, not run and not a fallback.** A changed
+file under `tests/` but outside `tests/unit` (the integration tier's tests and helpers, and a
+`conftest.py` there, which pytest applies only at or below its own directory) can alter nothing the
+unit tier runs, so it selects nothing and says so under `outside the unit tier:` and in the summary
+line, rather than hiding in `unattributed` or running the whole tier. The Docker tiers have their
+own commands. A `conftest.py` at or above the tier, and one anywhere outside `tests/`, still falls
+back: placing those is what slice 1 had no way to do, and the safe answer is every test. A Python
+helper inside the tier that nothing imports does fall back, as the port design says, since pytest
+can load it by name; a `src/` module nothing imports does not, and is `unattributed`.]
 
 A module a test loads by string (`importlib.import_module`) cannot be seen by an `ast` walk. It is
 not a fallback: it lands in `unattributed`, which `--explain` and the summary line print, so it is

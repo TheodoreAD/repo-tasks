@@ -29,7 +29,7 @@ is unattributable, and a non-Python file in that state falls back to everything.
 import ast
 from collections import deque
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 _SRC = "src"
@@ -53,7 +53,10 @@ class Selection:
     `reasons` maps each changed file to the tests it selects and why, so `--explain` can answer
     "why is this one running" and, as importantly, "why is nothing running for this file".
     `unattributed` holds the changed files nothing maps to, and `indirect` the tests the optional
-    depth bound cut — both exist so under-selection is a printed list rather than an absence."""
+    depth bound cut, each with its reason in `cut_reasons` — both exist so under-selection is a
+    printed list rather than an absence. `triggers` names, per changed file, why it forced the whole
+    tier, so `--explain` says so under that file instead of "(no test)". `out_of_tier` holds changed
+    files under `tests/` that belong to a tier this selection never runs (the integration tier)."""
 
     changed: tuple[str, ...]
     tests: tuple[str, ...]
@@ -62,6 +65,9 @@ class Selection:
     unattributed: tuple[str, ...]
     reasons: dict[str, dict[str, str]]
     fallback: str | None = None
+    cut_reasons: dict[str, str] = field(default_factory=dict)
+    triggers: dict[str, str] = field(default_factory=dict)
+    out_of_tier: tuple[str, ...] = ()
 
     @property
     def everything(self) -> bool:
@@ -190,11 +196,16 @@ def _reached_from(graph: _Graph, start: str) -> dict[str, tuple[int, str]]:
     return seen
 
 
+def _tier_dir(root: Path) -> str:
+    """The directory the unit tier lives in: `tests/unit` where that exists, which is what the
+    shipped `pytest.ini`'s `testpaths` names, and otherwise `tests/`, the flat layout `testing.unit`
+    supports through pytest's own fallback."""
+    return _UNIT_TIER if (root / _UNIT_TIER).is_dir() else _TESTS
+
+
 def _tier_tests(graph: _Graph, root: Path) -> list[str]:
-    """The test files the unit tier would run: under `tests/unit` where that exists, which is what
-    the shipped `pytest.ini`'s `testpaths` names, and otherwise anywhere under `tests/`, the flat
-    layout `testing.unit` supports through pytest's own fallback."""
-    prefix = f"{_UNIT_TIER}/" if (root / _UNIT_TIER).is_dir() else f"{_TESTS}/"
+    """The test files the unit tier would run: every test module under `_tier_dir`."""
+    prefix = f"{_tier_dir(root)}/"
     return sorted(path for path in graph.paths if path.startswith(prefix) and _is_test_file(path))
 
 
@@ -204,7 +215,7 @@ def _mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
     inside a longer word selects a test too many, which is the safe direction."""
     name = PurePosixPath(changed).name
     return {
-        test: f"mentions {changed}" if changed in text else f"mentions {name}"
+        test: f"text mention of {changed}" if changed in text else f"text mention of {name}"
         for test, text in texts.items()
         if changed in text or name in text
     }
@@ -229,17 +240,18 @@ def _named_for(stem: str) -> set[str]:
 
 
 def _hops_note(start: str, importer: str, reached: dict[str, tuple[int, str]]) -> str:
-    """`imports a.py` for a direct import, and the whole chain for a longer one, so a reader can
-    check the walk by eye: `imports top.py -> mid.py -> leaf.py (3 hops)`."""
+    """Why the walk reached a test, in the kind a reader can search for: `direct import of a.py`, or
+    `transitive import of leaf.py via top.py -> mid.py (3 hops)`, the whole chain so the walk can be
+    checked by eye."""
     hops = reached[importer][0]
     if hops == 1:
-        return f"imports {start}"
-    chain: list[str] = []
-    current = importer
+        return f"direct import of {start}"
+    via: list[str] = []
+    current = reached[importer][1]
     while current != start:
+        via.append(current)
         current = reached[current][1]
-        chain.append(current)
-    return f"imports {' -> '.join(chain)} ({hops} hops)"
+    return f"transitive import of {start} via {' -> '.join(via)} ({hops} hops)"
 
 
 @dataclass(frozen=True)
@@ -248,42 +260,72 @@ class _Tree:
 
     graph: _Graph
     tier: list[str]
+    tier_dir: str
     texts: dict[str, str]
     depth: int | None
 
 
-def _trigger(path: str, exists: bool) -> str | None:
-    """Why this one changed file forces the whole tier, or None. Everything here is a change whose
-    effect on a test no import and no name can show."""
+def _reaches_tier(conftest_dir: str, tier_dir: str) -> bool:
+    """Whether a `conftest.py` in this directory can supply fixtures to a test of the tier. Pytest
+    applies one to the tests at or below its directory, so the tier's own, and every ancestor's,
+    count. One inside a sibling tier under `tests/` (the integration tier's) does not. Only `tests/`
+    is judged: a `conftest.py` anywhere else is not placed, and the safe answer for it is yes."""
+    if not conftest_dir.startswith(f"{_TESTS}/"):
+        return True
+    return f"{tier_dir}/".startswith(f"{conftest_dir}/") or conftest_dir.startswith(f"{tier_dir}/")
+
+
+def _trigger(path: str, exists: bool, tier_dir: str) -> str | None:
+    """Why this one changed file forces the whole tier, as what follows `it`, or None.
+    Everything here is a change whose effect on a test no import and no name can show."""
     name = PurePosixPath(path).name
     if name in _SHARED_CONFIG:
-        return f"{path} changed (configuration every test runs under)"
-    if name == _CONFTEST:
-        return f"{path} changed (fixtures any test may take)"
+        return "changed (configuration every test runs under)"
+    if name == _CONFTEST and _reaches_tier(PurePosixPath(path).parent.as_posix(), tier_dir):
+        return "changed (fixtures any test may take)"
     if not exists and name.endswith(".py") and not _is_test_file(path):
-        return f"{path} was deleted or renamed (what imported it cannot be followed)"
+        return "was deleted or renamed (what imported it cannot be followed)"
     return None
 
 
-def _tests_for(tree: _Tree, path: str, exists: bool) -> tuple[dict[str, str], set[str]]:
+def _outside_tier(path: str, tier_dir: str) -> bool:
+    """A file under `tests/` that is in another tier's directory, which this selection never runs."""
+    return path.startswith(f"{_TESTS}/") and not path.startswith(f"{tier_dir}/")
+
+
+def _unmapped_trigger(path: str, graph: _Graph, tier_dir: str) -> str | None:
+    """Why a changed file no test reaches still cannot be left out, as what follows `it`, or None where
+    leaving it out is right. A file outside `src/` and `tests/` Python (a data file, a script at the root) is
+    something no import graph describes. A Python helper inside the tier that no test imports may
+    still be loaded by name (`pytest_plugins`, `-p`), where a source module nobody imports is only
+    reported, as `unattributed`."""
+    if path not in graph.paths:
+        return "is not mapped to any test and no test mentions it"
+    if path.startswith(f"{tier_dir}/"):
+        return f"is a helper under {tier_dir} that no test imports (it may be loaded by name)"
+    return None
+
+
+def _tests_for(tree: _Tree, path: str, exists: bool) -> tuple[dict[str, str], dict[str, str]]:
     """The tests the import closure and the name select for one changed file, with the reason for
-    each, and the ones a depth bound cut."""
+    each, and the ones a depth bound cut, with the reason each would have been selected."""
     why: dict[str, str] = {}
-    cut: set[str] = set()
+    cut: dict[str, str] = {}
     if not exists:
         return why, cut
     if path in tree.tier:
-        why[path] = "it changed"
+        why[path] = "test changed"
     if path not in tree.graph.paths:
         return why, cut
     reached = _reached_from(tree.graph, path)
     for importer, (hops, _) in reached.items():
         if importer not in tree.tier:
             continue
+        note = _hops_note(path, importer, reached)
         if tree.depth is not None and hops > tree.depth:
-            cut.add(importer)
+            cut.setdefault(importer, f"beyond depth {tree.depth}: {note}")
         else:
-            why.setdefault(importer, _hops_note(path, importer, reached))
+            why.setdefault(importer, note)
     if not _is_test_file(path):
         names = _named_for(PurePosixPath(path).stem)
         for test in tree.tier:
@@ -307,18 +349,22 @@ def select(root: Path, changed: Sequence[str], *, depth: int | None = None) -> S
     paths = tuple(sorted(set(changed)))
     graph = _build_graph(root)
     tier = _tier_tests(graph, root)
-    tree = _Tree(graph=graph, tier=tier, texts=_test_texts(root, tier), depth=depth)
+    tier_dir = _tier_dir(root)
+    tree = _Tree(graph=graph, tier=tier, tier_dir=tier_dir, texts=_test_texts(root, tier), depth=depth)
 
     picked: set[str] = set()
-    cut: set[str] = set()
+    cut: dict[str, str] = {}
     reasons: dict[str, dict[str, str]] = {}
     unattributed: list[str] = []
+    outside: list[str] = []
+    forced: dict[str, str] = {}
     triggers = [f"{path} does not parse" for path in graph.broken]
 
     for path in paths:
         exists = (root / path).is_file()
-        if trigger := _trigger(path, exists):
-            triggers.append(trigger)
+        if trigger := _trigger(path, exists, tier_dir):
+            forced[path] = trigger
+            triggers.append(f"{path} {trigger}")
             reasons[path] = {}
             continue
         why, beyond = _tests_for(tree, path, exists)
@@ -326,12 +372,18 @@ def select(root: Path, changed: Sequence[str], *, depth: int | None = None) -> S
             why = _mentions(tree.texts, path)
         reasons[path] = why
         picked.update(why)
-        cut |= beyond
+        for test, note in beyond.items():
+            cut.setdefault(test, note)
         # A deleted test has nothing to run and nothing left to attribute.
-        if not why and (exists or not _is_test_file(path)):
-            unattributed.append(path)
-            if path not in graph.paths:
-                triggers.append(f"{path} is not mapped to any test and no test mentions it")
+        if why or (not exists and _is_test_file(path)):
+            continue
+        if _outside_tier(path, tier_dir):
+            outside.append(path)
+            continue
+        unattributed.append(path)
+        if unmapped := _unmapped_trigger(path, graph, tier_dir):
+            forced[path] = unmapped
+            triggers.append(f"{path} {unmapped}")
 
     if triggers:
         extra = f" (and {len(triggers) - 1} more)" if len(triggers) > 1 else ""
@@ -343,15 +395,20 @@ def select(root: Path, changed: Sequence[str], *, depth: int | None = None) -> S
             unattributed=tuple(unattributed),
             reasons=reasons,
             fallback=triggers[0] + extra,
+            triggers=forced,
+            out_of_tier=tuple(outside),
         )
+    # A test the bound cut for one file but another file selected is not missing.
+    indirect = tuple(sorted(set(cut) - picked))
     return Selection(
         changed=paths,
         tests=tuple(sorted(picked)),
         total=len(tier),
-        # A test the bound cut for one file but another file selected is not missing.
-        indirect=tuple(sorted(cut - picked)),
+        indirect=indirect,
         unattributed=tuple(unattributed),
         reasons=reasons,
+        cut_reasons={test: cut[test] for test in indirect},
+        out_of_tier=tuple(outside),
     )
 
 
@@ -387,22 +444,37 @@ def summary_line(selection: Selection) -> str:
         line += f"; {len(selection.unattributed)} unattributed (inv test.related --explain)"
     if selection.indirect:
         line += f"; {len(selection.indirect)} beyond the depth bound"
+    if selection.out_of_tier:
+        line += f"; {len(selection.out_of_tier)} outside the unit tier"
     return line
 
 
 def explain_lines(selection: Selection) -> list[str]:
-    """Each changed file, the tests it selects and why, then what nothing maps to and what a depth
-    bound cut. The two trailing lists print as `none` when empty: an empty list that prints nothing
-    is indistinguishable from a selector that never looked."""
+    """Each changed file, the tests it selects and why, then what nothing maps to, what a depth
+    bound cut and what lies outside the tier. The trailing lists print as `none` when empty: an
+    empty list that prints nothing is indistinguishable from a selector that never looked.
+
+    Every reason names its kind — `test changed`, `direct import of`, `transitive import of`,
+    `named for`, `text mention of` — and a file that selected nothing says why: it forced the whole
+    tier, or it belongs to a tier this selection does not run, or no rule reaches it."""
     lines = [summary_line(selection)]
     for path in selection.changed:
         lines.append(path)
         picks = selection.reasons.get(path, {})
         if picks:
             lines.extend(f"  {test}  <- {why}" for test, why in picks.items())
+        elif path in selection.triggers:
+            lines.append(f"  (every test, because it {selection.triggers[path]})")
+        elif path in selection.out_of_tier:
+            lines.append("  (outside the unit tier: not run here)")
         else:
             lines.append("  (no test)")
-    for title, items in (("unattributed:", selection.unattributed), ("beyond depth:", selection.indirect)):
+    cut = [f"{test}  <- {selection.cut_reasons.get(test, 'beyond the depth bound')}" for test in selection.indirect]
+    for title, items in (
+        ("unattributed:", selection.unattributed),
+        ("beyond depth:", tuple(cut)),
+        ("outside the unit tier:", selection.out_of_tier),
+    ):
         lines.append(title)
         lines.extend(f"  {item}" for item in items or ("none",))
     return lines

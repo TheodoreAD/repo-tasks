@@ -524,8 +524,8 @@ def test_related_explain_prints_each_file_with_its_tests_and_the_two_lists(relat
     (related_tree / "src/pkg/loose.py").write_text("L = 1\n", encoding="utf-8")
     testing.related.body(_related_ctx(answers), explain=True, dry_run=True)
     out = capsys.readouterr().out
-    assert "src/pkg/alpha.py\n  tests/unit/test_alpha.py  <- imports src/pkg/alpha.py" in out
-    assert "README.md\n  tests/unit/test_docs.py  <- mentions README.md" in out
+    assert "src/pkg/alpha.py\n  tests/unit/test_alpha.py  <- direct import of src/pkg/alpha.py" in out
+    assert "README.md\n  tests/unit/test_docs.py  <- text mention of README.md" in out
     assert "unattributed:\n  src/pkg/loose.py" in out
     assert "beyond depth:\n  none" in out
     assert out.rstrip().endswith("pytest tests/unit/test_alpha.py tests/unit/test_docs.py")

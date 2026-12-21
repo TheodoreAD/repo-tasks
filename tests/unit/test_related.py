@@ -59,14 +59,14 @@ def tree(tmp_path: Path) -> Path:
 def test_a_changed_test_selects_itself_and_only_itself(tree):
     selection = select(tree, [_TEST_OTHER])
     assert selection.tests == (_TEST_OTHER,)
-    assert selection.reasons[_TEST_OTHER] == {_TEST_OTHER: "it changed"}
+    assert selection.reasons[_TEST_OTHER] == {_TEST_OTHER: "test changed"}
     assert selection.fallback is None
 
 
 def test_a_changed_module_selects_the_test_that_imports_it_directly(tree):
     selection = select(tree, ["src/pkg/other.py"])
     assert selection.tests == (_TEST_OTHER,)
-    assert selection.reasons["src/pkg/other.py"][_TEST_OTHER] == "imports src/pkg/other.py"
+    assert selection.reasons["src/pkg/other.py"][_TEST_OTHER] == "direct import of src/pkg/other.py"
 
 
 def test_a_change_two_import_hops_away_reaches_the_test(tree):
@@ -175,7 +175,7 @@ def test_a_non_python_file_a_test_mentions_selects_that_test_and_does_not_fall_b
     selection = select(tree, ["README.md"])
     assert selection.tests == (_TEST_DOCS,)
     assert selection.fallback is None
-    assert selection.reasons["README.md"][_TEST_DOCS].startswith("mentions ")
+    assert selection.reasons["README.md"][_TEST_DOCS].startswith("text mention of ")
 
 
 def test_a_deleted_test_selects_nothing_and_is_not_a_fallback(tree):
@@ -213,12 +213,44 @@ def test_a_test_reached_in_range_by_another_file_is_not_called_indirect(tree):
     assert selection.indirect == ()
 
 
-def test_the_integration_tier_is_not_selected_and_its_change_is_unattributed(tree):
+def test_the_integration_tier_is_not_selected_and_its_change_is_listed_as_outside_the_tier(tree):
     _write(tree, {"tests/integration/test_slow.py": "from pkg.other import OTHER\n"})
     selection = select(tree, ["src/pkg/other.py", "tests/integration/test_slow.py"])
     assert selection.tests == (_TEST_OTHER,)
-    assert selection.unattributed == ("tests/integration/test_slow.py",)
+    assert selection.out_of_tier == ("tests/integration/test_slow.py",)
+    assert selection.unattributed == ()
     assert selection.fallback is None
+    text = "\n".join(explain_lines(selection))
+    assert "tests/integration/test_slow.py\n  (outside the unit tier: not run here)" in text
+    assert "outside the unit tier:\n  tests/integration/test_slow.py" in text
+
+
+def test_a_conftest_in_another_tier_cannot_reach_the_unit_tests_and_does_not_fall_back(tree):
+    _write(tree, {"tests/integration/conftest.py": "import pytest\n"})
+    selection = select(tree, ["tests/integration/conftest.py"])
+    assert selection.fallback is None
+    assert selection.out_of_tier == ("tests/integration/conftest.py",)
+
+
+@pytest.mark.parametrize("path", ["tests/conftest.py", "tests/unit/conftest.py", "tests/unit/sub/conftest.py"])
+def test_a_conftest_at_or_above_the_tier_still_falls_back(tree, path):
+    _write(tree, {path: "import pytest\n"})
+    assert select(tree, [path]).fallback is not None
+
+
+def test_a_helper_in_the_tier_that_no_test_imports_falls_back_because_it_may_load_by_name(tree):
+    _write(tree, {"tests/unit/plugin.py": "X = 1\n"})
+    selection = select(tree, ["tests/unit/plugin.py"])
+    assert selection.fallback is not None
+    assert "tests/unit/plugin.py is a helper under tests/unit that no test imports" in selection.fallback
+    assert selection.tests == _ALL_TESTS
+
+
+def test_a_source_module_no_test_imports_is_reported_and_not_a_fallback(tree):
+    # The other half of the line above: only a helper in the tier may be loaded by pytest itself.
+    selection = select(tree, ["src/pkg/orphan.py"])
+    assert selection.fallback is None
+    assert selection.unattributed == ("src/pkg/orphan.py",)
 
 
 def test_a_flat_tests_directory_is_the_tier_when_there_is_no_unit_directory(tmp_path):
@@ -282,15 +314,51 @@ def test_explain_lists_each_file_its_tests_and_both_trailing_lists(tree):
     assert "src/pkg/solo.py\n  tests/unit/test_solo.py  <- named for src/pkg/solo.py" in text
     assert "src/pkg/orphan.py\n  (no test)" in text
     assert "unattributed:\n  src/pkg/orphan.py" in text
-    assert lines[-2:] == ["beyond depth:", "  none"]
+    assert lines[-4:] == ["beyond depth:", "  none", "outside the unit tier:", "  none"]
+
+
+def test_explain_names_the_kind_of_each_reason(tree):
+    text = "\n".join(
+        explain_lines(select(tree, [_LEAF, _MID, "src/pkg/solo.py", "README.md", "tests/unit/test_other.py"]))
+    )
+    assert f"{_TEST_TOP}  <- transitive import of {_LEAF} via src/pkg/top.py -> src/pkg/mid.py (3 hops)" in text
+    assert f"{_TEST_TOP}  <- transitive import of {_MID} via src/pkg/top.py (2 hops)" in text
+    assert f"{_TEST_SOLO}  <- named for src/pkg/solo.py" in text
+    assert f"{_TEST_DOCS}  <- text mention of README.md" in text
+    assert f"{_TEST_OTHER}  <- test changed" in text
+
+
+def test_a_direct_import_is_called_direct(tree):
+    selection = select(tree, ["src/pkg/other.py"])
+    assert selection.reasons["src/pkg/other.py"][_TEST_OTHER].startswith("direct import of ")
+
+
+def test_explain_says_why_a_depth_bound_cut_each_test(tree):
+    selection = select(tree, [_LEAF], depth=1)
+    assert selection.cut_reasons[_TEST_TOP] == (
+        f"beyond depth 1: transitive import of {_LEAF} via src/pkg/top.py -> src/pkg/mid.py (3 hops)"
+    )
+    text = "\n".join(explain_lines(selection))
+    assert f"beyond depth:\n  {_TEST_TOP}  <- beyond depth 1: transitive import of {_LEAF}" in text
+
+
+def test_explain_says_a_fallback_file_forced_every_test_instead_of_no_test(tree):
+    lines = explain_lines(select(tree, ["uv.lock", "docs/unmentioned.md"]))
+    assert "uv.lock\n  (every test, because it changed (configuration every test runs under))" in "\n".join(lines)
+    assert "docs/unmentioned.md\n  (every test, because it is not mapped to any test" in "\n".join(lines)
+    assert "(no test)" not in lines
+
+
+def test_explain_still_says_no_test_for_a_file_that_only_nothing_reaches(tree):
+    assert "  (no test)" in explain_lines(select(tree, ["src/pkg/orphan.py"]))
 
 
 def test_explain_prints_none_for_an_empty_unattributed_list(tree):
     text = "\n".join(explain_lines(select(tree, ["src/pkg/solo.py"])))
-    assert "unattributed:\n  none\nbeyond depth:\n  none" in text
+    assert "unattributed:\n  none\nbeyond depth:\n  none\noutside the unit tier:\n  none" in text
 
 
 def test_the_summary_line_says_when_a_change_selects_nothing(tree):
     _write(tree, {"tests/integration/test_slow.py": "X = 1\n"})
     line = summary_line(select(tree, ["tests/integration/test_slow.py"]))
-    assert line == "0 of 5 test files, for 1 changed file, nothing to run; 1 unattributed (inv test.related --explain)"
+    assert line == "0 of 5 test files, for 1 changed file, nothing to run; 1 outside the unit tier"
