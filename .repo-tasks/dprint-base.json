@@ -1,5 +1,13 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
+  // The dprint profile every repo in the family inherits, shipped by `configs.pull` to
+  // `.repo-tasks/dprint-base.json` and byte-identical in every consumer. A repo never edits it: its own
+  // `dprint.json` at the root says `"extends": ".repo-tasks/dprint-base.json"` and holds what differs.
+  //
+  // Named `dprint-base.json` and never `dprint.json`: dprint finds a `dprint.json` in a subdirectory as a
+  // nested project config, and the root's `includes` then stopped restricting that directory (measured on
+  // dprint 0.56.1, 2026-12-21). `excludes` and `plugins` below are root-relative, whichever file names
+  // them, and a child's entries add to these; a child's `!pattern` does not undo one of them.
   "lineWidth": 120,
   "markdown": {
     "textWrap": "always",

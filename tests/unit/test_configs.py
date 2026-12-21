@@ -204,36 +204,101 @@ def test_check_include_noops_without_a_pyrightconfig(tmp_cwd, capsys):
     assert "no pyrightconfig.json" in capsys.readouterr().out
 
 
-def test_pull_overwrites_existing_file(c, tmp_cwd):
-    (tmp_cwd / "ruff.toml").write_text("stale content", encoding="utf-8")
+def _drifted_names() -> list[str]:
+    return [name for name, _current, _pulled in configs.drifted_config_files(None)]
+
+
+def test_pull_in_an_empty_repo_writes_the_bases_and_the_stubs_that_extend_them(c, tmp_cwd):
     configs.pull.body(c, source=None)
-    assert (tmp_cwd / "ruff.toml").read_text(encoding="utf-8") != "stale content"
+
+    for name in ("ruff-base.toml", "dprint-base.json", "pyrefly-base.toml"):
+        assert (tmp_cwd / ".repo-tasks" / name).read_text(encoding="utf-8") == (
+            configs._source_dir(None) / name
+        ).read_text(encoding="utf-8")
+    assert 'extend = ".repo-tasks/ruff-base.toml"' in (tmp_cwd / "ruff.toml").read_text(encoding="utf-8")
+    assert '"extends": ".repo-tasks/dprint-base.json"' in (tmp_cwd / "dprint.json").read_text(encoding="utf-8")
+    # None of the old root copies: those would be a second file to keep in step with the base.
+    assert not (tmp_cwd / "pyrefly-base.toml").exists()
+    assert not (tmp_cwd / "biome-base.json").exists()
+
+
+def test_pull_never_writes_a_pyrefly_toml_because_having_one_is_what_adopts_pyrefly(c, tmp_cwd):
+    configs.pull.body(c, source=None)
+
+    assert not (tmp_cwd / "pyrefly.toml").exists()
+    assert (tmp_cwd / ".repo-tasks" / "pyrefly-base.toml").is_file()
+
+
+@pytest.mark.parametrize("name", ["ruff.toml", "dprint.json", "pyrefly.toml"])
+def test_pull_never_changes_a_root_file_the_repo_owns(c, tmp_cwd, name):
+    (tmp_cwd / name).write_text("# mine\n", encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    assert (tmp_cwd / name).read_text(encoding="utf-8") == "# mine\n"
+
+
+def test_pull_overwrites_a_stale_base_and_says_what_it_dropped(c, tmp_cwd, capsys):
+    (tmp_cwd / ".repo-tasks").mkdir()
+    (tmp_cwd / ".repo-tasks" / "ruff-base.toml").write_text("stale content\nline-length = 90\n", encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    shipped = (configs._source_dir(None) / "ruff-base.toml").read_text(encoding="utf-8")
+    assert (tmp_cwd / ".repo-tasks" / "ruff-base.toml").read_text(encoding="utf-8") == shipped
+    assert ".repo-tasks/ruff-base.toml: 2 line(s) this repo had are gone" in capsys.readouterr().out
 
 
 def test_a_repo_with_no_javascript_is_not_given_the_biome_base(c, tmp_cwd):
     # Pulled and committed into every Python-only consumer, it would be a file nothing reads.
     configs.pull.body(c, source=None)
 
-    assert not (tmp_cwd / "biome-base.json").exists()
-    assert "biome-base.json" not in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+    assert not (tmp_cwd / ".repo-tasks" / "biome-base.json").exists()
+    assert ".repo-tasks/biome-base.json" not in _drifted_names()
 
 
-def test_a_repo_declaring_a_javascript_root_gets_the_biome_base_verbatim_and_is_told_when_it_is_behind(c, tmp_cwd):
-    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
+def test_a_repo_declaring_a_javascript_root_gets_the_biome_base_and_a_stub_in_the_root(c, tmp_cwd):
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app/web"]\n', encoding="utf-8")
 
-    assert "biome-base.json" in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+    assert ".repo-tasks/biome-base.json" in _drifted_names()
+    assert "app/web/biome.json" in _drifted_names()
 
     configs.pull.body(c, source=None)
 
     shipped = (configs._source_dir(None) / "biome-base.json").read_text(encoding="utf-8")
-    assert (tmp_cwd / "biome-base.json").read_text(encoding="utf-8") == shipped
-    assert "biome-base.json" not in [name for name, _current, _pulled in configs.drifted_config_files(None)]
+    assert (tmp_cwd / ".repo-tasks" / "biome-base.json").read_text(encoding="utf-8") == shipped
+    # Relative to the file that holds it, with the `./` or `../` Biome needs to resolve it from a subfolder.
+    assert (tmp_cwd / "app" / "web" / "biome.json").read_text(encoding="utf-8") == (
+        '{\n  "extends": ["../../.repo-tasks/biome-base.json"]\n}\n'
+    )
+    assert not [name for name in _drifted_names() if "biome" in name]
+
+
+def test_a_biome_root_at_the_repo_root_extends_with_a_dot_slash(c, tmp_cwd):
+    (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["."]\n', encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    assert (tmp_cwd / "biome.json").read_text(
+        encoding="utf-8"
+    ) == '{\n  "extends": ["./.repo-tasks/biome-base.json"]\n}\n'
+
+
+def test_drift_names_a_stale_or_missing_base_by_its_path_in_the_dot_directory(c, tmp_cwd):
+    configs.pull.body(c, source=None)
+    assert _drifted_names() == []
+
+    (tmp_cwd / ".repo-tasks" / "dprint-base.json").write_text("{}\n", encoding="utf-8")
+    (tmp_cwd / ".repo-tasks" / "ruff-base.toml").unlink()
+    (tmp_cwd / "ruff.toml").unlink()
+
+    assert sorted(_drifted_names()) == [".repo-tasks/dprint-base.json", ".repo-tasks/ruff-base.toml", "ruff.toml"]
 
 
 def test_pull_from_local_source(c, tmp_path, monkeypatch):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
-    for name in configs._CONFIG_FILES:
+    for name in [*configs._CONFIG_FILES, "ruff-base.toml", "dprint-base.json", "pyrefly-base.toml"]:
         (source_dir / name).write_text(f"content for {name}", encoding="utf-8")
     dest_dir = tmp_path / "dest"
     dest_dir.mkdir()
@@ -241,6 +306,7 @@ def test_pull_from_local_source(c, tmp_path, monkeypatch):
     configs.pull.body(c, source=f"local:{source_dir}")
     for name in configs._CONFIG_FILES:
         assert (dest_dir / name).read_text(encoding="utf-8") == f"content for {name}"
+    assert (dest_dir / ".repo-tasks" / "ruff-base.toml").read_text(encoding="utf-8") == "content for ruff-base.toml"
 
 
 def test_staged_source_removes_the_clone_a_git_source_makes(tmp_path, monkeypatch):
@@ -306,12 +372,13 @@ def test_diff_applies_the_same_derivation_so_a_derived_file_never_reports_drift(
 
 def test_diff_exits_nonzero_and_prints_unified_diff_when_differing(c, tmp_cwd, capsys):
     _write_up_to_date_dev_group(tmp_cwd)
-    (tmp_cwd / "ruff.toml").write_text("stale content\n", encoding="utf-8")
+    (tmp_cwd / ".repo-tasks").mkdir()
+    (tmp_cwd / ".repo-tasks" / "ruff-base.toml").write_text("stale content\n", encoding="utf-8")
     with pytest.raises(Exit) as exc_info:
         configs.diff.body(c, source=None)
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
-    assert "ruff.toml differs" in out
+    assert ".repo-tasks/ruff-base.toml differs" in out
     assert "-stale content" in out
     assert "inv configs.pull" in out  # the fix, not just the finding
 

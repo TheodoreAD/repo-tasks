@@ -4,8 +4,9 @@ the next `configure` reverts it, a permanent oscillation in every consumer's `gi
 
 Integration tier rather than unit because the proof is the real formatter's verdict: shfmt over
 the rendered bootstrap script, dprint over the pyproject.toml `ensure_deps` edits. Both run under
-the *shipped* configs (`.editorconfig` for shfmt's `space_redirects`, `dprint.json` for the TOML
-plugin), copied into the scratch tree, since that is the environment the consumer runs them in.
+the *shipped* configs (`.editorconfig` for shfmt's `space_redirects`, `dprint-base.json` extended by a
+`dprint.json` for the TOML plugin), laid out in the scratch tree as `configs.pull` would, since that is
+the environment the consumer runs them in.
 No Docker, no network beyond dprint's already-cached plugins.
 """
 
@@ -17,16 +18,23 @@ from pathlib import Path
 import pytest
 from invoke import MockContext, Result
 
-from repo_tasks import configs, selfinstall
+from repo_tasks import configs, layering, selfinstall
 
 _PYPROJECT_HEAD = '[project]\nname = "x"\nversion = "0.1.0"\n\n[dependency-groups]\n'
 _CONFIGS_DIR = Path(configs._source_dir(None))
 
 
+def _lay_out(where: Path, layer: layering.Layer) -> None:
+    """The shipped base in `.repo-tasks/` and the repo-owned stub extending it, as a pull writes them."""
+    (where / ".repo-tasks").mkdir(exist_ok=True)
+    shutil.copy(_CONFIGS_DIR / layer.base, where / layer.base_path)
+    (where / layer.root_file).write_text(layering.stub_text(layer, Path(layer.root_file)), encoding="utf-8")
+
+
 @pytest.fixture
 def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copy(_CONFIGS_DIR / ".editorconfig", tmp_path / ".editorconfig")
-    shutil.copy(_CONFIGS_DIR / "dprint.json", tmp_path / "dprint.json")
+    _lay_out(tmp_path, layering.DPRINT)
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -101,13 +109,13 @@ def test_the_shipped_pytest_ini_still_promotes_other_warnings(tmp_path: Path):
     ],
 )
 def test_the_shipped_ruff_config_refuses_to_reach_a_sibling_by_path(tmp_path: Path, statement: str, flagged: bool):
-    """Real ruff against the shipped `ruff.toml`, because the config is what ships and a copy of the
+    """Real ruff against the shipped `ruff-base.toml`, extended, because the config is what ships and a copy of the
     rule in a unit test would pass while the shipped file said something else.
 
     Two distributions in one repo import each other through their installed (editable) form. A path
     insert makes the import work while the dependency stays undeclared — absent from the lock, from
     `uv sync`, and from the wheel, which then fails on the machine that installs it."""
-    shutil.copy(_CONFIGS_DIR / "ruff.toml", tmp_path / "ruff.toml")
+    _lay_out(tmp_path, layering.RUFF)
     (tmp_path / "probe.py").write_text(statement, encoding="utf-8")
     result = subprocess.run(
         ["ruff", "check", "--no-cache", "probe.py"], cwd=tmp_path, capture_output=True, text=True, check=False

@@ -1,3 +1,20 @@
+# The ruff profile every repo in the family inherits, shipped by `configs.pull` to
+# `.repo-tasks/ruff-base.toml` and byte-identical in every consumer. A repo never edits this file: its
+# own `ruff.toml` at the root says `extend = ".repo-tasks/ruff-base.toml"` and holds what differs.
+# See repo-tasks' contributing/config-layering.md for why it is shaped this way.
+#
+# Written for its own directory. Measured on ruff 0.16.3 (2026-12-21): a path inside an extended file
+# resolves against that file's directory, so a `per-file-ignores`, `src` or slash-bearing `exclude`
+# entry spelled `tests/*` never matches from here and is not an error; it is spelled `../tests/*`.
+# There are none today, and a new one is verified against `ruff check --show-settings` before it ships.
+# It is named `ruff-base.toml` and never `ruff.toml` because ruff treats a `ruff.toml` inside a
+# subdirectory as that subtree's own config.
+#
+# What a child's own `ruff.toml` can do with it: `ignore`, `extend-select` and the other `extend-*`
+# keys add to what is here; `select`, `per-file-ignores`, `exclude` and the whole
+# `[lint.flake8-tidy-imports.banned-api]` table below replace it, so a child that sets one restates
+# the whole thing.
+#
 # No target-version: ruff reads the floor from the consumer's own `requires-python`, so one
 # byte-identical file serves a 3.11 library and a 3.14 application without either declaring its
 # tier twice. Measured 2026-08-29 on ruff 0.16.3 — PEP 695 `def f[T](x)` is a syntax error under
