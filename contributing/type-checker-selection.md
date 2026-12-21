@@ -244,11 +244,13 @@ Sketch of the two integrations (not a decision, to be filed as its own plan once
 are in):
 
 - **pyrefly**: `configs.pull` writes a byte-identical `pyrefly-base.toml` **beside** the consumer's
-  `pyrefly.toml`, and the consumer owns that second file: `extends = "pyrefly-base.toml"`, its own
-  `project-includes` (so `configs.check-include` keeps its job), local `[errors]` overrides, and
-  nothing derived by regex. This gives the first consumer-editable override the family has had. The
-  cost is two files, a consumer restating the tests tier if it adds a `[[sub-config]]`, and a
-  derived `python-version` still being needed.
+  `pyrefly.toml` (since 2026-12-21 in `.repo-tasks/`, written for its own directory, see
+  [`config-layering.md`](config-layering.md)), and the consumer owns that second file:
+  `extends = ".repo-tasks/pyrefly-base.toml"`, its own `project-includes` (so
+  `configs.check-include` keeps its job), local `[errors]` overrides, and nothing derived by regex.
+  This gives the first consumer-editable override the family has had. The cost is two files, a
+  consumer restating the tests tier if it adds a `[[sub-config]]`, and a derived `python-version`
+  still being needed.
 - **ty**: no native route. `configs.pull` would generate one complete `ty.toml` by merging the
   shipped base with `repo-tasks.toml` deltas as TOML (not regex line edits), committed and
   drift-checked like today. Gains: the Python floor needs no derived line, `src.include` exists, and

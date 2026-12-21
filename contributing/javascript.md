@@ -71,11 +71,14 @@ first command the only one that needs the network for JavaScript, as `uv sync` i
 
 ## What is shared and what is not
 
-`biome-base.json` ships through `configs.pull` like `ruff.toml` and `dprint.json`: indent, line
-width, quote style, semicolons, trailing commas and `"preset": "recommended"`. A root's own
-`biome.json` extends it (`"extends": ["../../biome-base.json"]`, relative to the file, which Biome
-resolves) and owns what differs: `root`, `files.includes`, and any rule it turns off. Nothing
-per-repo goes in the shipped file, by the same rule as every other config here.
+`biome-base.json` ships through `configs.pull` into `.repo-tasks/`, like the ruff, dprint and
+pyrefly bases: indent, line width, quote style, semicolons, trailing commas and
+`"preset": "recommended"`. A root's own `biome.json` extends it
+(`"extends":
+["../../.repo-tasks/biome-base.json"]`, an array, relative to the file, which Biome
+resolves; a pull writes that stub where the file is absent, and `inv configs.migrate` points an old
+one at the new path) and owns what differs: `root`, `files.includes`, and any rule it turns off.
+Nothing per-repo goes in the shipped file, by the same rule as every other config here.
 
 [DECISION: **it is pulled only into a repo that declares a root.** `v0.11.0` shipped it to every
 consumer, as `pyrefly-base.toml` is, and the user objected the same day: "other repos shouldn't have

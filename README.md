@@ -32,19 +32,23 @@ warning annotations a green run hides, and which pinned actions are behind their
 `javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; its
 `js_check`/`js_apply` gate steps live in `quality` and no-op with none declared; `configs.pull` adds
 `biome-base.json` only to a repo that declares a root), `configs`
-(`pull`/`diff`/`ensure_deps`/`promote` — materializes
-`ruff.toml`/`pyrightconfig.json`/`dprint.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig` from this
-package's own canonical copies, reports what a consumer is behind on, and declares the quality
-tooling those configs need; `promote` runs the other direction and is for this repo only), and
-`repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`, managing
-this package's own daily-driver global install, decoupled from any consumer's dependency groups) —
-extracted from [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own
-`tasks/` directory so a fix or improvement lands once and reaches every consumer deliberately (a
-pinned dependency bump), instead of being hand-copied and silently drifting per repo. `inv doctor`
-(bare too) checks the checkout is set up for all of this and prints the fix beside each problem; it
-is the command to run first when a task misbehaves. `inv configure` (bare, unnested) is the one
-command anything outside this package should ever need to name directly —
-`venv`/`direnv`/`agents`/`configs` are free to be reshuffled later without anything downstream (a
+(`pull`/`diff`/`migrate`/`ensure_deps`/`promote` — materializes this package's canonical configs and
+reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as bases into
+`.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`, `pyrefly-base.toml`) and
+the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml` extends them and is never
+overwritten; `pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend
+anything, are copied to the root. `migrate` moves a repo from the old copied shape, explicitly.
+`configs` also declares the quality tooling those configs need; `promote` runs the other direction
+and is for this repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
+`update`/`status`/`version`/`stamp`, managing this package's own daily-driver global install,
+decoupled from any consumer's dependency groups) — extracted from
+[power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
+directory so a fix or improvement lands once and reaches every consumer deliberately (a pinned
+dependency bump), instead of being hand-copied and silently drifting per repo. `inv doctor` (bare
+too) checks the checkout is set up for all of this and prints the fix beside each problem; it is the
+command to run first when a task misbehaves. `inv configure` (bare, unnested) is the one command
+anything outside this package should ever need to name directly — `venv`/`direnv`/`agents`/`configs`
+are free to be reshuffled later without anything downstream (a
 [`scaffoldapy`](https://github.com/TheodoreAD/scaffoldapy) `_tasks` hook, a human) noticing.
 
 ## Scope
@@ -78,8 +82,11 @@ collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero `*.
 no JavaScript root, so they're safe to run unconditionally — no per-repo opt-out needed.
 
 Each tool gets its own dedicated config file (`ruff.toml`, `pyrightconfig.json`, `pytest.ini`) — not
-consolidated into `pyproject.toml` — so a template-driven config update across many repos can
-diff/replace one file cleanly instead of risking a monolithic block.
+consolidated into `pyproject.toml`, and not into a section of `repo-tasks.toml` either. Where a tool
+can extend another file (ruff, dprint, Biome, pyrefly) the shipped profile is a base in
+`.repo-tasks/` and a repo's own overrides live in that tool's own file in the repo, extending it;
+`inv doctor` asks each tool whether it really loaded the base. Where it cannot, the file is a root
+copy. See [`contributing/config-layering.md`](contributing/config-layering.md).
 
 ## Installing
 

@@ -144,9 +144,34 @@ inv deps.check-currency     # manifest entries the lock still holds behind, and 
                             # inv deps.lock --package <name>, since a plain lock keeps old pins
 inv venv.sync
 inv configs.pull
+inv configs.migrate         # once per consumer, the sweep that first ships `.repo-tasks/` (see below)
 inv quality.precommit       # the gate, against the new tool and the new configs
 inv repo-tasks.stamp        # re-pin this consumer's bootstrap to the version its gate just passed
 ```
+
+**The sweep that ships `.repo-tasks/` has one more step per consumer**, and it is its own commit:
+bump, `inv configs.pull`, then `inv configs.migrate`, review its diff, **commit the migration apart
+from the bump**, and finish with `inv doctor`. ruff, dprint, Biome and pyrefly stopped being copied
+whole: the bases live in `.repo-tasks/`, and the repo's own `ruff.toml`, `dprint.json`, `biome.json`
+and `pyrefly.toml` extend them ([`config-layering.md`](config-layering.md)). A pull never rewrites a
+file the repo owns, so after the bump the old root copies sit untouched, and `configs.diff`,
+`consumers.diff` and `inv doctor` report `layering inactive for <tool>` until the migration runs. A
+`pyrefly.toml` still saying `extends = "pyrefly-base.toml"` fails the gate's type-check the same
+way, with the fix named.
+
+- **An unedited copy** becomes the stub. **One with local edits is left alone**, and the task lists
+  the settings that differ from the base and exits 1: move them into that file by hand under the
+  `extend` line, run `inv configs.migrate` again, and it reports `already extends`.
+- **Read the diff for a replace.** `select`, `per-file-ignores`, `exclude` and ruff's `banned-api`
+  table replace the base's value instead of adding to it, so a setting moved by hand that names one
+  of them restates the whole thing.
+- **`inv doctor` is the check that counts.** It asks each tool what it loaded, because a base that
+  exists and is not read passes the gate without a word. A `FAIL` there is a layering fault; a
+  `warn` for `.gitignore` means a line such as `.*` hides new files in `.repo-tasks/`, and the bases
+  would never be committed.
+- **A JavaScript root** (`[javascript] roots`) gets its `biome.json` pointed at
+  `.repo-tasks/biome-base.json` from the root's own folder, and the old root `biome-base.json`
+  removed if nobody edited it. A repo that has not adopted pyrefly keeps no `pyrefly.toml`.
 
 **The stamp is last, and it is what actually pins a consumer.** `inv repo-tasks.update` moves the
 _developer machine_ to the latest tag; a consumer's CI installs whatever its
