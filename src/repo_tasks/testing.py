@@ -4,7 +4,9 @@ own stdlib `test` package, and the collection name is set explicitly anyway.
 
 Only `unit` belongs in `quality.check`'s gate: it is the tier with no prerequisites beyond the dev
 dependency group, and `contributing/test-tiers.md`'s rule is that the default gate must stay
-runnable anywhere. Everything else here needs a Docker daemon.
+runnable anywhere. Everything else here needs a Docker daemon, except `related`, which is the unit
+tier narrowed to what a change can affect (`related.py` is the selector, `contributing/related-tests.md`
+the reasoning) and is not in `check` either: it is the inner-loop shortcut, and `check` stays the net.
 
 `unit` deliberately runs a bare `pytest` and names no path. `pytest.ini`'s `testpaths` points at
 tests/unit, and pytest's own behaviour when that directory is absent is to warn
@@ -15,12 +17,14 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 """
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 
 from invoke import Context, Exit, task
 
 from .configs import require_tool
 from .projects import locked_dev_packages
+from .related import Selection, explain_lines, select, select_everything, summary_line
 from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
@@ -41,6 +45,14 @@ _SRC_DIR = Path("src")
 _UNIT_DIR = Path("tests/unit")
 
 _NO_LAYOUT = f"no {_SRC_DIR.as_posix()} or {_UNIT_DIR.as_posix()} directory — nothing to do"
+
+# Characters of test paths on one pytest command line. cmd.exe, which invoke runs on Windows, stops
+# at 8191 for the whole command; this leaves room for the flags and the word pytest.
+_BATCH_LIMIT = 6000
+
+# Refs tried, in this order, as the branch a change is measured against, after whatever origin/HEAD
+# names. `main` is not assumed: a repo on `master`, or one whose trunk is only on the remote, works.
+_BASE_CANDIDATES = ("main", "master", "origin/main", "origin/master")
 
 
 def _has_code(module: Path) -> bool:
@@ -103,6 +115,13 @@ def _integration(c: Context, args: str, label: str) -> None:
     _pytest(c, f"{_INTEGRATION_DIR.as_posix()} {args}".strip(), stream=True)
 
 
+def _xdist_args() -> str:
+    """The flags that run the unit tier in parallel, or nothing where the project does not develop
+    with `pytest-xdist`. One decision, read by `unit` and `related` alike: a selection that ran
+    serially where the full tier ran in parallel would be slower exactly when it should be fast."""
+    return "-n auto --dist worksteal" if "pytest-xdist" in locked_dev_packages() else ""
+
+
 @task
 def unit(c: Context):
     """Run the unit tier — no Docker, no network, nothing outside tmp_path. The one test task in
@@ -113,7 +132,128 @@ def unit(c: Context):
     for it (opt-in, decided 2026-11-29). This tier alone: the others share a cluster, a registry or
     a daemon. `worksteal` because `loadfile` puts one large file on one worker. For a single test,
     or serial output, run `pytest` directly."""
-    _pytest(c, "-n auto --dist worksteal" if "pytest-xdist" in locked_dev_packages() else "")
+    _pytest(c, _xdist_args())
+
+
+def _git(c: Context, args: str) -> str | None:
+    """Stdout of a read-only git query, stripped, or None when git said no. `core.quotepath=off`
+    keeps a non-ASCII file name from arriving as an escaped, quoted string no path matches."""
+    result = c.run(f"git -c core.quotepath=off {args}", hide=True, warn=True)
+    return result.stdout.strip() if result.ok else None
+
+
+def _detect_base(c: Context) -> str | None:
+    """The branch a change is measured against: where `origin/HEAD` points, else the first of
+    `_BASE_CANDIDATES` that exists, else this branch's upstream. None when the checkout has none of
+    them, which `related` answers with the whole tier rather than a guess."""
+    origin_head = _git(c, "symbolic-ref --quiet --short refs/remotes/origin/HEAD")
+    for ref in ([origin_head] if origin_head else []) + list(_BASE_CANDIDATES):
+        if _git(c, f"rev-parse --verify --quiet {ref}"):
+            return ref
+    return _git(c, 'rev-parse --abbrev-ref --symbolic-full-name "@{upstream}"')
+
+
+@dataclass(frozen=True)
+class _Changes:
+    """The changed files, or the reason they could not be read — which is an answer to act on, not
+    an error: nothing known about what changed means every test."""
+
+    files: tuple[str, ...] = ()
+    unreadable: str | None = None
+
+
+def _lines(output: str | None) -> list[str] | None:
+    return None if output is None else [line for line in output.splitlines() if line]
+
+
+def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
+    """What changed, read through git: with `staged`, the index against HEAD, which is what a commit
+    is about to contain. Otherwise the branch against its merge base with `base` (detected when not
+    given), plus the working tree and the files git has never tracked, so a file written a moment ago
+    counts before it is added.
+
+    `--no-renames`, so a rename arrives as the old path, which is gone and makes the selector fall
+    back, and the new one. Detected renames would hide the old path, and with it the one fact that
+    says what could no longer be imported."""
+    if _git(c, "rev-parse --is-inside-work-tree") != "true":
+        return _Changes(unreadable="not a git checkout, so nothing says what changed")
+    if staged:
+        names = _lines(_git(c, "diff --cached --name-only --no-renames"))
+        if names is None:
+            return _Changes(unreadable="git could not list the staged files")
+        return _Changes(tuple(names))
+    ref = base or _detect_base(c)
+    if ref is None:
+        return _Changes(unreadable="no base branch found (origin/HEAD, main, master, an upstream)")
+    merge_base = _git(c, f"merge-base HEAD {ref}")
+    if not merge_base:
+        return _Changes(unreadable=f"no merge base with {ref}")
+    tracked = _lines(_git(c, f"diff --name-only --no-renames {merge_base}"))
+    untracked = _lines(_git(c, "ls-files --others --exclude-standard"))
+    if tracked is None or untracked is None:
+        return _Changes(unreadable=f"git could not list what changed since {ref}")
+    return _Changes(tuple(sorted({*tracked, *untracked})))
+
+
+def _quote(path: str) -> str:
+    return f'"{path}"' if " " in path else path
+
+
+def _related_args(selection: Selection) -> list[str]:
+    """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
+    runs, flags and all, so a fallback and a plain `test.unit` are the same command. A long list is
+    split across commands rather than handed to a shell that would truncate it."""
+    xdist = _xdist_args()
+    if selection.everything:
+        return [xdist]
+    batches: list[list[str]] = []
+    size = 0
+    for test in selection.tests:
+        quoted = _quote(test)
+        if not batches or size + len(quoted) + 1 > _BATCH_LIMIT:
+            batches.append([])
+            size = 0
+        batches[-1].append(quoted)
+        size += len(quoted) + 1
+    return [" ".join(part for part in (xdist, *batch) if part) for batch in batches]
+
+
+@task(
+    help={
+        "base": "Branch to measure the change against (merge base); default: origin/HEAD, main, master, an upstream",
+        "staged": "Only what is staged: the index against HEAD, as a commit is about to contain",
+        "explain": "Print each changed file, the tests it selects and why, then what nothing maps to",
+        "dry-run": "Print the pytest command and run nothing",
+    }
+)
+def related(c: Context, base: str | None = None, staged: bool = False, explain: bool = False, dry_run: bool = False):
+    """Run the unit tests this change makes relevant, instead of all of them.
+
+    Reads the change through git — the branch against its merge base, plus the working tree and
+    untracked files, or with `--staged` the index alone — and selects by test file changed, import
+    closure (any depth) and the test_<module>.py name. Anything it cannot attribute — a shared
+    config, a conftest, a deleted module, a file that does not parse, a non-Python file no test
+    mentions — runs the whole tier, and the line it prints names the file that caused it. See
+    `contributing/related-tests.md`. Runs with the same xdist rule as `test.unit`, and an empty
+    selection is a pass like pytest's own exit 5.
+
+    A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
+    changes = _read_changes(c, base, staged)
+    root = Path.cwd()
+    selection = select_everything(root, changes.unreadable) if changes.unreadable else select(root, changes.files)
+    commands = _related_args(selection)
+    if explain:
+        lines = explain_lines(selection)
+        print(f"[test.related] {lines[0]}")
+        print("\n".join(lines[1:]))
+    elif not dry_run or not commands:
+        print(f"[test.related] {summary_line(selection)}")
+    if dry_run:
+        for args in commands:
+            print(f"pytest {args}".strip())
+        return
+    for args in commands:
+        _pytest(c, args)
 
 
 @task

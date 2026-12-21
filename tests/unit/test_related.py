@@ -1,0 +1,296 @@
+"""Tests for repo_tasks.related, the pure selector, against small trees written under tmp_path.
+
+The tree below has one chain three modules deep (`top` -> `mid` -> `leaf`, tested through `top`),
+one module only a name connects to its test (`solo`), one that nothing reaches (`orphan`), and one
+a test loads by string (`dyn`). Each case changes one thing and asserts what is selected and why,
+and each fall-back asserts that the file which caused it is named — the half of the contract a
+selector cannot get wrong silently."""
+
+from pathlib import Path
+
+import pytest
+
+from repo_tasks.related import explain_lines, select, select_everything, summary_line
+
+_LEAF = "src/pkg/leaf.py"
+_MID = "src/pkg/mid.py"
+_TOP = "src/pkg/top.py"
+_TEST_TOP = "tests/unit/test_top.py"
+_TEST_OTHER = "tests/unit/test_other.py"
+_TEST_SOLO = "tests/unit/test_solo.py"
+_TEST_DOCS = "tests/unit/test_docs.py"
+_TEST_LOADER = "tests/unit/test_loader.py"
+
+_TREE = {
+    "src/pkg/__init__.py": '"""pkg"""\n',
+    _LEAF: "VALUE = 1\n",
+    _MID: "from .leaf import VALUE\n",
+    _TOP: "from pkg.mid import VALUE\n",
+    "src/pkg/other.py": "OTHER = 2\n",
+    "src/pkg/solo.py": "SOLO = 3\n",
+    "src/pkg/orphan.py": "ORPHAN = 4\n",
+    "src/pkg/dyn.py": "DYN = 5\n",
+    "tests/__init__.py": "",
+    "tests/unit/__init__.py": "",
+    _TEST_TOP: "from pkg import top\n\n\ndef test_top():\n    assert top.VALUE\n",
+    _TEST_OTHER: "from pkg.other import OTHER\n\n\ndef test_other():\n    assert OTHER\n",
+    _TEST_SOLO: "def test_solo():\n    pass\n",
+    _TEST_DOCS: 'README = "README.md"\n\n\ndef test_docs():\n    assert README\n',
+    _TEST_LOADER: 'import importlib\n\n\ndef test_loader():\n    importlib.import_module("pkg.dyn")\n',
+    "README.md": "# readme\n",
+}
+
+_ALL_TESTS = tuple(sorted(path for path in _TREE if path.startswith("tests/unit/test_")))
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    _write(tmp_path, _TREE)
+    return tmp_path
+
+
+def test_a_changed_test_selects_itself_and_only_itself(tree):
+    selection = select(tree, [_TEST_OTHER])
+    assert selection.tests == (_TEST_OTHER,)
+    assert selection.reasons[_TEST_OTHER] == {_TEST_OTHER: "it changed"}
+    assert selection.fallback is None
+
+
+def test_a_changed_module_selects_the_test_that_imports_it_directly(tree):
+    selection = select(tree, ["src/pkg/other.py"])
+    assert selection.tests == (_TEST_OTHER,)
+    assert selection.reasons["src/pkg/other.py"][_TEST_OTHER] == "imports src/pkg/other.py"
+
+
+def test_a_change_two_import_hops_away_reaches_the_test(tree):
+    # test_top -> top -> mid: the test never mentions `mid`.
+    selection = select(tree, [_MID])
+    assert selection.tests == (_TEST_TOP,)
+    assert "2 hops" in selection.reasons[_MID][_TEST_TOP]
+
+
+def test_the_closure_is_transitive_and_not_cut_to_one_hop(tree):
+    """The pin on the main risk. `leaf` is imported by `mid` alone, so a closure of one hop selects
+    no test for it at all — a green run on a change that breaks `test_top`. Three hops here, and
+    this fails the moment the walk stops short of them."""
+    selection = select(tree, [_LEAF])
+    assert _TEST_TOP in selection.tests
+    assert "3 hops" in selection.reasons[_LEAF][_TEST_TOP]
+    assert selection.indirect == ()
+
+
+def test_a_leaf_change_selects_fewer_than_every_test(tree):
+    # The other half of the same risk: a selector that always answers "everything" is safe and
+    # useless.
+    selection = select(tree, [_LEAF])
+    assert len(selection.tests) < selection.total
+    assert _TEST_OTHER not in selection.tests
+
+
+def test_a_module_is_covered_by_the_test_named_for_it(tree):
+    selection = select(tree, ["src/pkg/solo.py"])
+    assert selection.tests == (_TEST_SOLO,)
+    assert selection.reasons["src/pkg/solo.py"][_TEST_SOLO] == "named for src/pkg/solo.py"
+
+
+def test_a_package_init_is_covered_by_test_init(tree):
+    _write(tree, {"tests/unit/test_init.py": "def test_init():\n    pass\n"})
+    # `__init__` is imported by everything under it, so the importers come too; the name is the
+    # point here.
+    selection = select(tree, ["src/pkg/__init__.py"])
+    assert selection.reasons["src/pkg/__init__.py"]["tests/unit/test_init.py"] == "named for src/pkg/__init__.py"
+
+
+def test_importing_a_package_init_reaches_every_importer_of_its_modules(tree):
+    # `from pkg import top` runs pkg/__init__.py, so a change there can break any test under pkg.
+    selection = select(tree, ["src/pkg/__init__.py"])
+    assert {_TEST_TOP, _TEST_OTHER} <= set(selection.tests)
+
+
+def test_relative_imports_resolve_against_the_package(tree):
+    # `mid` imports `.leaf` and nothing else names `leaf`; the edge exists only if `.leaf` resolved.
+    selection = select(tree, [_LEAF])
+    assert _MID in selection.reasons[_LEAF][_TEST_TOP]
+
+
+@pytest.mark.parametrize(
+    ("changed", "named"),
+    [
+        ("pyproject.toml", "pyproject.toml"),
+        ("uv.lock", "uv.lock"),
+        ("pytest.ini", "pytest.ini"),
+        ("tests/unit/conftest.py", "tests/unit/conftest.py"),
+        ("src/pkg/conftest.py", "src/pkg/conftest.py"),
+        ("src/pkg/gone.py", "src/pkg/gone.py"),
+        ("docs/unmentioned.md", "docs/unmentioned.md"),
+    ],
+    ids=["pyproject", "lock", "pytest-ini", "tests-conftest", "nested-conftest", "deleted-source", "unmentioned-doc"],
+)
+def test_what_cannot_be_attributed_falls_back_to_every_test_and_names_the_file(tree, changed, named):
+    selection = select(tree, [changed])
+    assert selection.everything
+    assert selection.tests == _ALL_TESTS
+    assert selection.fallback is not None
+    assert named in selection.fallback
+
+
+def test_a_renamed_source_file_falls_back_through_its_old_path(tree):
+    # `git diff --no-renames` lists the old path and the new one; the old one is gone from disk.
+    (tree / "src/pkg/solo.py").rename(tree / "src/pkg/renamed.py")
+    selection = select(tree, ["src/pkg/solo.py", "src/pkg/renamed.py"])
+    assert selection.fallback is not None
+    assert "src/pkg/solo.py was deleted or renamed" in selection.fallback
+
+
+def test_a_file_that_does_not_parse_falls_back_and_names_it(tree):
+    _write(tree, {"src/pkg/broken.py": "def (\n"})
+    selection = select(tree, ["src/pkg/broken.py"])
+    assert selection.tests == _ALL_TESTS
+    assert selection.fallback is not None
+    assert "src/pkg/broken.py does not parse" in selection.fallback
+
+
+def test_a_broken_file_nobody_changed_still_means_the_graph_cannot_be_trusted(tree):
+    _write(tree, {"tests/unit/helpers.py": "class (\n"})
+    selection = select(tree, ["src/pkg/other.py"])
+    assert selection.fallback is not None
+    assert "tests/unit/helpers.py" in selection.fallback
+
+
+def test_more_than_one_trigger_is_counted_after_the_first_is_named(tree):
+    selection = select(tree, ["pyproject.toml", "uv.lock"])
+    assert selection.fallback is not None
+    assert selection.fallback.startswith("pyproject.toml")
+    assert "(and 1 more)" in selection.fallback
+
+
+def test_a_non_python_file_a_test_mentions_selects_that_test_and_does_not_fall_back(tree):
+    selection = select(tree, ["README.md"])
+    assert selection.tests == (_TEST_DOCS,)
+    assert selection.fallback is None
+    assert selection.reasons["README.md"][_TEST_DOCS].startswith("mentions ")
+
+
+def test_a_deleted_test_selects_nothing_and_is_not_a_fallback(tree):
+    (tree / _TEST_SOLO).unlink()
+    selection = select(tree, [_TEST_SOLO])
+    assert selection.fallback is None
+    assert selection.tests == ()
+    assert selection.unattributed == ()
+
+
+def test_a_module_loaded_by_string_is_reported_unattributed_not_dropped(tree):
+    # importlib.import_module("pkg.dyn") is invisible to an ast walk. The file must land in
+    # `unattributed`, which --explain prints, rather than nowhere.
+    selection = select(tree, ["src/pkg/dyn.py"])
+    assert selection.unattributed == ("src/pkg/dyn.py",)
+    assert selection.tests == ()
+    assert selection.fallback is None
+
+
+def test_a_module_no_test_reaches_is_unattributed(tree):
+    selection = select(tree, ["src/pkg/orphan.py"])
+    assert selection.unattributed == ("src/pkg/orphan.py",)
+
+
+def test_a_depth_bound_reports_what_it_cut_instead_of_dropping_it(tree):
+    selection = select(tree, [_LEAF], depth=1)
+    assert selection.tests == ()
+    assert selection.indirect == (_TEST_TOP,)
+    assert "beyond depth:\n  " + _TEST_TOP in "\n".join(explain_lines(selection))
+
+
+def test_a_test_reached_in_range_by_another_file_is_not_called_indirect(tree):
+    selection = select(tree, [_LEAF, _TOP], depth=1)
+    assert _TEST_TOP in selection.tests
+    assert selection.indirect == ()
+
+
+def test_the_integration_tier_is_not_selected_and_its_change_is_unattributed(tree):
+    _write(tree, {"tests/integration/test_slow.py": "from pkg.other import OTHER\n"})
+    selection = select(tree, ["src/pkg/other.py", "tests/integration/test_slow.py"])
+    assert selection.tests == (_TEST_OTHER,)
+    assert selection.unattributed == ("tests/integration/test_slow.py",)
+    assert selection.fallback is None
+
+
+def test_a_flat_tests_directory_is_the_tier_when_there_is_no_unit_directory(tmp_path):
+    _write(
+        tmp_path,
+        {
+            "src/pkg/__init__.py": "",
+            "src/pkg/thing.py": "THING = 1\n",
+            "tests/test_thing_behaviour.py": "from pkg.thing import THING\n",
+        },
+    )
+    selection = select(tmp_path, ["src/pkg/thing.py"])
+    assert selection.tests == ("tests/test_thing_behaviour.py",)
+
+
+def test_a_helper_module_under_tests_reaches_the_tests_that_import_it(tree):
+    # With the default `prepend` import mode a bare `import support` finds tests/unit/support.py.
+    _write(
+        tree,
+        {
+            "tests/unit/support.py": "HELPER = 1\n",
+            "tests/unit/test_uses_support.py": "import support\n",
+        },
+    )
+    selection = select(tree, ["tests/unit/support.py"])
+    assert selection.tests == ("tests/unit/test_uses_support.py",)
+
+
+def test_no_changed_files_select_nothing(tree):
+    selection = select(tree, [])
+    assert selection.tests == ()
+    assert selection.fallback is None
+    assert summary_line(selection) == "no changed files, nothing to run"
+
+
+def test_select_everything_is_a_fallback_shaped_selection(tree):
+    selection = select_everything(tree, "no merge base with main")
+    assert selection.tests == _ALL_TESTS
+    assert selection.everything
+    assert "no merge base with main" in summary_line(selection)
+
+
+def test_the_summary_line_says_what_was_selected(tree):
+    assert summary_line(select(tree, [_LEAF])) == "1 of 5 test files, for 1 changed file"
+
+
+def test_the_summary_line_counts_what_it_could_not_attribute(tree):
+    line = summary_line(select(tree, ["src/pkg/other.py", "src/pkg/orphan.py"]))
+    assert "1 unattributed" in line
+
+
+def test_the_summary_line_names_the_file_that_forced_a_fallback(tree):
+    line = summary_line(select(tree, ["uv.lock"]))
+    assert line.startswith("every test (5)")
+    assert "uv.lock" in line
+
+
+def test_explain_lists_each_file_its_tests_and_both_trailing_lists(tree):
+    lines = explain_lines(select(tree, ["src/pkg/solo.py", "src/pkg/orphan.py"]))
+    text = "\n".join(lines)
+    assert "src/pkg/solo.py\n  tests/unit/test_solo.py  <- named for src/pkg/solo.py" in text
+    assert "src/pkg/orphan.py\n  (no test)" in text
+    assert "unattributed:\n  src/pkg/orphan.py" in text
+    assert lines[-2:] == ["beyond depth:", "  none"]
+
+
+def test_explain_prints_none_for_an_empty_unattributed_list(tree):
+    text = "\n".join(explain_lines(select(tree, ["src/pkg/solo.py"])))
+    assert "unattributed:\n  none\nbeyond depth:\n  none" in text
+
+
+def test_the_summary_line_says_when_a_change_selects_nothing(tree):
+    _write(tree, {"tests/integration/test_slow.py": "X = 1\n"})
+    line = summary_line(select(tree, ["tests/integration/test_slow.py"]))
+    assert line == "0 of 5 test files, for 1 changed file, nothing to run; 1 unattributed (inv test.related --explain)"

@@ -273,3 +273,274 @@ def test_unit_runs_in_parallel_only_where_the_project_develops_with_xdist(c, tmp
     testing.unit.body(c)
 
     assert c.run.call_args_list[0].args[0] == command
+
+
+_GIT = "git -c core.quotepath=off "
+_INSIDE = {f"{_GIT}rev-parse --is-inside-work-tree": Result(stdout="true\n")}
+_NO_ORIGIN_HEAD = {f"{_GIT}symbolic-ref --quiet --short refs/remotes/origin/HEAD": Result(exited=1)}
+
+
+def _exists(*refs: str) -> dict[str, Result]:
+    """`rev-parse --verify` answers for every ref the base detection may ask about: those named
+    exist, the rest do not."""
+    every = ("main", "master", "origin/main", "origin/master", "origin/trunk")
+    return {
+        f"{_GIT}rev-parse --verify --quiet {ref}": Result(stdout="deadbeef\n") if ref in refs else Result(exited=1)
+        for ref in every
+    }
+
+
+def _changed(base: str, tracked: str = "", untracked: str = "") -> dict[str, Result]:
+    return {
+        f"{_GIT}merge-base HEAD {base}": Result(stdout="abc123\n"),
+        f"{_GIT}diff --name-only --no-renames abc123": Result(stdout=tracked),
+        f"{_GIT}ls-files --others --exclude-standard": Result(stdout=untracked),
+    }
+
+
+def _related_ctx(*answers: dict[str, Result]) -> MockContext:
+    """A context answering exactly the commands in the given dictionaries. Anything else raises
+    NotImplementedError, so a command the task was not expected to run fails the test instead of
+    passing quietly."""
+    run: dict[str, Result] = {}
+    for answer in answers:
+        run.update(answer)
+    return MockContext(run=run)
+
+
+def _pytest_commands(c: MockContext) -> list[str]:
+    return [call.args[0] for call in c.run.call_args_list if call.args[0].startswith("pytest")]
+
+
+@pytest.fixture
+def related_tree(tmp_cwd: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A src-layout repo with three unit tests, and the pytest preflight stubbed so the run does not
+    depend on what the machine running it has installed."""
+    monkeypatch.setattr(testing, "require_tool", lambda tool: None)
+    for relative, text in {
+        "src/pkg/__init__.py": "",
+        "src/pkg/alpha.py": "A = 1\n",
+        "src/pkg/beta.py": "B = 1\n",
+        "tests/unit/test_alpha.py": "from pkg import alpha\n",
+        "tests/unit/test_beta.py": "from pkg import beta\n",
+        "tests/unit/test_docs.py": '"README.md"\n',
+        "README.md": "",
+    }.items():
+        (tmp_cwd / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_cwd / relative).write_text(text, encoding="utf-8")
+    return tmp_cwd
+
+
+def _with_pytest(ctx_answers: dict[str, Result], *commands: str, exited: int = 0) -> dict[str, Result]:
+    return {**ctx_answers, **{f"pytest {command}".strip(): Result(exited=exited) for command in commands}}
+
+
+def test_related_runs_only_the_tests_the_change_selects(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")},
+        "tests/unit/test_alpha.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+    # `echo` is what makes it a reported step, `warn` is what lets exit 5 pass.
+    assert c.run.call_args_list[-1].kwargs == {"echo": True, "warn": True}
+
+
+def test_related_counts_an_untracked_file_as_changed(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", untracked="src/pkg/beta.py\n")},
+        "tests/unit/test_beta.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_beta.py"]
+
+
+def test_related_prints_one_line_saying_what_it_selected(related_tree, capsys):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")},
+        "tests/unit/test_alpha.py",
+    )
+    testing.related.body(_related_ctx(answers))
+    assert capsys.readouterr().out == "[test.related] 1 of 3 test files, for 1 changed file\n"
+
+
+def test_related_falls_back_to_the_whole_tier_and_names_the_file(related_tree, capsys):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="uv.lock\n")}, ""
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest"]  # exactly what `test.unit` runs
+    assert "uv.lock changed" in capsys.readouterr().out
+
+
+def test_related_uses_the_same_xdist_rule_as_unit(related_tree):
+    (related_tree / "uv.lock").write_text(
+        '[[package]]\nname = "x"\nsource = { virtual = "." }\n'
+        '[package.dev-dependencies]\ndev = [{ name = "pytest-xdist" }]\n'
+        '[[package]]\nname = "pytest-xdist"\n',
+        encoding="utf-8",
+    )
+    flags = "-n auto --dist worksteal"
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")},
+        f"{flags} tests/unit/test_alpha.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == [f"pytest {flags} tests/unit/test_alpha.py"]
+
+
+def test_related_treats_no_tests_collected_as_a_pass(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")},
+        "tests/unit/test_alpha.py",
+        exited=5,
+    )
+    testing.related.body(_related_ctx(answers))  # must not raise
+
+
+def test_related_reraises_a_real_failure(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")},
+        "tests/unit/test_alpha.py",
+        exited=1,
+    )
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_related_ctx(answers))
+    assert exc_info.value.code == 1
+
+
+def test_related_runs_nothing_when_nothing_changed(related_tree, capsys):
+    answers = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main")}
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == []
+    assert "no changed files, nothing to run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("exists", "origin_head", "expected"),
+    [
+        (("main",), None, "main"),
+        (("master",), None, "master"),
+        (("origin/main",), None, "origin/main"),
+        (("main", "master"), "origin/trunk", "origin/trunk"),
+    ],
+    ids=["main", "master-only", "remote-only", "origin-head-wins"],
+)
+def test_related_detects_the_base_instead_of_assuming_main(related_tree, exists, origin_head, expected):
+    head = (
+        {f"{_GIT}symbolic-ref --quiet --short refs/remotes/origin/HEAD": Result(stdout=f"{origin_head}\n")}
+        if origin_head
+        else _NO_ORIGIN_HEAD
+    )
+    answers = _with_pytest(
+        {**_INSIDE, **head, **_exists(*exists, *([origin_head] if origin_head else [])), **_changed(expected)}, ""
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c, dry_run=True)
+    asked = [call.args[0] for call in c.run.call_args_list]
+    assert f"{_GIT}merge-base HEAD {expected}" in asked
+
+
+def test_related_falls_back_to_the_upstream_when_no_named_base_exists(related_tree):
+    upstream = f'{_GIT}rev-parse --abbrev-ref --symbolic-full-name "@{{upstream}}"'
+    answers = {
+        **_INSIDE,
+        **_NO_ORIGIN_HEAD,
+        **_exists(),
+        upstream: Result(stdout="origin/feature\n"),
+        **_changed("origin/feature", tracked="src/pkg/beta.py\n"),
+    }
+    c = _related_ctx(answers)
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD origin/feature" in [call.args[0] for call in c.run.call_args_list]
+
+
+def test_related_never_hardcodes_main_when_the_repo_has_no_base_at_all(related_tree, capsys):
+    upstream = f'{_GIT}rev-parse --abbrev-ref --symbolic-full-name "@{{upstream}}"'
+    answers = _with_pytest({**_INSIDE, **_NO_ORIGIN_HEAD, **_exists(), upstream: Result(exited=1)}, "")
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest"]
+    assert "no base branch found" in capsys.readouterr().out
+
+
+def test_related_with_an_explicit_base_does_not_detect_one(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, **_changed("release/1.0", tracked="src/pkg/alpha.py\n")}, "tests/unit/test_alpha.py"
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c, base="release/1.0")
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+    assert not any("symbolic-ref" in call.args[0] for call in c.run.call_args_list)
+
+
+def test_related_falls_back_when_there_is_no_merge_base(related_tree, capsys):
+    answers = _with_pytest({**_INSIDE, f"{_GIT}merge-base HEAD main": Result(exited=1)}, "")
+    c = _related_ctx(answers)
+    testing.related.body(c, base="main")
+    assert _pytest_commands(c) == ["pytest"]
+    assert "no merge base with main" in capsys.readouterr().out
+
+
+def test_related_falls_back_outside_a_git_checkout(related_tree, capsys):
+    answers = _with_pytest({f"{_GIT}rev-parse --is-inside-work-tree": Result(exited=128)}, "")
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest"]
+    assert "not a git checkout" in capsys.readouterr().out
+
+
+def test_related_staged_reads_the_index_and_asks_for_no_merge_base(related_tree):
+    answers = _with_pytest(
+        {**_INSIDE, f"{_GIT}diff --cached --name-only --no-renames": Result(stdout="src/pkg/beta.py\n")},
+        "tests/unit/test_beta.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c, staged=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_beta.py"]
+    assert not any("merge-base" in call.args[0] for call in c.run.call_args_list)
+
+
+def test_related_dry_run_prints_the_command_and_runs_nothing(related_tree, capsys):
+    answers = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")}
+    c = _related_ctx(answers)
+    testing.related.body(c, dry_run=True)
+    assert capsys.readouterr().out == "pytest tests/unit/test_alpha.py\n"
+    assert _pytest_commands(c) == []
+
+
+def test_related_explain_prints_each_file_with_its_tests_and_the_two_lists(related_tree, capsys):
+    answers = {
+        **_INSIDE,
+        **_NO_ORIGIN_HEAD,
+        **_exists("main"),
+        **_changed("main", tracked="src/pkg/alpha.py\nREADME.md\nsrc/pkg/loose.py\n"),
+    }
+    (related_tree / "src/pkg/loose.py").write_text("L = 1\n", encoding="utf-8")
+    testing.related.body(_related_ctx(answers), explain=True, dry_run=True)
+    out = capsys.readouterr().out
+    assert "src/pkg/alpha.py\n  tests/unit/test_alpha.py  <- imports src/pkg/alpha.py" in out
+    assert "README.md\n  tests/unit/test_docs.py  <- mentions README.md" in out
+    assert "unattributed:\n  src/pkg/loose.py" in out
+    assert "beyond depth:\n  none" in out
+    assert out.rstrip().endswith("pytest tests/unit/test_alpha.py tests/unit/test_docs.py")
+
+
+def test_related_splits_a_long_selection_across_commands(related_tree):
+    names = [f"tests/unit/test_{'x' * 120}_{i:03}.py" for i in range(80)]
+    for name in names:
+        (related_tree / name).write_text("from pkg import beta\n", encoding="utf-8")
+    answers = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/beta.py\n")}
+    c = _related_ctx(answers)
+    testing.related.body(c, dry_run=True)
+    # nothing is run, but the commands are what would be: ask the same way the task does
+    selection_args = testing._related_args(testing.select(related_tree, ["src/pkg/beta.py"]))
+    assert len(selection_args) > 1
+    assert all(len(args) <= 6000 for args in selection_args)
+    joined = " ".join(selection_args)
+    assert all(name in joined for name in names)

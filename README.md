@@ -420,6 +420,18 @@ runs the unit tier alone, because `pytest.ini`'s `testpaths` names `tests/unit` 
 a simpler repo with a flat `tests/`, pytest's own testpaths warning falls back to searching from the
 working directory, so `test.unit` works there unchanged.
 
+`inv test.related` runs only the unit tests a change can affect: the branch against its merge base
+plus the working tree and untracked files (or `--staged` for the index, `--base <ref>` for another
+base; the base is detected, not assumed to be `main`), mapped to tests by the test file that
+changed, the import closure at any depth, and the `test_<module>.py` name. `--explain` prints each
+changed file, the tests it selects and why, then what nothing maps to; `--dry-run` prints the pytest
+command and runs nothing. A change it cannot attribute — `pyproject.toml`, `uv.lock`, `pytest.ini`,
+a `conftest.py`, a deleted module, a file that does not parse, a non-Python file no test mentions —
+runs the whole tier, and the line it prints names the file that caused that. `inv quality.related`
+is `quality.check` with `test.unit` swapped for that run, for the inner loop; `quality.check` and
+`quality.precommit` are unchanged and stay the full gate. The reasoning is in
+[`contributing/related-tests.md`](contributing/related-tests.md).
+
 `inv test.integration` exercises `dist.py`/`docker.py`/`helm.py`/`version.py` — including the whole
 `tests/fixtures/sample-service` round trip — against a real local `pypi-server` and a real local
 `registry:3` container. It needs a reachable Docker daemon and is never part of `check`/`precommit`.
