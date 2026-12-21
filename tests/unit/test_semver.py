@@ -1,0 +1,162 @@
+"""The version rules of `semver.check`, one case per rule and per kind of branch. `check` is pure, so a
+rule that is wrong fails here and not in a release. The readers that feed it are tested in test_tags.py."""
+
+import pytest
+from invoke import MockContext
+
+from repo_tasks import semver
+from repo_tasks.version import Version
+
+V = Version.parse
+
+
+def _released(*versions: str) -> list[Version]:
+    return sorted((V(v) for v in versions), key=Version.key)
+
+
+def _check(branch, current, released=("1.3.0",), reachable: str | None = "1.3.0", trunk="main", develop="develop"):
+    return semver.check(branch, current, trunk, develop, _released(*released), V(reachable) if reachable else None)
+
+
+# ---------------------------------------------------------------------------
+# develop: a development version above every release
+# ---------------------------------------------------------------------------
+
+
+def test_develop_on_a_development_version_above_the_latest_release_is_right():
+    assert _check("develop", "1.4.0.dev0") == []
+
+
+def test_develop_holding_a_released_number_is_the_careless_merge_this_exists_to_catch():
+    problems = _check("develop", "1.3.0")
+    assert len(problems) == 2
+    assert "not a development version" in problems[0]
+    assert "not above the latest release v1.3.0" in problems[1]
+
+
+def test_develop_holding_a_candidate_is_wrong():
+    assert "not a development version" in _check("develop", "1.4.0rc1")[0]
+
+
+def test_develop_below_a_release_made_elsewhere_is_wrong_even_as_a_development_version():
+    # a hotfix 1.3.1 shipped while develop sat at 1.3.0.dev0 would be a stale line
+    assert "not above the latest release v1.3.1" in _check("develop", "1.3.0.dev0", released=("1.3.0", "1.3.1"))[0]
+
+
+def test_a_repo_with_no_release_yet_asks_only_for_a_development_version():
+    assert _check("develop", "0.1.0.dev0", released=(), reachable=None) == []
+    assert "not a development version" in _check("develop", "0.1.0", released=(), reachable=None)[0]
+
+
+# ---------------------------------------------------------------------------
+# the trunk, release and hotfix lines, support, and everything else
+# ---------------------------------------------------------------------------
+
+
+def test_the_trunk_holds_a_final_version_not_below_the_latest_release_it_contains():
+    assert _check("main", "1.3.0") == []
+    assert _check("main", "1.3.1") == []  # the merge landed and the tag is not pushed yet
+    assert "not final" in _check("main", "1.4.0rc1")[0]
+    assert "not final" in _check("main", "1.4.0.dev0")[0]
+    assert "backwards" in _check("main", "1.2.9")[0]
+
+
+def test_a_release_branch_holds_a_candidate_or_the_final_of_the_version_it_is_named_for():
+    assert _check("release/1.4.0", "1.4.0rc2") == []
+    assert _check("release/1.4.0", "1.4.0") == []
+    assert "named for 1.4.0" in _check("release/1.4.0", "1.5.0rc1")[0]
+    assert "named for 1.4.0" in _check("release/1.4.0", "1.4.0.dev0")[0]
+
+
+def test_a_release_branch_must_ship_something_above_the_latest_release():
+    assert "not above v1.3.0" in _check("release/1.3.0", "1.3.0rc1")[0]
+
+
+def test_a_hotfix_is_checked_like_a_release_line():
+    assert _check("hotfix/1.3.1", "1.3.1") == []
+    assert "named for 1.3.1" in _check("hotfix/1.3.1", "1.3.2")[0]
+
+
+def test_support_and_sync_branches_have_no_version_rule_of_their_own():
+    assert _check("support/1.2", "1.2.5") == []
+    assert _check("sync/v1.4.0", "1.5.0.dev0") == []
+    assert _check("support-hotfix/1.2/1.2.6", "1.2.6") == []
+
+
+def test_a_feature_branch_may_not_carry_a_number_a_tag_already_names():
+    assert _check("feature/x", "1.4.0.dev0") == []
+    assert "tag already names" in _check("feature/x", "1.3.0")[0]
+
+
+def test_a_dev_build_is_never_a_committed_version():
+    assert "never committed" in _check("develop", "1.4.0.dev3+gabc1234")[0]
+
+
+def test_a_version_this_package_does_not_write_is_reported_by_name():
+    assert "unsupported version" in _check("develop", "1.4")[0]
+
+
+def test_on_a_trunk_only_repository_the_trunk_is_never_asked_to_be_a_development_version():
+    # trunkflow has no develop: the same branch is trunk and develop, and the trunk rule wins
+    assert _check("main", "1.3.0", develop="main") == []
+
+
+# ---------------------------------------------------------------------------
+# the tasks: verify reads the facts, set_next writes one version through set_version
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def facts(monkeypatch):
+    """Point the two tasks at a repository that has released 1.3.0, on a branch and version of the
+    test's choosing, and record what `set_version` is asked to write."""
+    state = {"branch": "develop", "version": "1.4.0.dev0", "written": []}
+    monkeypatch.setattr(semver, "current_branch", lambda c: state["branch"])
+    monkeypatch.setattr(semver, "current_version", lambda c, group=None: state["version"])
+    monkeypatch.setattr(semver, "released_versions", lambda c: [V("1.3.0")])
+    monkeypatch.setattr(semver, "latest_release", lambda c, ref=None: V("1.3.0"))
+    monkeypatch.setattr(semver, "set_version", lambda c, new, group=None: state["written"].append(new))
+    return state
+
+
+def test_verify_passes_silently_for_a_branch_that_is_right(facts, capsys):
+    semver.verify.body(MockContext())
+    assert "is right for this branch" in capsys.readouterr().out
+
+
+def test_verify_raises_every_problem_with_its_fix_when_develop_holds_a_released_number(facts):
+    facts["version"] = "1.3.0"
+    with pytest.raises(ValueError, match=r"not a development version.*\n.*not above the latest release v1.3.0"):
+        semver.verify.body(MockContext())
+
+
+def test_verify_can_check_as_another_branch(facts):
+    facts["branch"] = "feature/x"
+    facts["version"] = "1.3.0"
+    with pytest.raises(ValueError, match="a tag already names"):
+        semver.verify.body(MockContext())
+
+
+def test_set_next_moves_a_released_number_to_the_next_development_version(facts):
+    facts["version"] = "1.3.0"
+    semver.set_next.body(MockContext())
+    assert facts["written"] == ["1.4.0.dev0"]
+
+
+def test_set_next_never_lowers_a_development_base_raised_on_purpose(facts):
+    facts["version"] = "2.0.0.dev0"
+    semver.set_next.body(MockContext())
+    assert facts["written"] == []
+
+
+def test_set_next_writes_nothing_when_the_file_already_says_it(facts, capsys):
+    semver.set_next.body(MockContext())
+    assert facts["written"] == []
+    assert "nothing to write" in capsys.readouterr().out
+
+
+def test_set_next_refuses_a_version_that_is_not_a_development_version_above_the_release(facts):
+    with pytest.raises(ValueError, match="not a development version"):
+        semver.set_next.body(MockContext(), version="1.4.0")
+    with pytest.raises(ValueError, match="not above the latest release"):
+        semver.set_next.body(MockContext(), version="1.3.0.dev0")

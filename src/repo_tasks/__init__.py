@@ -25,6 +25,7 @@ from . import (
     release,
     runner,
     selfinstall,
+    semver,
     tasklist,
     testing,
     trunkflow,
@@ -53,6 +54,7 @@ ns: Collection = Collection(configure.configure, doctor.doctor, tasklist.show)
 ns.add_collection(Collection.from_module(quality), name="quality")
 ns.add_collection(Collection.from_module(testing), name="test")
 ns.add_collection(Collection.from_module(version), name="version")
+ns.add_collection(Collection.from_module(semver), name="semver")
 ns.add_collection(Collection.from_module(gitflow), name="gitflow")
 ns.add_collection(Collection.from_module(trunkflow), name="trunkflow")
 ns.add_collection(Collection.from_module(release), name="release")
