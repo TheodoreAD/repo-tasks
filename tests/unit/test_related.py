@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_tasks.related import explain_lines, select, select_everything, summary_line
+from repo_tasks.related import explain_lines, find_misses, outside_selection, select, select_everything, summary_line
 
 _LEAF = "src/pkg/leaf.py"
 _MID = "src/pkg/mid.py"
@@ -362,3 +362,60 @@ def test_the_summary_line_says_when_a_change_selects_nothing(tree):
     _write(tree, {"tests/integration/test_slow.py": "X = 1\n"})
     line = summary_line(select(tree, ["tests/integration/test_slow.py"]))
     assert line == "0 of 5 test files, for 1 changed file, nothing to run; 1 outside the unit tier"
+
+
+def test_what_the_selection_left_out_is_every_other_test_of_the_tier(tree):
+    selection = select(tree, ["src/pkg/solo.py"])
+    assert outside_selection(tree, selection) == tuple(test for test in _ALL_TESTS if test != _TEST_SOLO)
+
+
+def test_a_failure_outside_the_selection_is_a_miss_naming_the_file_its_text_names(tree):
+    # test_loader loads pkg.dyn by string: no import links them, but the text names the module.
+    selection = select(tree, ["src/pkg/dyn.py"])
+    (miss,) = find_misses(tree, selection, [_TEST_LOADER])
+    assert miss.test == _TEST_LOADER
+    assert miss.suspects == ("src/pkg/dyn.py",)
+    assert "names pkg.dyn" in miss.basis
+    assert "no import shows it" in miss.basis
+
+
+def test_a_miss_blames_a_file_a_test_reads_by_path_when_another_rule_already_covered_the_file(tree):
+    # `_mentions` only runs for a file nothing else reached, so a test that reads solo.py by path
+    # is not selected once test_solo is: exactly the miss `--verify` exists to show.
+    _write(tree, {"tests/unit/test_reads_solo.py": 'PATH = "src/pkg/solo.py"\n'})
+    selection = select(tree, ["src/pkg/solo.py"])
+    assert selection.tests == (_TEST_SOLO,)
+    (miss,) = find_misses(tree, selection, ["tests/unit/test_reads_solo.py"])
+    assert miss.suspects == ("src/pkg/solo.py",)
+    assert "names src/pkg/solo.py" in miss.basis
+
+
+def test_a_miss_with_nothing_named_blames_the_files_no_rule_mapped(tree):
+    selection = select(tree, ["src/pkg/orphan.py", "src/pkg/solo.py"])
+    (miss,) = find_misses(tree, selection, [_TEST_OTHER])
+    assert miss.suspects == ("src/pkg/orphan.py",)
+    assert miss.basis == "no rule maps the file to any test"
+
+
+def test_a_miss_where_every_file_selected_something_blames_them_all_and_says_so(tree):
+    selection = select(tree, ["src/pkg/solo.py", "src/pkg/other.py"])
+    (miss,) = find_misses(tree, selection, [_TEST_LOADER])
+    assert miss.suspects == ("src/pkg/other.py", "src/pkg/solo.py")
+    assert "every changed file selected some test" in miss.basis
+
+
+def test_a_failing_test_the_selection_did_contain_is_not_a_miss(tree):
+    selection = select(tree, ["src/pkg/solo.py"])
+    assert find_misses(tree, selection, [_TEST_SOLO]) == []
+
+
+def test_a_failing_test_is_reported_once_however_many_times_it_failed(tree):
+    selection = select(tree, ["src/pkg/solo.py"])
+    assert len(find_misses(tree, selection, [_TEST_LOADER, _TEST_LOADER])) == 1
+
+
+def test_a_test_file_that_cannot_be_read_is_still_a_miss(tree):
+    selection = select(tree, ["src/pkg/solo.py"])
+    (miss,) = find_misses(tree, selection, ["tests/unit/test_gone.py"])
+    assert miss.test == "tests/unit/test_gone.py"
+    assert miss.suspects == ("src/pkg/solo.py",)

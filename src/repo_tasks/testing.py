@@ -17,14 +17,17 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 """
 
 import ast
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from invoke import Context, Exit, task
 
 from .configs import require_tool
+from .nextsteps import next_steps
 from .projects import locked_dev_packages
-from .related import Selection, explain_lines, select, select_everything, summary_line
+from .related import Selection, explain_lines, find_misses, outside_selection, select, select_everything, summary_line
 from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
@@ -53,6 +56,10 @@ _BATCH_LIMIT = 6000
 # Refs tried, in this order, as the branch a change is measured against, after whatever origin/HEAD
 # names. `main` is not assumed: a repo on `master`, or one whose trunk is only on the remote, works.
 _BASE_CANDIDATES = ("main", "master", "origin/main", "origin/master")
+
+# A line of pytest's short test summary (`-rfE`): the status word, then the node id, whose path runs
+# up to `::` or the space before ` - reason`.
+_SUMMARY_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+)", re.MULTILINE)
 
 
 def _has_code(module: Path) -> bool:
@@ -199,23 +206,89 @@ def _quote(path: str) -> str:
     return f'"{path}"' if " " in path else path
 
 
-def _related_args(selection: Selection) -> list[str]:
-    """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
-    runs, flags and all, so a fallback and a plain `test.unit` are the same command. A long list is
-    split across commands rather than handed to a shell that would truncate it."""
-    xdist = _xdist_args()
-    if selection.everything:
-        return [xdist]
+def _batched_args(tests: Sequence[str], flags: str = "") -> list[str]:
+    """The pytest arguments for these test files, one string per command: the xdist rule, any
+    `flags`, then the files. A long list is split across commands rather than handed to a shell that
+    would truncate it."""
+    lead = " ".join(part for part in (_xdist_args(), flags) if part)
     batches: list[list[str]] = []
     size = 0
-    for test in selection.tests:
+    for test in tests:
         quoted = _quote(test)
         if not batches or size + len(quoted) + 1 > _BATCH_LIMIT:
             batches.append([])
             size = 0
         batches[-1].append(quoted)
         size += len(quoted) + 1
-    return [" ".join(part for part in (xdist, *batch) if part) for batch in batches]
+    return [" ".join(part for part in (lead, *batch) if part) for batch in batches]
+
+
+def _related_args(selection: Selection) -> list[str]:
+    """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
+    runs, flags and all, so a fallback and a plain `test.unit` are the same command."""
+    if selection.everything:
+        return [_xdist_args()]
+    return _batched_args(selection.tests)
+
+
+def _failing_files(output: str) -> list[str]:
+    """The test files pytest's short summary names as failed or errored (`FAILED path::test - why`,
+    `ERROR path - why`), once each, as posix paths. `-rfE` is what makes the summary say so, and it
+    is a line format pytest documents, so reading it needs no plugin."""
+    found = (match.group(1).replace("\\", "/") for match in _SUMMARY_LINE.finditer(output))
+    return list(dict.fromkeys(found))
+
+
+def _verify(c: Context, root: Path, selection: Selection) -> None:
+    """Run the tests the selection left out, after the selection itself passed, and say which of
+    them fail and which changed file should have selected each. A selector that selects too little
+    is a silent pass, and this is the one way to see it: the miss is printed here, where the full
+    gate would only have gone red later without saying what the selection got wrong.
+
+    A miss exits with the failing run's own exit code (1 for a test), because the full gate fails on
+    the same test: a miss is a failure that the selection hid, not a warning about a green run.
+    Whether the test was already red before this change is not something a single run can tell, and
+    the next steps say how to check."""
+    if selection.everything:
+        print("[test.related] verify: the selection is the whole tier, so nothing lies outside it to check")
+        return
+    rest = outside_selection(root, selection)
+    if not rest:
+        print("[test.related] verify: the selection is every test file, so nothing lies outside it to check")
+        return
+    print(f"[test.related] verify: running the {len(rest)} test files outside the selection")
+    require_tool("pytest")
+    failed: list[str] = []
+    exited = 0
+    for args in _batched_args(rest, "-rfE"):
+        # `hide=False` is the marker that keeps the run streaming under report mode, and the output
+        # is still captured on the result, which is where the failing files are read from.
+        result = c.run(f"pytest {args}", echo=True, warn=True, hide=False)
+        failed.extend(_failing_files(result.stdout))
+        if not result.ok and result.exited != _NO_TESTS_COLLECTED:
+            exited = exited or result.exited
+    if not exited:
+        print(f"[test.related] verify: ok — the {len(rest)} test files outside the selection pass")
+        return
+    misses = find_misses(root, selection, failed)
+    if not misses:
+        print(
+            f"[test.related] verify: the run outside the selection failed (exit {exited}), "
+            "and no failing test file could be read from its output"
+        )
+        raise Exit(code=exited)
+    print(f"[test.related] verify: MISS — {len(misses)} test file(s) outside the selection fail:")
+    for miss in misses:
+        print(f"  {miss.test}")
+        print(f"    should have been selected by: {', '.join(miss.suspects) or '(nothing changed)'}")
+        print(f"    because {miss.basis}")
+    next_steps(
+        "run the failing test on the base branch, in a separate checkout: red there means it was already "
+        "broken, not a miss",
+        "otherwise make the link visible to the selector by importing the module in that test; "
+        "`inv quality.check` is the full gate that catches what is left",
+    )
+    raise Exit(code=exited)
 
 
 @task(
@@ -224,9 +297,18 @@ def _related_args(selection: Selection) -> list[str]:
         "staged": "Only what is staged: the index against HEAD, as a commit is about to contain",
         "explain": "Print each changed file, the tests it selects and why, then what nothing maps to",
         "dry-run": "Print the pytest command and run nothing",
+        "verify": "After the selection passes, run the rest of the unit tier and name any test outside the selection "
+        "that fails, with the changed file that should have selected it",
     }
 )
-def related(c: Context, base: str | None = None, staged: bool = False, explain: bool = False, dry_run: bool = False):
+def related(
+    c: Context,
+    base: str | None = None,
+    staged: bool = False,
+    explain: bool = False,
+    dry_run: bool = False,
+    verify: bool = False,
+):
     """Run the unit tests this change makes relevant, instead of all of them.
 
     Reads the change through git — the branch against its merge base, plus the working tree and
@@ -236,6 +318,12 @@ def related(c: Context, base: str | None = None, staged: bool = False, explain: 
     mentions — runs the whole tier, and the line it prints names the file that caused it. See
     `contributing/related-tests.md`. Runs with the same xdist rule as `test.unit`, and an empty
     selection is a pass like pytest's own exit 5.
+
+    `--verify` is how the selection is checked against reality: it runs the selection, and when that
+    passes, the rest of the unit tier as well. A test outside the selection that fails is a **miss**,
+    printed with the changed file that should have selected it, and the task exits with the failing
+    run's code. Costs the full tier on top of the selection, so it is for a change worth the proof,
+    for CI, or after changing the selector itself.
 
     A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
     changes = _read_changes(c, base, staged)
@@ -251,9 +339,14 @@ def related(c: Context, base: str | None = None, staged: bool = False, explain: 
     if dry_run:
         for args in commands:
             print(f"pytest {args}".strip())
+        if verify and not selection.everything:
+            for args in _batched_args(outside_selection(root, selection), "-rfE"):
+                print(f"pytest {args}")
         return
     for args in commands:
         _pytest(c, args)
+    if verify:
+        _verify(c, root, selection)
 
 
 @task

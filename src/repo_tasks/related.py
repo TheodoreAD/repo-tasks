@@ -428,6 +428,66 @@ def select_everything(root: Path, reason: str, changed: Sequence[str] = ()) -> S
     )
 
 
+def outside_selection(root: Path, selection: Selection) -> tuple[str, ...]:
+    """The unit-tier test files a selection left out: what `--verify` runs to see whether any of
+    them fails."""
+    chosen = set(selection.tests)
+    return tuple(test for test in _tier_tests(_build_graph(root), root) if test not in chosen)
+
+
+@dataclass(frozen=True)
+class Miss:
+    """A test outside the selection that failed, and the changed files that should have selected
+    it. `basis` says why those files and not the others, in a sentence for a person."""
+
+    test: str
+    suspects: tuple[str, ...]
+    basis: str
+
+
+def _named_in(text: str, path: str) -> list[str]:
+    """How a test's text can name a changed file without importing it: its path, its dotted module
+    name where it has one with a dot in it (`pkg.dyn`, as `importlib.import_module("pkg.dyn")`
+    spells it), or, for a file that is not Python, its file name. A bare module stem is left out
+    on purpose: `util` is in every test's text, and a suspect list that long names nothing."""
+    names = [path]
+    if path.endswith(".py"):
+        names.extend(name for name in _names(path)[0] if "." in name)
+    else:
+        names.append(PurePosixPath(path).name)
+    return [name for name in dict.fromkeys(names) if name and name in text]
+
+
+def find_misses(root: Path, selection: Selection, failed: Iterable[str]) -> list[Miss]:
+    """For each failing test file outside the selection, the changed files that should have reached
+    it, best guess first: the ones its text names without importing them (a module loaded by
+    string, a data file read by path); else the ones that selected no test at all; else every
+    changed file, said as such. A failing test the selection did contain is not a miss, and is not
+    returned: the selection found the break, which is what it is for."""
+    chosen = set(selection.tests)
+    misses: list[Miss] = []
+    for test in dict.fromkeys(failed):
+        if test in chosen:
+            continue
+        try:
+            text = (root / test).read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            text = ""
+        named = {path: _named_in(text, path) for path in selection.changed}
+        named = {path: found for path, found in named.items() if found}
+        if named:
+            suspects = tuple(named)
+            basis = "the test's text names " + ", ".join(sorted({name for found in named.values() for name in found}))
+            basis += " and no import shows it"
+        elif unreached := tuple(path for path in selection.changed if not selection.reasons.get(path)):
+            suspects, basis = unreached, "no rule maps the file to any test"
+        else:
+            suspects = selection.changed
+            basis = "every changed file selected some test, and none of the rules reaches this one"
+        misses.append(Miss(test, suspects, basis))
+    return misses
+
+
 def summary_line(selection: Selection) -> str:
     """One line saying what was selected and why — or that it fell back to everything, and which
     file made it."""

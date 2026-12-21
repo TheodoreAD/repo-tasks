@@ -544,3 +544,109 @@ def test_related_splits_a_long_selection_across_commands(related_tree):
     assert all(len(args) <= 6000 for args in selection_args)
     joined = " ".join(selection_args)
     assert all(name in joined for name in names)
+
+
+_ALPHA_CHANGED = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")}
+_REST = "-rfE tests/unit/test_beta.py tests/unit/test_docs.py"
+
+
+def _verify_ctx(selected_exit: int = 0, rest: Result | None = None) -> MockContext:
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py", exited=selected_exit)
+    # `Result` is falsy when it failed, so `rest or ...` would swallow the failure under test.
+    answers[f"pytest {_REST}"] = Result(stdout="2 passed\n") if rest is None else rest
+    return _related_ctx(answers)
+
+
+def test_verify_runs_the_selection_and_then_everything_outside_it(related_tree, capsys):
+    c = _verify_ctx()
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py", f"pytest {_REST}"]
+    assert "verify: ok — the 2 test files outside the selection pass" in capsys.readouterr().out
+
+
+def test_verify_streams_the_rest_and_reads_its_output(related_tree):
+    c = _verify_ctx()
+    testing.related.body(c, verify=True)
+    assert c.run.call_args_list[-1].kwargs == {"echo": True, "warn": True, "hide": False}
+
+
+def test_verify_names_the_test_that_failed_outside_the_selection_and_exits_with_its_code(related_tree, capsys):
+    rest = Result(stdout="FAILED tests/unit/test_beta.py::test_b - assert 0\n1 failed\n", exited=1)
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=rest), verify=True)
+    assert exc_info.value.code == 1
+    out = capsys.readouterr().out
+    assert "verify: MISS — 1 test file(s) outside the selection fail:" in out
+    assert "  tests/unit/test_beta.py\n    should have been selected by: src/pkg/alpha.py\n" in out
+    assert "Next steps:" in out
+
+
+def test_verify_reads_a_collection_error_as_a_failing_file(related_tree, capsys):
+    rest = Result(stdout="ERROR tests\\unit\\test_docs.py - ImportError\n", exited=2)
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=rest), verify=True)
+    assert exc_info.value.code == 2
+    assert "  tests/unit/test_docs.py\n" in capsys.readouterr().out
+
+
+def test_verify_does_not_run_the_rest_when_the_selection_itself_fails(related_tree):
+    c = _verify_ctx(selected_exit=1)
+    with pytest.raises(Exit):
+        testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+
+
+def test_verify_fails_even_when_it_cannot_read_which_file_failed(related_tree, capsys):
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=Result(stdout="Interrupted\n", exited=2)), verify=True)
+    assert exc_info.value.code == 2
+    assert "no failing test file could be read" in capsys.readouterr().out
+
+
+def test_verify_treats_no_tests_collected_outside_the_selection_as_a_pass(related_tree, capsys):
+    testing.related.body(_verify_ctx(rest=Result(stdout="no tests ran\n", exited=5)), verify=True)
+    assert "verify: ok" in capsys.readouterr().out
+
+
+def test_verify_of_a_fallback_has_nothing_outside_it_to_check(related_tree, capsys):
+    base = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="uv.lock\n")}
+    c = _related_ctx(_with_pytest(base, ""))
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest"]
+    assert "the selection is the whole tier" in capsys.readouterr().out
+
+
+def test_verify_of_a_selection_that_is_every_file_has_nothing_outside_it(related_tree, capsys):
+    (related_tree / "tests/unit/test_docs.py").write_text('"README.md"\nfrom pkg import alpha\n', encoding="utf-8")
+    (related_tree / "tests/unit/test_all.py").write_text("from pkg import alpha, beta\n", encoding="utf-8")
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/__init__.py\n")},
+        "tests/unit/test_all.py tests/unit/test_alpha.py tests/unit/test_beta.py tests/unit/test_docs.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c, verify=True)
+    assert "the selection is every test file" in capsys.readouterr().out
+
+
+def test_verify_dry_run_prints_both_commands_and_runs_neither(related_tree, capsys):
+    c = _related_ctx(_ALPHA_CHANGED)
+    testing.related.body(c, verify=True, dry_run=True)
+    assert capsys.readouterr().out == f"pytest tests/unit/test_alpha.py\npytest {_REST}\n"
+    assert _pytest_commands(c) == []
+
+
+def test_without_verify_nothing_outside_the_selection_runs(related_tree):
+    c = _related_ctx(_with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py"))
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+
+
+def test_the_failing_files_come_from_the_short_summary_once_each_as_posix_paths():
+    output = (
+        "FAILED tests/unit/test_a.py::test_one - assert 0\n"
+        "FAILED tests/unit/test_a.py::test_two[x y] - assert 0\n"
+        "ERROR tests\\unit\\test_b.py - ImportError\n"
+        "ERROR tests/unit/test_c.py::test_three - setup failed\n"
+        "1 passed, 3 failed\n"
+    )
+    assert testing._failing_files(output) == ["tests/unit/test_a.py", "tests/unit/test_b.py", "tests/unit/test_c.py"]

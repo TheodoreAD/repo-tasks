@@ -102,11 +102,51 @@ cannot do.]
 - A unit test pins the main risk: the closure is transitive, and one test fails if it is cut to a
   single hop (`test_the_closure_is_transitive_and_not_cut_to_one_hop`).
 
+## `--verify`: proving the selection did not miss
+
+`inv test.related --verify` runs the selection, and when that passes, the rest of the unit tier
+(`pytest -rfE` over every test file the selection left out, in the same xdist mode). A test outside
+the selection that fails is a **miss**: the change broke it and nothing the selector reads said so.
+
+```text
+[test.related] verify: MISS — 1 test file(s) outside the selection fail:
+  tests/unit/test_loader.py
+    should have been selected by: src/pkg/dyn.py
+    because the test's text names pkg.dyn and no import shows it
+```
+
+[DECISION: **a miss fails, with the failing run's own exit code, and prints a next step.** Not a
+warning on a green run: the test is red, the full gate fails on it too, and the one thing `--verify`
+adds is the sentence saying which changed file the selector should have linked to it. A warning
+would let a script ignore the one run whose job is to say the selector is wrong. What one run cannot
+tell is a miss from a test that was already red, so the next step says to run it on the base branch
+in a separate checkout, and a failure that exists there is not a miss.]
+
+- **Which file is blamed**, best guess first: the changed files the failing test's text names
+  without importing them (its path, a dotted module name such as `pkg.dyn` as
+  `importlib.import_module("pkg.dyn")` spells it, or a data file's name); else the changed files
+  that selected no test at all; else every changed file, and the line says that none of the rules
+  reaches this test. A bare module stem is not searched for, since it is in everything.
+- **A failing selected test stops it.** If the selection itself fails, the run stops there with the
+  failure and the rest is not run: the selection did its job, and a miss cannot exist yet.
+- **A fallback or a full selection has nothing outside it**, and says so rather than running the
+  tier twice. `--verify --dry-run` prints both commands.
+- **No schedule is built in.** The design this came from suggested a weekly CI run or every Nth
+  local run. A run on an unchanged tree selects nothing and passes everything, so it proves nothing;
+  the value is in a change that breaks something, and `quality.check`, which CI runs, is already the
+  net for that. So `--verify` is for a change worth the proof, for the commit that changes the
+  selector, and as the oracle for a consumer's own tests of a coupling.
+- **A known class it shows**: a test that reads a Python file by path is selected only while nothing
+  else reaches that file, since the text lookup is a fallback and not a rule. When the file also has
+  a test named for it, the reader of its path is a miss until it imports the file.
+  `tests/unit/test_related.py` pins the shape.
+
+`tests/integration/test_related_integration.py` runs the real thing in a throwaway git repo: a
+module only a string load links to a test, a change to it, and the run that names the miss, because
+only a real pytest says whether the summary lines `--verify` reads are the ones it prints.
+
 ## Deliberately not in this slice
 
-- **`--verify`**: run the selection and the whole tier, and fail where the full run fails and the
-  selection passed, naming the missed test and the changed file that should have reached it. The way
-  to measure the selector against reality, and the next piece.
 - **A heavy list**: files that run only when they are the change's own area, with their recorded
   seconds. A repo with none skips nothing, which is the safe direction.
 - **A capacity ledger**: a machine-wide limit on concurrent heavy runs, for a box shared by several
