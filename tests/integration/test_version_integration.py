@@ -132,14 +132,16 @@ def test_workspace_member_bump_relocks_the_root_lock(c, tmp_path, monkeypatch):
 _PROBE = PythonProject(name="probe", path=Path(), version="1.0.0")
 
 
-def _rc_repo(tmp_path: Path, monkeypatch, sample_chart_dir: Path, start: str = "1.0.0"):
-    """A project + the dogfood chart at `start`, with discovery pointed at them."""
+def _rc_repo(tmp_path: Path, monkeypatch, sample_chart_dir: Path, start: str = "1.0.0", chart_start: str | None = None):
+    """A project + the dogfood chart at `start`, with discovery pointed at them. The chart spells the
+    version as SemVer, so `chart_start` is given when that differs from the PEP 440 `start`."""
     chart_dir = tmp_path / "chart"
     chart_dir.mkdir()
     chart_text = (sample_chart_dir / "Chart.yaml").read_text(encoding="utf-8")
-    chart_text = chart_text.replace("version: 0.1.0", f"version: {start}")
+    chart_start = chart_start or start
+    chart_text = chart_text.replace("version: 0.1.0", f"version: {chart_start}")
     (chart_dir / "Chart.yaml").write_text(
-        chart_text.replace('appVersion: "0.1.0"', f'appVersion: "{start}"'), encoding="utf-8"
+        chart_text.replace('appVersion: "0.1.0"', f'appVersion: "{chart_start}"'), encoding="utf-8"
     )
     (tmp_path / "pyproject.toml").write_text(
         f'[project]\nname = "sample-service"\nversion = "{start}"\n', encoding="utf-8"
@@ -199,6 +201,39 @@ def test_rc_cycle_spells_each_step_per_artifact_kind(c, tmp_path, monkeypatch, s
         assert predicted == expected[0]
     assert _git(tmp_path, "rev-list", "--count", "HEAD") == str(1 + len(steps))
     assert _git(tmp_path, "tag", "--list").splitlines() == ["v1.1.0", "v1.1.0rc1", "v1.1.0rc2", "v1.1.0rc3", "v1.1.1"]
+
+
+def test_the_development_line_cycle_spells_each_step_per_artifact_kind(c, tmp_path, monkeypatch, sample_chart_dir):
+    """A version stated outright, through every shape the flows commit: a development version after a
+    release, the candidates, the final, and the next development version, each in PEP 440 in
+    pyproject.toml and SemVer 2 in the chart, one commit per step. Ordinary part arithmetic must also
+    still work from a final once the development part is in the scheme."""
+    _rc_repo(tmp_path, monkeypatch, sample_chart_dir)
+    steps = [
+        ("1.1.0.dev0", ("1.1.0.dev0", "1.1.0-dev.0", "1.1.0-dev.0")),
+        ("1.1.0rc1", ("1.1.0rc1", "1.1.0-rc.1", "1.1.0-rc.1")),
+        ("1.1.0rc2", ("1.1.0rc2", "1.1.0-rc.2", "1.1.0-rc.2")),
+        ("1.1.0", ("1.1.0", "1.1.0", "1.1.0")),
+        ("1.2.0.dev0", ("1.2.0.dev0", "1.2.0-dev.0", "1.2.0-dev.0")),
+        ("2.0.0.dev0", ("2.0.0.dev0", "2.0.0-dev.0", "2.0.0-dev.0")),
+        ("2.0.0", ("2.0.0", "2.0.0", "2.0.0")),
+    ]
+    for new, expected in steps:
+        assert version.set_version(c, new, group="sample-service") == new
+        assert _versions_on_disk(tmp_path) == expected, new
+    version.bump.body(c, part="minor", group="sample-service", tag=False)
+    assert _versions_on_disk(tmp_path) == ("2.1.0rc1", "2.1.0-rc.1", "2.1.0-rc.1")
+    assert _git(tmp_path, "rev-list", "--count", "HEAD") == str(1 + len(steps) + 1)
+
+
+def test_a_development_version_is_read_back_and_left_by_stating_the_next(c, tmp_path, monkeypatch, sample_chart_dir):
+    """The release branch is cut from a development version, so bump-my-version must parse one as the
+    current version and step off it to a candidate and then to the final."""
+    _rc_repo(tmp_path, monkeypatch, sample_chart_dir, start="1.4.0.dev0", chart_start="1.4.0-dev.0")
+    assert version.current_version(c, "sample-service") == "1.4.0.dev0"
+    assert version.set_version(c, "1.4.0rc1", group="sample-service") == "1.4.0rc1"
+    assert version.bump.body(c, part="rc", group="sample-service", tag=False) == "1.4.0rc2"
+    assert version.bump.body(c, part="final", group="sample-service", tag=False) == "1.4.0"
 
 
 def test_set_dev_writes_a_git_derived_version_and_uv_accepts_the_lock(c, tmp_path, monkeypatch):

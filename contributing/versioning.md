@@ -161,6 +161,31 @@ The straight-to-final path (`bump --no-rc`, what a hotfix uses) states the versi
 `--new-version` instead of relying on the part arithmetic; two bumps (`patch` then `pre_l`) would
 make two commits.]
 
+### The development line: a committed `X.Y.Z.devN`
+
+A branch that holds unreleased work should not carry a released number, and one that does is a
+careless merge away from shipping the wrong one. So a version file may hold `X.Y.Z.dev0`, which says
+"the next release is at least `X.Y.Z`" and is never a released number. It is a floor and not a
+promise: the part of a release is still chosen when it starts.
+
+- **Spelled** `1.4.0.dev0` in PEP 440 and `1.4.0-dev.0` in SemVer 2 (`Chart.yaml`, docker tags). A
+  dev _build_ (`1.4.0.dev3+g1a2b3c`, written by `version.set-dev`, never committed) is a different
+  thing and keeps its commit.
+- **Ordered** by `Version.key()`: by base, and for one base `dev < rc < final`. It was checked pair
+  by pair against `packaging`'s PEP 440 order, so the two schemes agree and a hand-written key
+  cannot drift from the specification. `version.later(a, b)` is how a version conflict is settled:
+  the later one wins, so a merge can never take a branch to an earlier number.
+- **Stated outright, never bumped.** Part arithmetic on a dev version is wrong (`minor` from
+  `1.4.0.dev0` gave `1.5.0rc1.dev0`, measured on bump-my-version 1.5.1), so every transition that
+  touches one goes through `version.set_version`, which passes `--new-version`. The scheme's `dev_l`
+  part has `final` as its first value precisely so that ordinary bumps from a final version reset it
+  to nothing and the arithmetic above is unchanged; `test_version_integration.py` pins both.
+- **`version.next_development("1.2.3")` is `1.3.0.dev0`**: the next minor, for after a release.
+
+[PITFALL: `dev_l` with `["dev", "final"]` and `optional_value = "final"` looks equivalent and is
+not. Every major/minor/patch bump resets a part to its first value, so a `dev` first value appended
+`.dev0` to every ordinary bump and broke the rc cycle. The first value has to be the omitted one.]
+
 ### Dev builds
 
 `version.set-dev` (behind `dist.build --dev`, `docker.build --dev`, `helm.package --dev`) writes a

@@ -189,6 +189,7 @@ def test_next_version_refuses_impossible_transitions(current, part, match):
         ("1.2.3rc1", "1.2.3-rc.1"),
         ("1.2.4.dev5+gabc1234", "1.2.4-dev.5.gabc1234"),
         ("1.3.0rc2.dev1+g81b8701", "1.3.0-rc.2.dev.1.g81b8701"),
+        ("1.4.0.dev0", "1.4.0-dev.0"),
     ],
 )
 def test_version_round_trips_pep440_and_spells_semver(pep440, semver):
@@ -222,14 +223,21 @@ def test_bumpversion_config_declares_the_rc_scheme():
     data = tomllib.loads(config)["tool"]["bumpversion"]  # pyright: ignore[reportAny]
     assert data["parts"]["pre_l"] == {"values": ["rc", "final"], "optional_value": "final"}
     assert data["parts"]["pre_n"] == {"first_value": "1"}
-    assert data["serialize"] == ["{major}.{minor}.{patch}{pre_l}{pre_n}", "{major}.{minor}.{patch}"]
+    assert data["parts"]["dev_l"] == {"values": ["final", "dev"], "optional_value": "final"}
+    assert data["parts"]["dev_n"] == {"first_value": "0"}
+    assert data["serialize"] == [
+        "{major}.{minor}.{patch}{pre_l}{pre_n}",
+        "{major}.{minor}.{patch}.{dev_l}{dev_n}",
+        "{major}.{minor}.{patch}",
+    ]
     files: list[dict[str, object]] = data["files"]  # pyright: ignore[reportAny]
     # Only the chart entries spell the version as SemVer; pyproject.toml inherits the global.
-    assert [f.get("serialize") for f in files] == [
-        None,
-        ["{major}.{minor}.{patch}-{pre_l}.{pre_n}", "{major}.{minor}.{patch}"],
-        ["{major}.{minor}.{patch}-{pre_l}.{pre_n}", "{major}.{minor}.{patch}"],
+    semver_forms = [
+        "{major}.{minor}.{patch}-{pre_l}.{pre_n}",
+        "{major}.{minor}.{patch}-{dev_l}.{dev_n}",
+        "{major}.{minor}.{patch}",
     ]
+    assert [f.get("serialize") for f in files] == [None, semver_forms, semver_forms]
 
 
 @pytest.mark.parametrize(
@@ -401,3 +409,105 @@ def test_an_interpreter_path_with_shell_syntax_turns_shell_hooks_on_for_that_bum
 
     assert tomllib.loads(config)["tool"]["bumpversion"]["allow_shell_hooks"] is True
     assert "allow_shell_hooks" not in version._bumpversion_config(project, charts=[], tag=True)
+
+
+# ---------------------------------------------------------------------------
+# The development line: an ordering, "the later of two", and the version after a release
+# ---------------------------------------------------------------------------
+
+_ORDERED = [
+    "0.9.9",
+    "1.0.0.dev0",
+    "1.0.0.dev7",
+    "1.0.0rc1.dev0",
+    "1.0.0rc1.dev3+gabc1234",
+    "1.0.0rc1",
+    "1.0.0rc2",
+    "1.0.0rc10",
+    "1.0.0",
+    "1.0.1.dev0",
+    "1.0.1",
+    "1.1.0.dev0",
+    "1.1.0",
+    "1.10.0",
+    "2.0.0.dev0",
+    "2.0.0",
+]
+
+
+def test_versions_sort_in_the_order_given():
+    keys = [version.Version.parse(v).key() for v in _ORDERED]
+    assert keys == sorted(keys)
+    assert len(set(keys)) == len(keys)
+
+
+def test_the_order_agrees_with_pep_440_for_every_pair():
+    """The sort key is hand-written, so it is checked against the specification's own implementation
+    rather than against itself: any pair this package could write must order the way `packaging` does."""
+    packaging_version = pytest.importorskip("packaging.version")
+    for a in _ORDERED:
+        for b in _ORDERED:
+            ours = (version.Version.parse(a).key() > version.Version.parse(b).key()) - (
+                version.Version.parse(a).key() < version.Version.parse(b).key()
+            )
+            theirs = (packaging_version.Version(a) > packaging_version.Version(b)) - (
+                packaging_version.Version(a) < packaging_version.Version(b)
+            )
+            assert ours == theirs, f"{a} vs {b}"
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("1.4.0.dev0", "1.3.1", "1.4.0.dev0"),  # a hotfix merged into develop does not take its version
+        ("1.3.1", "1.4.0.dev0", "1.4.0.dev0"),
+        ("1.4.0rc2", "1.3.1", "1.4.0rc2"),  # a hotfix merged into an open release does not either
+        ("1.4.0", "1.4.0rc3", "1.4.0"),
+        ("1.4.0.dev0", "1.4.0.dev0", "1.4.0.dev0"),
+    ],
+)
+def test_the_later_of_two_versions_settles_a_conflict(first, second, expected):
+    assert version.later(first, second) == expected
+
+
+@pytest.mark.parametrize(
+    ("released", "expected"),
+    [("1.2.3", "1.3.0.dev0"), ("1.3.0", "1.4.0.dev0"), ("2.0.0", "2.1.0.dev0"), ("0.14.0", "0.15.0.dev0")],
+)
+def test_the_development_line_follows_a_release_at_the_next_minor(released, expected):
+    assert version.next_development(released) == expected
+    assert version.Version.parse(expected).is_development
+    assert version.Version.parse(expected).key() > version.Version.parse(released).key()
+
+
+@pytest.mark.parametrize("not_a_release", ["1.4.0rc1", "1.4.0.dev0", "1.4.1.dev3+gabc1234"])
+def test_only_a_final_version_has_a_development_line_after_it(not_a_release):
+    with pytest.raises(ValueError, match="not a final version"):
+        version.next_development(not_a_release)
+
+
+def test_a_development_build_is_not_a_development_line_version():
+    assert version.Version.parse("1.4.0.dev0").is_development
+    assert not version.Version.parse("1.4.0.dev0+gabc1234").is_development
+    assert not version.Version.parse("1.4.0rc1.dev0").is_development
+    assert not version.Version.parse("1.4.0").is_development
+
+
+def test_set_version_states_the_version_outright_in_one_bump(c):
+    version.set_version(c, "1.1.0.dev0")
+    command = c.run.call_args_list[0][0][0]
+    assert command.startswith("bump-my-version bump patch --config-file ")
+    assert command.endswith(" --new-version 1.1.0.dev0")
+
+
+@pytest.mark.parametrize("bad", ["1.1.0.dev3+gabc1234", "1.1.0rc1.dev0", "1.1"])
+def test_set_version_refuses_what_is_not_a_committed_version(c, bad):
+    with pytest.raises(ValueError, match=r"not a committed version|unsupported version"):
+        version.set_version(c, bad)
+    c.run.assert_not_called()
+
+
+def test_set_version_refuses_to_write_the_version_that_is_already_there(c):
+    with pytest.raises(ValueError, match="already"):
+        version.set_version(c, "0.1.0")
+    c.run.assert_not_called()

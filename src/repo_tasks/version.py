@@ -35,10 +35,17 @@ _PEP440 = re.compile(
     r"(?:\.dev(?P<dev>\d+))?"
     r"(?:\+g(?P<commit>[0-9a-f]+))?$"
 )
-# What bump-my-version is ever asked to parse: a committed version, which is never a dev build.
-_BUMP_PARSE = r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(?:(?P<pre_l>rc)(?P<pre_n>\d+))?"
-_PEP440_SERIALIZE = '["{major}.{minor}.{patch}{pre_l}{pre_n}", "{major}.{minor}.{patch}"]'
-_SEMVER_SERIALIZE = '["{major}.{minor}.{patch}-{pre_l}.{pre_n}", "{major}.{minor}.{patch}"]'
+# What bump-my-version is ever asked to parse: a committed version, which is `X.Y.Z`, `X.Y.ZrcN` or the
+# development line's `X.Y.Z.devN`, never a dev *build* (`.devN+gHASH`, which `set_dev` writes itself).
+_BUMP_PARSE = (
+    r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(?:(?P<pre_l>rc)(?P<pre_n>\d+))?(?:\.(?P<dev_l>dev)(?P<dev_n>\d+))?"
+)
+_PEP440_SERIALIZE = (
+    '["{major}.{minor}.{patch}{pre_l}{pre_n}", "{major}.{minor}.{patch}.{dev_l}{dev_n}", "{major}.{minor}.{patch}"]'
+)
+_SEMVER_SERIALIZE = (
+    '["{major}.{minor}.{patch}-{pre_l}.{pre_n}", "{major}.{minor}.{patch}-{dev_l}.{dev_n}", "{major}.{minor}.{patch}"]'
+)
 
 # `part` names accepted by `bump`/`next_version`, and the bump-my-version component each drives.
 # major/minor/patch land on rc1 (the scheme's first pre-release value) unless the caller asks for
@@ -86,6 +93,24 @@ class Version:
     def is_final(self) -> bool:
         return self.rc is None and self.dev is None
 
+    @property
+    def is_development(self) -> bool:
+        """A committed `X.Y.Z.devN`: the development line's own version, which says "the next release
+        is at least X.Y.Z" and is never a released number. A dev *build* also carries a commit."""
+        return self.dev is not None and self.rc is None and self.commit is None
+
+    def key(self) -> tuple[int, int, int, int, int, int]:
+        """Sorts the shapes this package writes the way PEP 440 and SemVer 2 both do: by base, and for
+        one base `X.Y.Z.devN` < `X.Y.ZrcN.devM` < `X.Y.ZrcN` < `X.Y.Z`. The commit of a dev build is
+        not part of the order, so two builds of one distance compare equal."""
+        if self.rc is None and self.dev is not None:
+            stage, number = 0, 0
+        elif self.rc is not None:
+            stage, number = 1, self.rc
+        else:
+            stage, number = 2, 0
+        return (self.major, self.minor, self.patch, stage, number, self.dev if self.dev is not None else sys.maxsize)
+
     def pep440(self) -> str:
         """`pyproject.toml`/`uv.lock`: `1.1.0`, `1.1.0rc2`, `1.0.1.dev3+g1a2b3c`. The commit rides
         in a local version, which PyPI rejects and a private index accepts — exactly the split a
@@ -116,6 +141,24 @@ class Version:
 def semver(text: str) -> str:
     """The SemVer 2 spelling of a PEP 440 version string this package wrote."""
     return Version.parse(text).semver()
+
+
+def later(first: str, second: str) -> str:
+    """The later of two versions, `first` when they tie. This is how every version conflict is
+    settled: a merge that would move a branch to an earlier version keeps the later one, so syncing
+    can never take `develop` back to a number that has shipped."""
+    return second if Version.parse(second).key() > Version.parse(first).key() else first
+
+
+def next_development(released: str) -> str:
+    """The development line's version after `released` shipped: `1.2.3` -> `1.3.0.dev0`. A floor and
+    not a promise: it says the next release is at least the next minor, and which part the release
+    really is still gets decided when it starts. Never equal to a released number, which is the point:
+    a branch holding unreleased work must not carry the version of a release."""
+    v = Version.parse(released)
+    if not v.is_final:
+        raise ValueError(f"{released!r} is not a final version — the development line follows a release")
+    return Version(v.major, v.minor + 1, 0, dev=0).pep440()
 
 
 def _resolve_project(c: Context, group: str | None) -> PythonProject:
@@ -293,6 +336,10 @@ def _bumpversion_config(
     # their first values (`rc`, `1`), `pre_n` counts candidates, and `pre_l` moving to its
     # optional value `final` drops both from the serialized string. Chart.yaml entries override
     # `serialize` to the SemVer spelling of the same parts.
+    # `dev_l`/`dev_n` are the development line's `.devN`. Its optional value is its FIRST one, so every
+    # major/minor/patch bump resets it to nothing and the arithmetic above is unchanged; a dev version
+    # is only ever reached by stating it outright (`set_version`), since part arithmetic on one is
+    # wrong (measured: `minor` from `1.4.0.dev0` gave `1.5.0rc1.dev0`).
     config = f"""\
 [tool.bumpversion]
 current_version = "{project.version}"
@@ -307,6 +354,13 @@ optional_value = "final"
 
 [tool.bumpversion.parts.pre_n]
 first_value = "1"
+
+[tool.bumpversion.parts.dev_l]
+values = ["final", "dev"]
+optional_value = "final"
+
+[tool.bumpversion.parts.dev_n]
+first_value = "0"
 """
     for entry in _file_entries(project, charts, lock_path):
         config += entry.toml()
@@ -341,21 +395,52 @@ def bump_version(c: Context, part: str, group: str | None = None, tag: bool = Tr
     # Only when a JavaScript root is versioned: every other repo keeps asking bump-my-version alone,
     # so a part that `next_version` rejects (`rc` on a final version) is still its answer to give.
     new = Version.parse(next_version(project.version, part, rc=rc)) if javascript_versioned() else None
+    outright = next_version(project.version, part, rc=False) if part in ("major", "minor", "patch") and not rc else None
+    # bump-my-version's own arithmetic can only land on rc1 for a final one (pre_n resets to its first
+    # value); the final version is stated outright instead, in one commit.
+    _run_bump(c, _PARTS[part], project, charts, tag, new, outright)
+    return discover_python_projects(c)[0].version
+
+
+def _run_bump(
+    c: Context,
+    component: str,
+    project: PythonProject,
+    charts: list[HelmChart],
+    tag: bool,
+    new: Version | None,
+    outright: str | None,
+) -> None:
+    """Write one generated config, run bump-my-version on it once, and delete the config. `outright`
+    is the version to state with `--new-version` (the component is then only what the CLI insists on)."""
     config = _bumpversion_config(project, charts, tag, lock_path=_lock_path(), new=new)
     with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
         _ = f.write(config)
         config_path = Path(f.name)
-
-    cmd = f"bump-my-version bump {_PARTS[part]} --config-file {config_path.as_posix()}"
-    if part in ("major", "minor", "patch") and not rc:
-        # bump-my-version's own arithmetic can only land on rc1 here (pre_n resets to its first
-        # value); the final version is stated outright instead, in one commit.
-        cmd += f" --new-version {next_version(project.version, part, rc=False)}"
+    cmd = f"bump-my-version bump {component} --config-file {config_path.as_posix()}"
+    if outright is not None:
+        cmd += f" --new-version {outright}"
     try:
         c.run(cmd, echo=True)
     finally:
         config_path.unlink()
 
+
+def set_version(c: Context, new_version: str, group: str | None = None, tag: bool = False) -> str:
+    """State a committed version outright, in one commit: what moves a branch onto, or off, a
+    development version. `version.bump` is part arithmetic and `X.Y.Z.devN` has none that works
+    (a `minor` from `1.4.0.dev0` gave `1.5.0rc1.dev0`), so every transition that touches one is
+    stated, which `bump-my-version` accepts for any shape its scheme parses. Refuses a dev build
+    (`+gHASH`, which `set_dev` writes uncommitted) and a version equal to the current one. Returns
+    the PEP 440 string now committed."""
+    wanted = Version.parse(new_version)
+    if wanted.commit is not None or (wanted.dev is not None and wanted.rc is not None):
+        raise ValueError(f"{new_version!r} is not a committed version — expected X.Y.Z, X.Y.ZrcN or X.Y.Z.devN")
+    project = _resolve_project(c, group)
+    if Version.parse(project.version).pep440() == wanted.pep440():
+        raise ValueError(f"the version is already {project.version!r} — nothing to write")
+    charts = [chart for chart in discover_helm_charts(c) if chart.group == project.name]
+    _run_bump(c, "patch", project, charts, tag, wanted if javascript_versioned() else None, wanted.pep440())
     return discover_python_projects(c)[0].version
 
 
