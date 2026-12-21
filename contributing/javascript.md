@@ -88,15 +88,68 @@ adds it to the always-shipped list when `[javascript] roots` is non-empty, for `
 drift report alike. Fixed in `v0.11.1`; `v0.11.0` stays as tagged, since a version tag is never
 moved.]
 
+## The test tier, the lock check, the audit and the version (v0.14.0)
+
+[DECISION: **a JavaScript repo writes no scripting of its own.** The user, 2026-12-21, about the
+Herdr mods repo being split out: "i'd like repo tasks to be equipped with absolutely everything
+needed as it has for python, it should be 'batteries included', so we minimize the amount of custom
+scripting code in each repo." What the first consumer did by hand moved here, as it did for Biome
+and `tsc`.]
+
+```toml
+[javascript]
+roots = ["config/herdr-app"]
+test-dirs = ["tests/unit"] # the fast tier: *.test.js beneath each
+integration-dirs = ["tests/integration"] # the slow tier, run on its own
+test-import = ["tests/support/fake-home.js"] # preloaded before every test file
+versioned = ["."] # roots whose package.json carries the repo's version
+```
+
+- **`javascript.test`** runs `node --test` with a per-test timeout over one glob per declared
+  directory, `--tier integration` for the other tier, and is a step of `check`, `precommit` and
+  `related`. **Directories are named, never discovered**, because a bare `node --test` also runs
+  `test/` folders and `test-*.js` helpers as tests (`tests/integration` pins this). **Zero tests is
+  a failure**: `node --test` answers a glob that matches nothing with exit 0, so a typo in a
+  directory name would otherwise be a green gate. **The timeout is not optional**: without it a test
+  that never settles blocks the runner for good (measured: over two minutes). Afterwards the task
+  names the slowest files, summed from a JUnit report Node writes beside its own output, so a heavy
+  file is found rather than guessed. No worker count and no selector: Node runs files in parallel
+  itself (4.6 s against 12.0 s serial for 26 files), and the whole Herdr suite is that size.
+- **`javascript.coverage`** is Node's own, a report and never a gate, for the reason `test.coverage`
+  gives: a threshold rewards a test that touches a line and asserts nothing.
+- **`javascript.lock-check`** compares each root's `package.json` dependency sections with the root
+  entry of its lockfile, in Python, offline, and is a step of `check`. [DECISION: not
+  `npm ci
+  --dry-run`, which was tried first: it builds the whole ideal tree, so it needs the
+  registry (or a warm cache) and reports a stale pin as `ETARGET` or `ENOTCACHED`, a failed fetch,
+  not as drift.] For a `versioned` root it also holds the manifest and both lock places to the
+  repo's version.
+- **`javascript.audit`** is `npm audit --package-lock-only`, then `npm audit signatures`, and is
+  outside `check` for the reason `deps.audit` is: its answer moves with the database and not with
+  the code. [DECISION: npm's own and not OSV-scanner, because it ships with Node and adds nothing to
+  the machine.] Signatures read the installed tree
+  (`found no dependencies to audit that were installed
+  from a supported registry` without one), so
+  the task stops and says `inv javascript.install` rather than skipping a half of the audit.
+- **`version.bump`, `gitflow`, `trunkflow` and `set_dev`** move a `versioned` root along with
+  `pyproject.toml` and `uv.lock`: one logical version, one commit, one tag, spelled as SemVer in
+  `package.json` (`0.2.0-rc.1`). The write is `npm version`, through `repo_tasks.npm_version`, and
+  not a bump-my-version text entry. [PITFALL: a search for `"version": "0.1.0"` in a lockfile also
+  matches every dependency locked at 0.1.0; `tests/integration` locks one there on purpose.] The
+  hook is a Python module and not the `npm` command because bump-my-version starts hooks without a
+  shell and `CreateProcess` cannot find `npm.cmd` (`WinError 2`), and it uses `sys.executable`
+  because a bare `python` was the base interpreter, with no `repo_tasks` in it. A repo with no
+  `pyproject.toml` has no version to bump, so a JavaScript-only repo in global mode is not covered.
+
 ## What is deliberately not in the gate
 
-- **`npm audit`.** Its answer moves with the advisory database and not with the code, which is the
-  reason `deps.audit` is outside `check`. A JavaScript equivalent belongs beside it.
-- **A JavaScript test runner.** Nothing here has shaped one yet; the consumer tests its mods from
-  Python under node. If a second consumer wants one, it earns its own module.
+- **`javascript.audit`**, above.
+- **A related-tests selector for JavaScript.** Measured on the first consumer: 898 tests, 4.6 s at
+  Node's default concurrency. Not worth an import graph.
 - **Installing Node.** The tasks say what is missing and stop. Where Node comes from is the
   machine's business (here, `power-user-linux-setup`), and a consumer's CI workflow sets it up with
-  `actions/setup-node` ahead of `inv javascript.install`; this package ships no workflow that does.
+  `actions/setup-node` ahead of `inv javascript.install`; this package ships no workflow that does,
+  apart from the audit job in `security-reusable.yml`.
 
 [UNVERIFIED: the first consumer's own CI run on Linux with the Node steps; the gate was run on
 Windows only.]
