@@ -10,7 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from repo_tasks.related import explain_lines, find_misses, outside_selection, select, select_everything, summary_line
+from repo_tasks.related import (
+    explain_lines,
+    find_misses,
+    heavy_problems,
+    outside_selection,
+    resolve_heavy,
+    select,
+    select_everything,
+    summary_line,
+)
 
 _LEAF = "src/pkg/leaf.py"
 _MID = "src/pkg/mid.py"
@@ -314,7 +323,14 @@ def test_explain_lists_each_file_its_tests_and_both_trailing_lists(tree):
     assert "src/pkg/solo.py\n  tests/unit/test_solo.py  <- named for src/pkg/solo.py" in text
     assert "src/pkg/orphan.py\n  (no test)" in text
     assert "unattributed:\n  src/pkg/orphan.py" in text
-    assert lines[-4:] == ["beyond depth:", "  none", "outside the unit tier:", "  none"]
+    assert lines[-6:] == [
+        "beyond depth:",
+        "  none",
+        "outside the unit tier:",
+        "  none",
+        "skipped heavy:",
+        "  none",
+    ]
 
 
 def test_explain_names_the_kind_of_each_reason(tree):
@@ -355,7 +371,8 @@ def test_explain_still_says_no_test_for_a_file_that_only_nothing_reaches(tree):
 
 def test_explain_prints_none_for_an_empty_unattributed_list(tree):
     text = "\n".join(explain_lines(select(tree, ["src/pkg/solo.py"])))
-    assert "unattributed:\n  none\nbeyond depth:\n  none\noutside the unit tier:\n  none" in text
+    tail = "unattributed:\n  none\nbeyond depth:\n  none\noutside the unit tier:\n  none\nskipped heavy:\n  none"
+    assert tail in text
 
 
 def test_the_summary_line_says_when_a_change_selects_nothing(tree):
@@ -419,3 +436,141 @@ def test_a_test_file_that_cannot_be_read_is_still_a_miss(tree):
     (miss,) = find_misses(tree, selection, ["tests/unit/test_gone.py"])
     assert miss.test == "tests/unit/test_gone.py"
     assert miss.suspects == ("src/pkg/solo.py",)
+
+
+# A heavy test that imports the whole package, and one named for a module of it.
+_TEST_BIG = "tests/unit/test_big.py"
+_TEST_OTHER_HEAVY = "tests/unit/test_other_heavy.py"
+
+
+@pytest.fixture
+def heavy_tree(tree: Path) -> Path:
+    _write(
+        tree,
+        {
+            _TEST_BIG: "from pkg import top, other\n\n\ndef test_big():\n    pass\n",
+            _TEST_OTHER_HEAVY: "from pkg.other import OTHER\n",
+        },
+    )
+    return tree
+
+
+_HEAVY = frozenset({_TEST_BIG, _TEST_OTHER_HEAVY})
+
+
+def test_a_heavy_test_reached_only_by_an_import_is_skipped_and_says_so(heavy_tree):
+    selection = select(heavy_tree, ["src/pkg/other.py"], heavy=_HEAVY)
+    assert selection.tests == (_TEST_OTHER,)
+    assert set(selection.skipped_heavy) == _HEAVY
+    assert selection.skipped_heavy[_TEST_BIG].startswith("direct import of src/pkg/other.py; heavy, runs in")
+    assert selection.fallback is None
+
+
+def test_a_heavy_test_that_changed_runs(heavy_tree):
+    selection = select(heavy_tree, [_TEST_BIG], heavy=_HEAVY)
+    assert selection.tests == (_TEST_BIG,)
+    assert selection.skipped_heavy == {}
+
+
+def test_a_heavy_test_named_for_the_changed_module_runs_even_though_it_imports_it(heavy_tree):
+    # `test_other_heavy.py` imports other.py as well as being named for it; the name makes it the
+    # module's own area, and an import never makes a heavy test run on its own.
+    _write(heavy_tree, {"tests/unit/test_other.py": "def test_other():\n    pass\n"})
+    selection = select(heavy_tree, ["src/pkg/other.py"], heavy=frozenset({"tests/unit/test_other.py"}))
+    assert "tests/unit/test_other.py" in selection.tests
+    assert selection.skipped_heavy == {}
+
+
+def test_a_heavy_test_that_mentions_the_changed_file_runs(heavy_tree):
+    _write(heavy_tree, {"tests/unit/test_readme_heavy.py": 'README = "README.md"\n'})
+    selection = select(heavy_tree, ["README.md"], heavy=frozenset({"tests/unit/test_readme_heavy.py"}))
+    assert "tests/unit/test_readme_heavy.py" in selection.tests
+
+
+def test_all_heavy_runs_what_would_have_been_skipped(heavy_tree):
+    selection = select(heavy_tree, ["src/pkg/other.py"], heavy=_HEAVY, include_heavy=True)
+    assert set(selection.tests) >= _HEAVY
+    assert selection.skipped_heavy == {}
+
+
+def test_a_heavy_test_another_file_selects_by_its_own_area_is_not_skipped(heavy_tree):
+    selection = select(heavy_tree, ["src/pkg/other.py", _TEST_BIG], heavy=_HEAVY)
+    assert _TEST_BIG in selection.tests
+    assert _TEST_BIG not in selection.skipped_heavy
+
+
+def test_a_file_whose_only_tests_are_heavy_has_tests_and_is_not_unattributed(heavy_tree):
+    _write(
+        heavy_tree,
+        {"src/pkg/rare.py": "RARE = 1\n", "tests/unit/test_rare_heavy.py": "from pkg.rare import RARE\n"},
+    )
+    selection = select(heavy_tree, ["src/pkg/rare.py"], heavy=frozenset({"tests/unit/test_rare_heavy.py"}))
+    assert selection.tests == ()
+    assert selection.unattributed == ()
+    assert "tests/unit/test_rare_heavy.py" in selection.skipped_heavy
+
+
+def test_a_fallback_runs_the_heavy_tests_too(heavy_tree):
+    selection = select(heavy_tree, ["uv.lock"], heavy=_HEAVY)
+    assert selection.everything
+    assert set(selection.tests) >= _HEAVY
+    assert selection.skipped_heavy == {}
+
+
+def test_a_repo_with_no_heavy_list_skips_nothing(heavy_tree):
+    selection = select(heavy_tree, ["src/pkg/other.py"])
+    assert set(selection.tests) >= _HEAVY
+
+
+def test_explain_lists_each_heavy_test_under_its_file_and_in_its_own_list(heavy_tree):
+    lines = explain_lines(select(heavy_tree, ["src/pkg/other.py"], heavy=_HEAVY))
+    text = "\n".join(lines)
+    assert f"  {_TEST_BIG}  <- direct import of src/pkg/other.py; heavy, runs in the full gate" in text
+    assert f"skipped heavy:\n  {_TEST_BIG}  <- direct import" in text
+    assert "(no test)" not in lines
+    assert "2 heavy skipped (--all-heavy runs them)" in lines[0]
+
+
+def test_the_heavy_tests_a_selection_skips_are_what_verify_runs(heavy_tree):
+    selection = select(heavy_tree, ["src/pkg/other.py"], heavy=_HEAVY)
+    assert set(outside_selection(heavy_tree, selection)) >= _HEAVY
+
+
+def test_a_heavy_entry_resolves_as_a_path_or_a_glob_over_the_unit_tier(heavy_tree):
+    files, unmatched = resolve_heavy(heavy_tree, ["tests/unit/test_big.py", "tests/unit/test_*_heavy.py"])
+    assert files == _HEAVY
+    assert unmatched == ()
+
+
+def test_the_double_star_crosses_directories(heavy_tree):
+    _write(heavy_tree, {"tests/unit/slow/test_deep.py": "def test_deep():\n    pass\n"})
+    files, _ = resolve_heavy(heavy_tree, ["tests/**/test_deep.py"])
+    assert files == {"tests/unit/slow/test_deep.py"}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "tests/unit/test_gone.py",
+        "tests/unit/*_nothing.py",
+        "tests/integration/test_slow.py",
+        "src/pkg/top.py",
+        "../outside.py",
+        "/etc/passwd",
+        "C:/Windows/win.ini",
+    ],
+    ids=["missing", "glob-no-match", "other-tier", "not-a-test", "climbs-out", "absolute", "drive"],
+)
+def test_an_entry_that_matches_no_unit_test_is_reported_not_dropped(heavy_tree, entry):
+    _write(heavy_tree, {"tests/integration/test_slow.py": "def test_slow():\n    pass\n"})
+    files, unmatched = resolve_heavy(heavy_tree, [_TEST_BIG, entry])
+    assert files == {_TEST_BIG}
+    assert unmatched == (entry,)
+    (problem,) = heavy_problems(heavy_tree, [_TEST_BIG, entry])
+    assert f'"{entry}"' in problem
+    assert "holds nothing back" in problem
+
+
+def test_an_empty_heavy_list_reports_nothing(heavy_tree):
+    assert resolve_heavy(heavy_tree, []) == (frozenset(), ())
+    assert heavy_problems(heavy_tree, []) == []

@@ -650,3 +650,74 @@ def test_the_failing_files_come_from_the_short_summary_once_each_as_posix_paths(
         "1 passed, 3 failed\n"
     )
     assert testing._failing_files(output) == ["tests/unit/test_a.py", "tests/unit/test_b.py", "tests/unit/test_c.py"]
+
+
+def _write_heavy_tree(root: Path, heavy: str) -> None:
+    """Two tests that import `pkg.alpha`, one declared heavy."""
+    (root / "repo-tasks.toml").write_text(f"[test]\nheavy = {heavy}\n", encoding="utf-8")
+    (root / "tests/unit/test_slow.py").write_text("from pkg import alpha\n", encoding="utf-8")
+
+
+def test_related_skips_a_heavy_test_the_change_only_imports(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    c = _related_ctx(_ALPHA_CHANGED)
+    testing.related.body(c, dry_run=True)
+    assert capsys.readouterr().out == "pytest tests/unit/test_alpha.py\n"
+
+
+def test_related_names_the_skipped_heavy_tests_in_the_summary(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    testing.related.body(_related_ctx(answers))
+    assert "; 1 heavy skipped (--all-heavy runs them)" in capsys.readouterr().out
+
+
+def test_related_all_heavy_runs_them_anyway(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py tests/unit/test_slow.py")
+    c = _related_ctx(answers)
+    testing.related.body(c, all_heavy=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py tests/unit/test_slow.py"]
+
+
+def test_related_without_a_heavy_list_runs_every_reached_test(related_tree):
+    (related_tree / "tests/unit/test_slow.py").write_text("from pkg import alpha\n", encoding="utf-8")
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py tests/unit/test_slow.py")
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py tests/unit/test_slow.py"]
+
+
+def test_related_warns_on_every_run_about_an_entry_that_matches_nothing(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py", "tests/unit/test_gone.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    testing.related.body(_related_ctx(answers))
+    out = capsys.readouterr().out
+    assert '[test.related] warning: `[test] heavy` entry "tests/unit/test_gone.py" in repo-tasks.toml matches no' in out
+    assert 'test_slow.py" in repo-tasks.toml matches' not in out
+
+
+def test_related_stops_on_a_malformed_heavy_list_naming_the_key(related_tree):
+    (related_tree / "repo-tasks.toml").write_text('[test]\nheavy = "tests/unit/test_slow.py"\n', encoding="utf-8")
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_related_ctx(_ALPHA_CHANGED))
+    assert exc_info.value.code == 1
+    assert "[test] heavy must be a list" in str(exc_info.value)
+
+
+def test_verify_runs_the_heavy_tests_the_selection_skipped(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    rest = "pytest -rfE tests/unit/test_beta.py tests/unit/test_docs.py tests/unit/test_slow.py"
+    answers[rest] = Result(stdout="3 passed\n")
+    c = _related_ctx(answers)
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c)[-1].endswith("tests/unit/test_slow.py")
+
+
+def test_a_fallback_runs_the_heavy_tests_because_it_runs_what_unit_runs(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    base = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="uv.lock\n")}
+    c = _related_ctx(_with_pytest(base, ""))
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest"]

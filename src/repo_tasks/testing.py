@@ -26,8 +26,18 @@ from invoke import Context, Exit, task
 
 from .configs import require_tool
 from .nextsteps import next_steps
-from .projects import locked_dev_packages
-from .related import Selection, explain_lines, find_misses, outside_selection, select, select_everything, summary_line
+from .projects import heavy_tests, locked_dev_packages
+from .related import (
+    Selection,
+    explain_lines,
+    find_misses,
+    heavy_problems,
+    outside_selection,
+    resolve_heavy,
+    select,
+    select_everything,
+    summary_line,
+)
 from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
@@ -291,12 +301,25 @@ def _verify(c: Context, root: Path, selection: Selection) -> None:
     raise Exit(code=exited)
 
 
+def _declared_heavy(root: Path) -> frozenset[str]:
+    """The heavy-list files `repo-tasks.toml` declares, with a warning printed for every entry that
+    names no unit-tier test. A malformed list stops the task with the file and key named."""
+    try:
+        declared = heavy_tests(root)
+    except ValueError as error:
+        raise Exit(f"[test.related] {error}", code=1) from error
+    for problem in heavy_problems(root, declared):
+        print(f"[test.related] warning: {problem}")
+    return resolve_heavy(root, declared)[0]
+
+
 @task(
     help={
         "base": "Branch to measure the change against (merge base); default: origin/HEAD, main, master, an upstream",
         "staged": "Only what is staged: the index against HEAD, as a commit is about to contain",
         "explain": "Print each changed file, the tests it selects and why, then what nothing maps to",
         "dry-run": "Print the pytest command and run nothing",
+        "all-heavy": "Also run the heavy tests (repo-tasks.toml [test] heavy) the change only reaches by import",
         "verify": "After the selection passes, run the rest of the unit tier and name any test outside the selection "
         "that fails, with the changed file that should have selected it",
     }
@@ -308,6 +331,7 @@ def related(
     explain: bool = False,
     dry_run: bool = False,
     verify: bool = False,
+    all_heavy: bool = False,
 ):
     """Run the unit tests this change makes relevant, instead of all of them.
 
@@ -319,6 +343,11 @@ def related(
     `contributing/related-tests.md`. Runs with the same xdist rule as `test.unit`, and an empty
     selection is a pass like pytest's own exit 5.
 
+    Tests listed in `repo-tasks.toml`'s `[test] heavy` run only when they are the change's own area
+    (they changed, are named for a changed file, or mention one), not for an import alone;
+    `--all-heavy` runs them anyway, and the full gate and `--verify` always do. An entry that
+    matches no unit-tier file is printed as a warning on every run, never dropped silently.
+
     `--verify` is how the selection is checked against reality: it runs the selection, and when that
     passes, the rest of the unit tier as well. A test outside the selection that fails is a **miss**,
     printed with the changed file that should have selected it, and the task exits with the failing
@@ -328,7 +357,12 @@ def related(
     A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
     changes = _read_changes(c, base, staged)
     root = Path.cwd()
-    selection = select_everything(root, changes.unreadable) if changes.unreadable else select(root, changes.files)
+    heavy = _declared_heavy(root)
+    selection = (
+        select_everything(root, changes.unreadable)
+        if changes.unreadable
+        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy)
+    )
     commands = _related_args(selection)
     if explain:
         lines = explain_lines(selection)

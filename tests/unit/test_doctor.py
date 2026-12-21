@@ -268,6 +268,46 @@ def test_javascript_roots_without_node_fail(tmp_cwd, monkeypatch, capsys):
     assert "node and npx are not on PATH" in out
 
 
+def _heavy_repo(tmp_cwd: Path, heavy: str) -> None:
+    (tmp_cwd / "repo-tasks.toml").write_text(f"[test]\nheavy = {heavy}\n", encoding="utf-8")
+    (tmp_cwd / "tests" / "unit").mkdir(parents=True)
+    (tmp_cwd / "tests" / "unit" / "test_big.py").write_text("def test_big():\n    pass\n", encoding="utf-8")
+
+
+def test_a_heavy_entry_that_names_a_test_is_fine(tmp_cwd, capsys):
+    _heavy_repo(tmp_cwd, '["tests/unit/test_big.py"]')
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "heavy tests: 1 entry in repo-tasks.toml, each naming a unit-tier test" in out
+
+
+def test_a_heavy_entry_that_matches_nothing_is_a_warning_naming_it_and_the_fix(tmp_cwd, capsys):
+    _heavy_repo(tmp_cwd, '["tests/unit/test_big.py", "tests/unit/test_gone.py"]')
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert 'warn `[test] heavy` entry "tests/unit/test_gone.py"' in out
+    assert "fix or remove that entry in repo-tasks.toml" in out
+
+
+def test_a_malformed_heavy_list_fails_the_run(tmp_cwd, capsys):
+    (tmp_cwd / "repo-tasks.toml").write_text('[test]\nheavy = "tests/unit/test_big.py"\n', encoding="utf-8")
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "FAIL repo-tasks.toml: [test] heavy must be a list" in out
+
+
+def test_no_heavy_list_says_nothing(tmp_cwd, capsys):
+    out, _ = _run(_context(), capsys)
+
+    assert "heavy" not in out
+
+
 def test_doctor_is_published_unnested_beside_configure():
     from repo_tasks import ns  # noqa: PLC0415  (the root collection is built by importing the package)
 

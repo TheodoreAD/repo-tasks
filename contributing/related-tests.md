@@ -145,16 +145,49 @@ in a separate checkout, and a failure that exists there is not a miss.]
 module only a string load links to a test, a change to it, and the run that names the miss, because
 only a real pytest says whether the summary lines `--verify` reads are the ones it prints.
 
+## The heavy list: `[test] heavy` in `repo-tasks.toml`
+
+```toml
+[test]
+heavy = ["tests/unit/test_flight.py", "tests/unit/slow/*.py"]
+```
+
+Paths or globs relative to the repo root (`**` crosses directories), **none by default**. A repo
+that declares nothing skips nothing, so the feature changes no consumer until it asks. Find the
+candidates with `pytest --durations`, not by guessing.
+
+- **What it changes**: a heavy test that the change reaches _only by import_ is left out of the
+  selection and listed under `skipped heavy:` with its reason, in `--explain` under the file that
+  reached it, and as `; N heavy skipped (--all-heavy runs them)` in the one-line summary. Heavy
+  tests import widely, so an import alone would run them for nearly every change, which is the cost
+  the list exists to avoid.
+- **What still runs it**: the test changed, or is named for a changed file (even if it also imports
+  it), or its text mentions one (the file's own area); `--all-heavy`; `--verify`, since it runs
+  everything the selection left out; a fallback, which runs what `test.unit` runs; and
+  `quality.check`/`precommit`, which never read the key. The list narrows the inner loop and nothing
+  else, so the full gate is still the net under it.
+- **A mistyped entry is reported, never dropped.** An entry that names no unit-tier test file (a
+  typo, a moved file, a path into the integration tier, a path that climbs out of the repo) holds
+  nothing back while reading as if it did. `test.related` prints `[test.related] warning:`[test]
+  heavy`entry "..." in repo-tasks.toml matches no test file in the
+  unit tier` on every run, and
+  `inv doctor` prints the same line as a warning. A value that is not a list of non-empty strings
+  stops `test.related` with the file and key named, and fails doctor.
+- **Not by marker.** A marker (`@pytest.mark.heavy`) is only known after collection, and this
+  selector never imports a test. A repo that marks them can list the same files here.
+
+[DECISION: **the unit is the file, as in the design this came from.** Pytest-level selection by test
+id would need a collection run to learn the ids, which is the cost being avoided. A single slow test
+in a file of fast ones is a reason to split the file, which the testing skill says anyway.]
+
 ## Deliberately not in this slice
 
-- **A heavy list**: files that run only when they are the change's own area, with their recorded
-  seconds. A repo with none skips nothing, which is the safe direction.
 - **A capacity ledger**: a machine-wide limit on concurrent heavy runs, for a box shared by several
   sessions. State would live under `$XDG_STATE_HOME`, not a temp directory.
 - **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
   glob mapped to tests), no inert globs (so a docs-only change in a repo whose tests never name the
-  file runs everything), and no per-repo depth. They arrive with that directory; the selector reads
-  no configuration of its own until then.
+  file runs everything), and no per-repo depth. They arrive with that directory; the only
+  configuration the selector reads today is the heavy list, from `repo-tasks.toml`.
 - **Docker tiers and a smoke subset**: the integration tier needs a daemon and is out of the unit
   gate by design (see [`test-tiers.md`](test-tiers.md)).
 
