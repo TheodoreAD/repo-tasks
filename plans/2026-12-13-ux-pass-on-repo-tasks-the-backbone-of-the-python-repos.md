@@ -306,6 +306,19 @@ Not probed: `[tool.ruff] extend` inside `pyproject.toml`, and any behaviour on L
 
 ## Progress
 
+**2026-12-21, merged on `main`, unpushed, not yet released:** step 3 (the mode is derived from
+`pyproject.toml`; `inv doctor`), the failure line and message fixes (steps 1 and 2 in part), related
+tests slice 1 (`test.related`, `quality.related`, `contributing/related-tests.md`), and step 4 for
+four tools (`.repo-tasks/` bases for ruff, dprint, Biome and pyrefly, `configs.migrate`, doctor asks
+each tool what it loaded; `contributing/config-layering.md`). The gate passes on the merged tree
+(1,153 tests). Two departures from the plan above, both deliberate: **pyrefly gets no stub from
+`pull`**, because having a `pyrefly.toml` is what switches the type step off basedpyright
+(`typecheck.adopt` writes it); and Biome is one `biome.json` per declared JavaScript root. **Left:**
+the pytest/zizmor/editorconfig merge from `repo-tasks.toml`, report mode defaults and `inv -l`
+grouping (steps 5-7), related tests `--verify`, heavy list and ledger, and the consumer sweep.
+**Known, not ours:** `test_ensure_deps_output_is_dprint_clean` fails on Windows at the commit before
+this work too (it writes a CRLF `pyproject.toml`).
+
 - 2026-12-21: the user chose to build the new shape with `herdr-tsukimori` as the greenfield pilot,
   and to do the whole pass in the order above before that repo is created ("it's a great moment to
   try out a new repo tasks shape"). Decisions on modes and overrides are above. The JavaScript gate
