@@ -8,8 +8,10 @@ Modelled on `mise doctor`, the only one of seven task runners read for this that
 (see `plans/2026-12-13-ux-pass-on-repo-tasks-the-backbone-of-the-python-repos.md`): it says what is in
 use and prints the fix beside each warning.
 
-Read-only, offline and fast, so it is safe to run anywhere and to run first. The one subprocess is
-`uv lock --check`, which the gate already runs offline."""
+Read-only, offline and fast, so it is safe to run anywhere and to run first. The subprocesses are
+`uv lock --check`, which the gate already runs offline, and each layered tool's own report of the
+settings it resolved (`layering_probes.py`), which is how a base that exists and is not read is told
+from one that is."""
 
 import shutil
 import tomllib
@@ -23,6 +25,8 @@ from invoke import Context, Exit, task
 import repo_tasks
 
 from .configs import drift_summary
+from .layering import GITIGNORE_FIX, REPO_TASKS_DIR, gitignore_hides_repo_tasks
+from .layering_probes import layering_probes
 from .nextsteps import next_steps
 from .projects import javascript_roots, mode, python_floor
 from .runner import FailureNoteLocal, ReportingLocal, enabled
@@ -126,6 +130,7 @@ def _drift_findings() -> list[Finding]:
                 "inv configs.diff, then inv configs.pull",
             )
         )
+    findings.extend(Finding("warn", str(inactive), "inv configs.migrate") for inactive in drift.inactive_layering)
     if drift.missing_deps:
         findings.append(
             Finding(
@@ -135,6 +140,15 @@ def _drift_findings() -> list[Finding]:
             )
         )
     return findings or [Finding("ok", "shipped configs and the dev group are current")]
+
+
+def _layering_findings(c: Context) -> list[Finding]:
+    """Whether each layered tool loads its base, from the tool's own report (`layering_probes.py`),
+    and whether git would hide the folder the bases sit in."""
+    findings = [Finding(probe.level, probe.what, probe.fix) for probe in layering_probes(c, shutil.which)]
+    if Path(REPO_TASKS_DIR).is_dir() and gitignore_hides_repo_tasks(c):
+        findings.append(Finding("warn", f".gitignore hides new files in {REPO_TASKS_DIR}/", GITIGNORE_FIX))
+    return findings
 
 
 def _javascript_findings() -> list[Finding]:
@@ -162,11 +176,12 @@ def doctor(c: Context):
         if lock is not None:
             findings.append(lock)
         findings.extend(_drift_findings())
+    findings.extend(_layering_findings(c))
     findings.extend(_javascript_findings())
     marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
     for finding in findings:
         print(f"[doctor] {marks[finding.level]} {finding.what}")
-    fixes = [finding.fix for finding in findings if finding.fix]
+    fixes = list(dict.fromkeys(finding.fix for finding in findings if finding.fix))
     if fixes:
         next_steps(*fixes)
     if any(finding.level == "fail" for finding in findings):
