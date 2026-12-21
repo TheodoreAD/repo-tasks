@@ -26,7 +26,7 @@ from .docs import build as docs_build
 from .docs import generate as docs_generate
 from .docs import generate_check as docs_generate_check
 from .docs import link_check
-from .javascript import js_apply, js_check
+from .javascript import js_apply, js_check, lock_check, run_tests
 from .nextsteps import next_steps
 from .projects import tracked_files
 from .runner import verdict
@@ -268,6 +268,11 @@ _STATIC_CHECKS = (
     workflow_check,
     dockerfile_check,
     js_check,
+    # The JavaScript unit tier is here and not beside `unit` below: `related` swaps the Python tier
+    # for a selection, and nothing selects JavaScript tests (the whole tier measured 4.6 s on the
+    # first consumer), so it runs in full in both gates.
+    run_tests,
+    lock_check,
     link_check,
     docs_generate_check,
     deps_check,

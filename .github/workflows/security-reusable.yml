@@ -9,6 +9,14 @@ name: Security (reusable)
 # Enterprise, which is why this file is here and not somewhere more obvious.
 on:
   workflow_call:
+    inputs:
+      javascript-roots:
+        description: >-
+          Space-separated folders holding a package.json and package-lock.json to audit with npm
+          (the roots a repo lists under [javascript] in repo-tasks.toml). Empty runs no JavaScript job.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -33,3 +41,25 @@ jobs:
       # repo-tasks — where the command form works for any uv project. The cost is that the command
       # is written in two places; test_deps.py asserts they agree.
       - run: uv audit --locked
+
+  # The JavaScript half, only for a repo that names roots. `npm ci --ignore-scripts` installs the
+  # locked tree without running any package's install script, because `npm audit signatures` verifies
+  # the installed tree and a script is the thing an audit should not be executing. The roots arrive
+  # through `env`, never interpolated into the script: an input is text from the caller.
+  javascript:
+    if: inputs.javascript-roots != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ROOTS: ${{ inputs.javascript-roots }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: |
+          for root in $ROOTS; do
+            (cd "$root" && npm ci --ignore-scripts --no-fund --no-audit && npm audit --package-lock-only && npm audit signatures)
+          done

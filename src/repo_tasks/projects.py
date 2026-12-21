@@ -211,6 +211,48 @@ def javascript_roots(root: Path = _CWD) -> list[str]:
     return [str(entry) for entry in cast(list[object], javascript.get("roots", []))]
 
 
+def _javascript_list(key: str, root: Path) -> list[str]:
+    """One list-of-strings key of `repo-tasks.toml`'s `[javascript]` table, empty when absent.
+
+    A malformed value raises naming the file and the key, as `heavy_tests` does: a string where a
+    list was meant would otherwise be iterated letter by letter into entries that match nothing,
+    and a test step whose directories match nothing passes."""
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    javascript = cast(dict[str, object], data.get("javascript", {}))
+    entries = javascript.get(key, [])
+    names = cast(list[object], entries) if isinstance(entries, list) else []
+    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
+        raise ValueError(f"{_REPO_TASKS_TOML}: [javascript] {key} must be a list of non-empty paths ({entries!r})")
+    return [str(entry) for entry in names]
+
+
+def javascript_test_dirs(root: Path = _CWD) -> list[str]:
+    """Directories holding the fast tier of JavaScript tests — `[javascript] test-dirs`, relative to
+    the repo root, empty when undeclared. **Declared and named on the command line, never found**:
+    a bare `node --test` also runs `test/` folders and `test-*.js` helpers as tests, so the tier is
+    exactly the directories listed. Tests are the `*.test.js` files beneath each."""
+    return _javascript_list("test-dirs", root)
+
+
+def javascript_integration_dirs(root: Path = _CWD) -> list[str]:
+    """Directories holding the slow tier — `[javascript] integration-dirs`: tests that start a
+    process, open a port or run a real program. Not in the gate; `javascript.test --tier integration`."""
+    return _javascript_list("integration-dirs", root)
+
+
+def javascript_test_imports(root: Path = _CWD) -> list[str]:
+    """Modules Node preloads before every test file (`--import`) — `[javascript] test-import`. The
+    place for a fake home directory, so no test can write into the real one."""
+    return _javascript_list("test-import", root)
+
+
+def javascript_versioned(root: Path = _CWD) -> list[str]:
+    """JavaScript roots whose `package.json` and `package-lock.json` carry the repo's version —
+    `[javascript] versioned`, a subset of `roots`. `version.bump` moves them with `pyproject.toml`
+    and `uv.lock`, so one logical version has one commit and one tag."""
+    return _javascript_list("versioned", root)
+
+
 def heavy_tests(root: Path = _CWD) -> list[str]:
     """Unit-test files this repo declares expensive — `repo-tasks.toml`'s `[test] heavy`, paths or
     globs relative to the repo root, empty when the file or the key is absent.
