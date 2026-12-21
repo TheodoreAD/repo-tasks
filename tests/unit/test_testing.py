@@ -12,6 +12,7 @@ import pytest
 from invoke import Exit, MockContext, Result
 
 from repo_tasks import quality, testing
+from repo_tasks.ledger import Ledger, Machine
 
 
 @pytest.fixture
@@ -721,3 +722,109 @@ def test_a_fallback_runs_the_heavy_tests_because_it_runs_what_unit_runs(related_
     c = _related_ctx(_with_pytest(base, ""))
     testing.related.body(c)
     assert _pytest_commands(c) == ["pytest"]
+
+
+# -- the capacity ledger, when a machine has asked for it ---------------------------------------
+
+_XDIST_LOCK = (
+    '[[package]]\nname = "x"\nsource = { virtual = "." }\n'
+    '[package.dev-dependencies]\ndev = [{ name = "pytest-xdist" }]\n[[package]]\nname = "pytest-xdist"\n'
+)
+
+
+@pytest.fixture
+def shared_ledger(tmp_cwd, monkeypatch) -> Ledger:
+    """The ledger every gate-sized run reaches, on a directory of its own and a machine of ten cores
+    (a budget of eight workers), switched on the way a machine switches it on: in the environment."""
+    monkeypatch.setattr(testing, "require_tool", lambda tool: None)
+    monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    shared = Ledger(tmp_cwd / "ledger-dir", machine=Machine(cores=10, memory=64 << 30), env={})
+    monkeypatch.setattr(testing, "default_ledger", lambda: shared)
+    (tmp_cwd / "uv.lock").write_text(_XDIST_LOCK, encoding="utf-8")
+    return shared
+
+
+@pytest.mark.parametrize(
+    ("args", "workers", "expected"),
+    [
+        ("-n auto --dist worksteal", 4, "-n 4 --dist worksteal"),
+        ("-n 8 --dist worksteal", 3, "-n 3 --dist worksteal"),
+        ("-n 2", 6, "-n 2"),  # never more than it asked for
+        ("-n auto", 1, "-n 0"),  # one worker is the controller itself
+        ("tests/unit/test_a.py", 4, "tests/unit/test_a.py"),  # serial stays serial
+    ],
+)
+def test_a_grant_replaces_the_worker_count_and_never_raises_it(args, workers, expected, tmp_path):
+    from repo_tasks.ledger import Grant  # noqa: PLC0415
+
+    assert testing._clamped(args, Grant(tmp_path / "slot-0.json", workers)) == expected
+
+
+def test_without_a_grant_the_arguments_are_untouched():
+    assert testing._clamped("-n auto --dist worksteal", None) == "-n auto --dist worksteal"
+
+
+def test_unit_takes_a_slot_and_starts_what_it_was_granted(c, shared_ledger):
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n 4 --dist worksteal"  # the per-run cap, half the budget
+    assert shared_ledger.holders() == []  # released after the run
+
+
+def test_unit_starts_fewer_workers_when_others_hold_the_budget_and_says_so(c, shared_ledger, capsys):
+    # Another session's slot, held by a process that is alive (this one), with two workers left.
+    other = Ledger(shared_ledger.directory, machine=Machine(cores=10, memory=64 << 30), env={})
+    other.acquire("someone else", 6)
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n 2 --dist worksteal"
+    assert "[ledger] test.unit: 2 of the 4 workers it wanted, the rest are in use" in capsys.readouterr().out
+
+
+def test_a_serial_unit_run_still_counts_as_one_worker_and_changes_nothing(c, shared_ledger):
+    (shared_ledger.directory.parent / "uv.lock").write_text("", encoding="utf-8")
+    seen: list[list[int]] = []
+    original = c.run
+
+    def watch(command: str, **kwargs):
+        seen.append(shared_ledger.claimed())
+        return original(command, **kwargs)
+
+    c.run = watch
+    testing.unit.body(c)
+    assert seen == [[1]]
+
+
+def test_a_ledger_that_cannot_be_written_never_fails_the_run(c, shared_ledger, capsys):
+    shared_ledger.directory.write_text("a file where the directory should be", encoding="utf-8")
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n auto --dist worksteal"
+    assert "[ledger] unavailable" in capsys.readouterr().out
+
+
+def test_nothing_is_written_to_the_ledger_unless_the_machine_asked_for_it(c, shared_ledger, monkeypatch):
+    monkeypatch.delenv("REPO_TASKS_LEDGER")
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n auto --dist worksteal"
+    assert not shared_ledger.directory.exists()
+
+
+def test_related_and_its_verify_run_hold_one_slot_for_both_halves(related_tree, shared_ledger, monkeypatch):
+    seen: list[list[int]] = []
+    answers = _with_pytest(_ALPHA_CHANGED, "-n 4 --dist worksteal tests/unit/test_alpha.py")
+    answers["pytest -n 4 --dist worksteal -rfE tests/unit/test_beta.py tests/unit/test_docs.py"] = Result(stdout="")
+    inner = _related_ctx(answers)
+    real_run = inner.run
+
+    def run(command: str, **kwargs):
+        if command.startswith("pytest"):
+            seen.append(shared_ledger.claimed())
+        return real_run(command, **kwargs)
+
+    inner.run = run  # type: ignore[method-assign]
+    testing.related.body(inner, verify=True)
+    assert seen == [[4], [4]]
+    assert shared_ledger.holders() == []
+
+
+def test_a_dry_run_takes_no_slot(related_tree, shared_ledger):
+    testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True)
+    assert not shared_ledger.directory.exists()

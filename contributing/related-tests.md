@@ -180,10 +180,51 @@ candidates with `pytest --durations`, not by guessing.
 id would need a collection run to learn the ids, which is the cost being avoided. A single slow test
 in a file of fast ones is a reason to split the file, which the testing skill says anyway.]
 
+## The capacity ledger: several sessions, one machine
+
+`src/repo_tasks/ledger.py` keeps a shared record of how many test workers the runs on a machine may
+use at once, so ten agents do not each start `-n auto` at the same moment and starve the box (the
+game repo measured a one-minute suite taking ten when several started together). It is the game
+repo's heavy-run limiter, cut down: slots and a grant, no more.
+
+**Opt-in, by the environment**: `REPO_TASKS_LEDGER=1` in the shell profile that every session
+inherits. Off, `test.unit` and `test.related` start their workers exactly as before and write
+nothing. [DECISION: off by default. The documented behaviour of `test.unit` is to start its workers
+at once, and a departure from a tool's default is opt-in even when the user asked for the feature
+(the standing rule, and the same one that made xdist itself opt-in). A key in `repo-tasks.toml`
+would be the wrong place regardless: the question is about this machine, not this repo.]
+
+- **Where**: `$XDG_STATE_HOME/repo-tasks/ledger`, else `~/.local/state/repo-tasks/ledger`, on every
+  OS including Windows, never `%APPDATA%` or a temp directory. `REPO_TASKS_LEDGER_DIR` overrides it.
+  `inv doctor` prints the budget and who holds what, once the ledger is on.
+- **The budget comes from the OS**: 80% of the logical cores or of the physical memory at 1 GiB a
+  worker, whichever is fewer. `REPO_TASKS_LEDGER_CAPACITY`, or a number in the `capacity` file of
+  the directory, overrides it. A run asks for what its xdist flag says, or half the budget for
+  `-n auto` (`REPO_TASKS_MAX_WORKERS`), takes what is left, and waits while under a quarter of its
+  wish is free. The grant replaces the `-n` value, never raising it, and one worker is `-n 0`.
+- **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
+  granted; waiters queue first come, first served. A holder whose process is gone, one older than
+  six hours (a reused pid), and a file never finished being written are reaped by the next run to
+  look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
+  children racing for two slots get exactly two, and a killed holder's slot is taken over.
+- **Advisory, and never a reason for a gate to fail.** A run that waits past
+  `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
+  read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
+  source repo exited 3 on a timeout, which suits a game with an agent to tell; a family gate that
+  fails for waiting fails for a reason that is not about the code.
+- **Tested without sleeping and without the home**: the directory, clock, liveness probe, machine
+  facts and environment are parameters (`Ledger(...)`), so the unit tier steps a clock and reads
+  nothing real. The unit tier's `isolated_home` fixture used to set only `HOME`, which `Path.home()`
+  ignores on Windows (it reads `USERPROFILE`); it sets both now, and clears `XDG_*` and the ledger's
+  switches, so a test cannot reach the developer's real state directory.
+
+Deliberately not ported from the game repo: the labelled `FIRST` priority for the merging session (a
+policy of that repo's workflow, and the label here would be a guess), lowering the process priority
+(it would stay lowered for every later step of a gate that holds a slot only around pytest), and the
+`BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base.
+
 ## Deliberately not in this slice
 
-- **A capacity ledger**: a machine-wide limit on concurrent heavy runs, for a box shared by several
-  sessions. State would live under `$XDG_STATE_HOME`, not a temp directory.
 - **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
   glob mapped to tests), no inert globs (so a docs-only change in a repo whose tests never name the
   file runs everything), and no per-repo depth. They arrive with that directory; the only

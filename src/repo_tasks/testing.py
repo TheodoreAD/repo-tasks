@@ -17,14 +17,17 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 """
 
 import ast
+import contextlib
 import re
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from invoke import Context, Exit, task
 
 from .configs import require_tool
+from .ledger import Grant, default_ledger, hold
+from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, locked_dev_packages
 from .related import (
@@ -139,6 +142,51 @@ def _xdist_args() -> str:
     return "-n auto --dist worksteal" if "pytest-xdist" in locked_dev_packages() else ""
 
 
+# The worker count in an xdist argument string, which is what a ledger grant replaces.
+_WORKERS_FLAG = re.compile(r"-n (auto|\d+)")
+
+
+def _wished_workers(args: str) -> int | None:
+    """How many workers these pytest arguments would start: the number after `-n`, None for `auto`
+    (the ledger then offers its per-run cap), and 1 where there is no `-n` and the run is serial."""
+    found = _WORKERS_FLAG.search(args)
+    if found is None:
+        return 1
+    return None if found.group(1) == "auto" else int(found.group(1))
+
+
+def _clamped(args: str, grant: Grant | None) -> str:
+    """The arguments with `-n` set to what the ledger granted, never more than they asked for. One
+    worker is `-n 0`, which runs in the controller and skips starting a process to hold one test.
+    Unchanged without a grant: no ledger, a nested run, or a ledger that could not be used."""
+    if grant is None or _WORKERS_FLAG.search(args) is None:
+        return args
+
+    def pick(found: re.Match[str]) -> str:
+        asked = None if found.group(1) == "auto" else int(found.group(1))
+        workers = grant.workers if asked is None else min(asked, grant.workers)
+        return f"-n {workers if workers > 1 else 0}"
+
+    return _WORKERS_FLAG.sub(pick, args, count=1)
+
+
+@contextlib.contextmanager
+def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
+    """Hold a slot in the machine-wide capacity ledger for a test run, when this machine has opted in
+    (`REPO_TASKS_LEDGER`; see `ledger.py`). Yields the grant, or None, which `_clamped` leaves alone.
+    Says so only when it grants fewer workers than the run wanted, since that is the one thing the
+    person watching it would otherwise take for a slow machine."""
+    if not ledger_enabled():
+        yield None
+        return
+    wished, shared = _wished_workers(args), default_ledger()
+    with hold(label, ledger=shared, want=wished) as grant:
+        wanted = wished or shared.worker_cap()
+        if grant is not None and grant.workers < wanted:
+            print(f"[ledger] {label}: {grant.workers} of the {wanted} workers it wanted, the rest are in use")
+        yield grant
+
+
 @task
 def unit(c: Context):
     """Run the unit tier — no Docker, no network, nothing outside tmp_path. The one test task in
@@ -149,7 +197,9 @@ def unit(c: Context):
     for it (opt-in, decided 2026-11-29). This tier alone: the others share a cluster, a registry or
     a daemon. `worksteal` because `loadfile` puts one large file on one worker. For a single test,
     or serial output, run `pytest` directly."""
-    _pytest(c, _xdist_args())
+    args = _xdist_args()
+    with _ledger_slot("test.unit", args) as grant:
+        _pytest(c, _clamped(args, grant))
 
 
 def _git(c: Context, args: str) -> str | None:
@@ -249,7 +299,7 @@ def _failing_files(output: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def _verify(c: Context, root: Path, selection: Selection) -> None:
+def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -> None:
     """Run the tests the selection left out, after the selection itself passed, and say which of
     them fail and which changed file should have selected each. A selector that selects too little
     is a silent pass, and this is the one way to see it: the miss is printed here, where the full
@@ -273,7 +323,7 @@ def _verify(c: Context, root: Path, selection: Selection) -> None:
     for args in _batched_args(rest, "-rfE"):
         # `hide=False` is the marker that keeps the run streaming under report mode, and the output
         # is still captured on the result, which is where the failing files are read from.
-        result = c.run(f"pytest {args}", echo=True, warn=True, hide=False)
+        result = c.run(f"pytest {_clamped(args, grant)}", echo=True, warn=True, hide=False)
         failed.extend(_failing_files(result.stdout))
         if not result.ok and result.exited != _NO_TESTS_COLLECTED:
             exited = exited or result.exited
@@ -377,10 +427,11 @@ def related(
             for args in _batched_args(outside_selection(root, selection), "-rfE"):
                 print(f"pytest {args}")
         return
-    for args in commands:
-        _pytest(c, args)
-    if verify:
-        _verify(c, root, selection)
+    with _ledger_slot("test.related", _xdist_args()) as grant:
+        for args in commands:
+            _pytest(c, _clamped(args, grant))
+        if verify:
+            _verify(c, root, selection, grant)
 
 
 @task

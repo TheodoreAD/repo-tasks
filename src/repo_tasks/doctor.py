@@ -27,6 +27,8 @@ import repo_tasks
 from .configs import drift_summary
 from .layering import GITIGNORE_FIX, REPO_TASKS_DIR, gitignore_hides_repo_tasks
 from .layering_probes import layering_probes
+from .ledger import default_ledger
+from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, javascript_roots, mode, python_floor
 from .related import heavy_problems
@@ -183,6 +185,23 @@ def _heavy_findings() -> list[Finding]:
     return [Finding("ok", f"heavy tests: {len(declared)} {entries} in repo-tasks.toml, each naming a unit-tier test")]
 
 
+def _ledger_findings() -> list[Finding]:
+    """What the capacity ledger holds, once this machine has switched it on, and nothing before:
+    a feature that is off has no state to report. Read-only: it never creates the directory."""
+    if not ledger_enabled():
+        return []
+    shared = default_ledger()
+    holders = shared.holders()
+    who = "".join(f"; {holder.get('label')} (pid {holder.get('pid')})" for holder in holders)
+    return [
+        Finding(
+            "ok",
+            f"capacity ledger on: {sum(shared.claimed())} of {shared.capacity()} workers spent, "
+            f"{len(holders)} holding{who} ({shared.directory})",
+        )
+    ]
+
+
 @task
 def doctor(c: Context):
     """Check this checkout is set up for repo-tasks, one line per question, with a fix beside each
@@ -197,6 +216,7 @@ def doctor(c: Context):
     findings.extend(_layering_findings(c))
     findings.extend(_javascript_findings())
     findings.extend(_heavy_findings())
+    findings.extend(_ledger_findings())
     marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
     for finding in findings:
         print(f"[doctor] {marks[finding.level]} {finding.what}")
