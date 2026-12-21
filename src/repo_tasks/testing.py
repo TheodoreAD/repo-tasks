@@ -29,7 +29,7 @@ from .configs import require_tool
 from .ledger import Grant, default_ledger, hold
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
-from .projects import heavy_tests, locked_dev_packages
+from .projects import heavy_tests, locked_dev_packages, trunk_branch
 from .related import (
     Selection,
     explain_lines,
@@ -210,11 +210,18 @@ def _git(c: Context, args: str) -> str | None:
 
 
 def _detect_base(c: Context) -> str | None:
-    """The branch a change is measured against: where `origin/HEAD` points, else the first of
-    `_BASE_CANDIDATES` that exists, else this branch's upstream. None when the checkout has none of
+    """The branch a change is measured against: where `origin/HEAD` points, else the repo's declared
+    trunk (`repo-tasks.toml`'s `[branches] trunk`, `main` when it declares none) local then remote,
+    else the first of `_BASE_CANDIDATES` that exists, else this branch's upstream. None when the checkout has none of
     them, which `related` answers with the whole tier rather than a guess."""
     origin_head = _git(c, "symbolic-ref --quiet --short refs/remotes/origin/HEAD")
-    for ref in ([origin_head] if origin_head else []) + list(_BASE_CANDIDATES):
+    trunk = trunk_branch()
+    # The declared trunk goes right after origin/HEAD, local then remote, so a repo that names its
+    # trunk gets exactly that branch whatever else is called `main` or `master` beside it. Without a
+    # declaration `trunk_branch` answers `main`, which leads the list anyway: nothing changes.
+    candidates = [origin_head] if origin_head else []
+    candidates += [trunk, f"origin/{trunk}", *_BASE_CANDIDATES]
+    for ref in dict.fromkeys(candidates):
         if _git(c, f"rev-parse --verify --quiet {ref}"):
             return ref
     return _git(c, 'rev-parse --abbrev-ref --symbolic-full-name "@{upstream}"')

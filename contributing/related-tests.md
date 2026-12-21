@@ -22,9 +22,11 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
 ## What it does
 
 - **Input**: the branch against its merge base with a base (`--base`, else detected: `origin/HEAD`,
-  `main`, `master`, `origin/main`, `origin/master`, the branch's upstream — never `main` assumed),
-  plus the working tree and untracked files; or `--staged`, the index against HEAD. Read through git
-  with `--no-renames`, so a rename arrives as an old path that is gone and a new one.
+  the trunk the repo declares in `repo-tasks.toml` (`[branches] trunk`, the one `trunkflow` and
+  `gitflow` read), then `main`, `master`, `origin/main`, `origin/master`, the branch's upstream —
+  never `main` assumed), plus the working tree and untracked files; or `--staged`, the index against
+  HEAD. Read through git with `--no-renames`, so a rename arrives as an old path that is gone and a
+  new one.
 - **Mapping**, each recorded with its reason: the test file itself changed; the transitive import
   closure over `src/` and `tests/`, read with `ast` and never imported, at any depth; the
   `test_<stem>.py` name (`__init__.py` to `test_init.py`, the convention `test.untested-modules`
@@ -221,7 +223,8 @@ would be the wrong place regardless: the question is about this machine, not thi
 Deliberately not ported from the game repo: the labelled `FIRST` priority for the merging session (a
 policy of that repo's workflow, and the label here would be a guess), lowering the process priority
 (it would stay lowered for every later step of a gate that holds a slot only around pytest), and the
-`BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base.
+`BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base,
+which now reads the declared trunk first.
 
 ## Deliberately not in this slice
 

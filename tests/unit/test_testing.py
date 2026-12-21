@@ -828,3 +828,53 @@ def test_related_and_its_verify_run_hold_one_slot_for_both_halves(related_tree, 
 def test_a_dry_run_takes_no_slot(related_tree, shared_ledger):
     testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True)
     assert not shared_ledger.directory.exists()
+
+
+def _declare_trunk(root: Path, name: str) -> None:
+    (root / "repo-tasks.toml").write_text(f'[branches]\ntrunk = "{name}"\n', encoding="utf-8")
+
+
+def _refs(*present: str) -> dict[str, Result]:
+    """`rev-parse --verify` answers for the refs a base detection may ask about when the repo has
+    declared a trunk of its own: those named exist, the rest do not."""
+    every = ("stable", "origin/stable", "main", "master", "origin/main", "origin/master")
+    return {
+        f"{_GIT}rev-parse --verify --quiet {ref}": Result(stdout="deadbeef\n") if ref in present else Result(exited=1)
+        for ref in every
+    }
+
+
+def _asked(c: MockContext) -> list[str]:
+    return [call.args[0] for call in c.run.call_args_list]
+
+
+def test_related_measures_against_the_declared_trunk_before_any_guessed_name(related_tree):
+    _declare_trunk(related_tree, "stable")
+    changed = _changed("stable", tracked="src/pkg/beta.py\n")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("stable", "main"), **changed})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD stable" in _asked(c)
+    assert f"{_GIT}merge-base HEAD main" not in _asked(c)
+
+
+def test_a_declared_trunk_that_only_exists_on_the_remote_is_found_there(related_tree):
+    _declare_trunk(related_tree, "stable")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("origin/stable"), **_changed("origin/stable")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD origin/stable" in _asked(c)
+
+
+def test_origin_head_still_beats_a_declared_trunk(related_tree):
+    _declare_trunk(related_tree, "stable")
+    head = {f"{_GIT}symbolic-ref --quiet --short refs/remotes/origin/HEAD": Result(stdout="origin/trunk\n")}
+    refs = {f"{_GIT}rev-parse --verify --quiet origin/trunk": Result(stdout="deadbeef\n")}
+    c = _related_ctx({**_INSIDE, **head, **refs, **_changed("origin/trunk")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD origin/trunk" in _asked(c)
+
+
+def test_a_declared_trunk_that_does_not_exist_falls_through_to_the_guessed_names(related_tree):
+    _declare_trunk(related_tree, "stable")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("master"), **_changed("master")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD master" in _asked(c)
