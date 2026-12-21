@@ -5,6 +5,7 @@ namespace is the one described.
 Namespaces here are synthetic, with tasks that lack a docstring and tasks whose first sentence is
 long, because the shipped ones were fixed and a list that only ever sees tidy input cannot fail."""
 
+import inspect
 import io
 import json
 import re
@@ -20,6 +21,9 @@ from repo_tasks.requirements import NETWORK, requires
 # Longer than any sentence in the shipped docstrings after the 2026-12-21 audit (the longest is 177).
 # A ceiling and not a target: the list wraps what it is given, so this guards the reading cost.
 _LONGEST_SENTENCE = 180
+# The longest first paragraph left after the same audit is 363 characters; a paragraph is the unit
+# `inv help --topic <task>` shows, which is five or six lines at 80 columns.
+_LONGEST_PARAGRAPH = 400
 
 _LONG = (
     "Rebuild the thing against the interpreter this project declares in its configuration file, "
@@ -187,6 +191,26 @@ def test_every_shipped_task_has_a_docstring_and_a_first_sentence_short_enough_to
 
     assert missing == []
     assert long == {}
+
+
+def test_every_shipped_first_paragraph_is_short_enough_to_be_the_whole_of_a_tasks_help():
+    """What `inv help --topic <task>` prints is the first paragraph, so a paragraph that is a page
+    of history (`quality.check`'s was 5 lines, `gitflow.support-start`'s 593 characters) makes the
+    short form the long one."""
+    long = {
+        name: len(paragraphs[0])
+        for name in repo_tasks.ns.task_names
+        if (paragraphs := tasklist.doc_paragraphs(inspect.getdoc(repo_tasks.ns[name])))
+        and len(paragraphs[0]) > _LONGEST_PARAGRAPH
+    }
+
+    assert long == {}
+
+
+def test_a_docstring_is_split_into_one_line_paragraphs():
+    assert tasklist.doc_paragraphs("One\n    two.\n\n    Three.") == ["One two.", "Three."]
+    assert tasklist.doc_paragraphs(None) == []
+    assert tasklist.doc_paragraphs("  \n ") == []
 
 
 def test_every_shipped_area_has_a_description():

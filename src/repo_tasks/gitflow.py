@@ -413,12 +413,13 @@ def hotfix_finalize(c: Context):
 @task
 def support_start(c: Context, version: str, base: str):
     """Branch support/<version> off <base> (a commit on main — a tag, SHA, or old release branch),
-    for maintaining an old release line in parallel with ongoing development. Matches nvie's own
-    git-flow tool's scope for this exactly (its README: "For support branches, the <base> arg must
-    be a commit on master") — start only, no finish/merge-back task, because there isn't one: a
-    support branch is a long-lived, permanently diverging line, not a short-lived branch that
-    reconverges with develop/main. Branch creation itself is always local, same as
-    release_start/hotfix_start — nothing to protect yet."""
+    for maintaining an old release line in parallel with ongoing development.
+
+    Matches nvie's own git-flow tool's scope for this exactly (its README: "For support branches,
+    the <base> arg must be a commit on master") — start only, no finish/merge-back task, because
+    there isn't one: a support branch is a long-lived, permanently diverging line, not a
+    short-lived branch that reconverges with develop/main. Branch creation itself is always local,
+    same as release_start/hotfix_start — nothing to protect yet."""
     c.run(f"git checkout -b support/{version} {base}", echo=True)
     next_steps(
         f"support/{version} created — protect it exactly like main: it ships to prod just the same.",

@@ -78,6 +78,15 @@ class Area:
     entries: tuple[Entry, ...]
 
 
+def doc_paragraphs(doc: str | None) -> list[str]:
+    """A docstring's paragraphs, each on one line. The first is what `inv help --topic <task>` shows
+    and the rest is `inv --help <task>`'s: `contributing/task-module-conventions.md`, "A docstring is
+    read in three places"."""
+    if not doc or not doc.strip():
+        return []
+    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", doc.strip())]
+
+
 def first_sentence(doc: str | None) -> str:
     """The first complete sentence of a docstring, on one line; `PLACEHOLDER` when there is none.
 
@@ -258,7 +267,7 @@ def render_task(root: Collection, name: str, width: int, style: bool = False) ->
     docstring that is the first paragraph; the rest is `inv --help <name>`'s."""
     found = root[name]
     doc = _doc_of(found) or ""
-    paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", doc.strip())] if doc.strip() else []
+    paragraphs = doc_paragraphs(doc)
     lines = [_heading(f"inv {name}", style), ""]
     if paragraphs:
         lines += _wrapped(paragraphs[0], width)

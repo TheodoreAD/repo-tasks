@@ -279,10 +279,13 @@ _CHECKS = (*_STATIC_CHECKS, unit)
 
 @task(pre=[*_CHECKS])
 def check(c: Context):
-    """CI-style gate: every check, no changes written. Shell formatting is checked here as well
-    as linted — python has always had both `format_check` and a formatter in the gate, and shell
-    without the check half meant drift was only ever surfaced by `fix` mutating the file (a
-    written script that shfmt disagreed with oscillated in `git status` for weeks, unseen by CI).
+    """CI-style gate: every check, no changes written. Safe on a read-only checkout and to run
+    twice; `precommit` is the one that also fixes.
+
+    Shell formatting is checked here as well as linted — python has always had both `format_check`
+    and a formatter in the gate, and shell without the check half meant drift was only ever
+    surfaced by `fix` mutating the file (a written script that shfmt disagreed with oscillated in
+    `git status` for weeks, unseen by CI).
 
     Lock drift (`deps.check`) is gated here for the same reason: CI covered it only by accident,
     through `bootstrap.sh`'s `uv sync --locked`, so a pyproject.toml edit without a re-lock passed
@@ -333,7 +336,8 @@ def precommit(c: Context):
 
 @task(pre=[*_STATIC_CHECKS, related_tests])
 def related(c: Context):
-    """Run the gate with its test step narrowed to what the change can affect.
+    """Run the gate with its test step narrowed to what the change can affect. The one to run while
+    working; `precommit` is the full gate before a commit.
 
     Every step of `check`, with `test.unit` swapped for `test.related`, not added to it, so the
     unit tier is paid once. The inner-loop gate, for the commit that touches two files in a repo
