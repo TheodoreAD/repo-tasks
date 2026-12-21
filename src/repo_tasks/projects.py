@@ -211,6 +211,30 @@ def javascript_roots(root: Path = _CWD) -> list[str]:
     return [str(entry) for entry in cast(list[object], javascript.get("roots", []))]
 
 
+def heavy_tests(root: Path = _CWD) -> list[str]:
+    """Unit-test files this repo declares expensive — `repo-tasks.toml`'s `[test] heavy`, paths or
+    globs relative to the repo root, empty when the file or the key is absent.
+
+    **Declared, and none by default**, which is the safe direction: a repo with no list skips
+    nothing, so `test.related` selects exactly what it would without the feature. A listed test is
+    left out of a related selection that only reaches it by import (heavy tests import widely, so
+    that alone would run them for every change) and runs when it is the change's own area, in
+    `test.related --verify`, with `--all-heavy`, and in the full gate, which never reads this key.
+    Find the candidates with `pytest --durations`, not by guessing.
+
+    A malformed value raises naming the file and the key, as `_field` does for the entries above: it
+    is hand-authored, and a string where a list was meant would otherwise be iterated letter by
+    letter into entries that match nothing. An entry that is well-formed and matches no file is not
+    this reader's to judge — `related.resolve_heavy` says so, and `inv doctor` prints it."""
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    test = cast(dict[str, object], data.get("test", {}))
+    entries = test.get("heavy", [])
+    names = cast(list[object], entries) if isinstance(entries, list) else []
+    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
+        raise ValueError(f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs ({entries!r})")
+    return [str(entry) for entry in cast(list[object], entries)]
+
+
 def security_caller_declined(root: Path = _CWD) -> str | None:
     """Why this repo calls no shared security workflow on purpose — `repo-tasks.toml`'s
     `[security] caller = false` and its `reason` — or None where it has not declined one.

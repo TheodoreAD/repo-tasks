@@ -1,0 +1,82 @@
+"""The capacity ledger between real processes.
+
+The unit tier steps a fake clock and a fake liveness probe, which is the right way to test the rules
+and cannot say two things: that `O_EXCL` really lets exactly as many processes take a slot as there
+are slots when they all try at once, and that a holder which really died is seen as dead by the
+platform's own probe (on Windows a different code path from POSIX, and the one where `os.kill(pid, 0)`
+would have terminated the process). Needs neither Docker nor a network; the children are this
+interpreter, started and stopped by the test.
+"""
+
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from repo_tasks.ledger import Ledger, Machine
+
+_ENV_CAPACITY = "REPO_TASKS_LEDGER_CAPACITY"
+
+# A process that tries once, says whether it got a slot, and keeps it until it is stopped.
+_CHILD = textwrap.dedent(
+    """
+    import sys, time
+    from pathlib import Path
+    from repo_tasks.ledger import Ledger
+
+    ledger = Ledger(Path(sys.argv[1]))
+    grant = ledger.acquire("child", 1)
+    print("granted" if grant else "refused", flush=True)
+    time.sleep(60)
+    """
+)
+
+
+def _start(directory: Path, capacity: int) -> subprocess.Popen[str]:
+    env = {**os.environ, _ENV_CAPACITY: str(capacity)}
+    return subprocess.Popen(
+        [sys.executable, "-c", _CHILD, str(directory)],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+
+
+def _answer(child: subprocess.Popen[str]) -> str:
+    assert child.stdout is not None
+    return child.stdout.readline().strip()
+
+
+def test_processes_that_all_try_at_once_take_exactly_as_many_slots_as_there_are(tmp_path):
+    directory = tmp_path / "ledger"
+    children = [_start(directory, capacity=2) for _ in range(6)]
+    try:
+        answers = [_answer(child) for child in children]
+    finally:
+        for child in children:
+            child.kill()
+            child.wait()
+    assert sorted(answers).count("granted") == 2
+    assert sorted(answers).count("refused") == 4
+
+
+@pytest.fixture
+def parent(tmp_path, monkeypatch) -> Ledger:
+    monkeypatch.setenv(_ENV_CAPACITY, "1")
+    return Ledger(tmp_path / "ledger", machine=Machine(cores=2, memory=None))
+
+
+def test_a_holder_that_was_killed_is_seen_as_dead_and_its_slot_is_taken_over(tmp_path, parent):
+    child = _start(tmp_path / "ledger", capacity=1)
+    try:
+        assert _answer(child) == "granted"
+        assert parent.acquire("parent", 1) is None  # the one slot is really held
+    finally:
+        child.kill()
+        child.wait()
+    grant = parent.acquire("parent", 1)
+    assert grant is not None
+    assert grant.workers == 1

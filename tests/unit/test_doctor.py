@@ -13,6 +13,7 @@ from repo_tasks import doctor, projects
 from repo_tasks.configs import Drift
 from repo_tasks.layering import Inactive
 from repo_tasks.layering_probes import Probe
+from repo_tasks.ledger import Ledger, Machine
 from repo_tasks.runner import FailureNoteLocal, ReportingLocal
 
 _CLEAN = Drift(config_files=[], missing_deps=[], unconstrained_deps=[], skipped_self=None)
@@ -266,6 +267,64 @@ def test_javascript_roots_without_node_fail(tmp_cwd, monkeypatch, capsys):
 
     assert code == 1
     assert "node and npx are not on PATH" in out
+
+
+def _heavy_repo(tmp_cwd: Path, heavy: str) -> None:
+    (tmp_cwd / "repo-tasks.toml").write_text(f"[test]\nheavy = {heavy}\n", encoding="utf-8")
+    (tmp_cwd / "tests" / "unit").mkdir(parents=True)
+    (tmp_cwd / "tests" / "unit" / "test_big.py").write_text("def test_big():\n    pass\n", encoding="utf-8")
+
+
+def test_a_heavy_entry_that_names_a_test_is_fine(tmp_cwd, capsys):
+    _heavy_repo(tmp_cwd, '["tests/unit/test_big.py"]')
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "heavy tests: 1 entry in repo-tasks.toml, each naming a unit-tier test" in out
+
+
+def test_a_heavy_entry_that_matches_nothing_is_a_warning_naming_it_and_the_fix(tmp_cwd, capsys):
+    _heavy_repo(tmp_cwd, '["tests/unit/test_big.py", "tests/unit/test_gone.py"]')
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert 'warn `[test] heavy` entry "tests/unit/test_gone.py"' in out
+    assert "fix or remove that entry in repo-tasks.toml" in out
+
+
+def test_a_malformed_heavy_list_fails_the_run(tmp_cwd, capsys):
+    (tmp_cwd / "repo-tasks.toml").write_text('[test]\nheavy = "tests/unit/test_big.py"\n', encoding="utf-8")
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 1
+    assert "FAIL repo-tasks.toml: [test] heavy must be a list" in out
+
+
+def test_no_heavy_list_says_nothing(tmp_cwd, capsys):
+    out, _ = _run(_context(), capsys)
+
+    assert "heavy" not in out
+
+
+def test_the_ledger_is_silent_until_a_machine_switches_it_on(tmp_cwd, capsys):
+    out, _ = _run(_context(), capsys)
+
+    assert "ledger" not in out
+
+
+def test_a_machine_with_the_ledger_on_sees_the_budget_and_who_holds_it(tmp_cwd, monkeypatch, capsys):
+    shared = Ledger(tmp_cwd / "state", machine=Machine(cores=10, memory=None), env={})
+    monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    monkeypatch.setattr(doctor, "default_ledger", lambda: shared)
+    shared.acquire("test.unit", 3)
+
+    out, code = _run(_context(), capsys)
+
+    assert code == 0
+    assert "capacity ledger on: 3 of 8 workers spent, 1 holding; test.unit (pid " in out
 
 
 def test_doctor_is_published_unnested_beside_configure():

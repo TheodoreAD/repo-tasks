@@ -6,6 +6,7 @@ result (a particular `Result`, or a dict of command → result) builds its own `
 instead; that is the intended split, not an oversight. See contributing/test-tiers.md.
 """
 
+import os
 import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -51,9 +52,22 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     per run (~400 measured). It stays because any task reaching `Path.home()` would do the same. Autouse rather
     than opt-in for the same reason `tmp_cwd` exists: the tier's "nothing outside tmp_path"
     contract should be impossible to forget, not something each test remembers. The tier never
-    shells out, so patching `os.environ` is enough — no library holds its own env snapshot here."""
+    shells out, so patching `os.environ` is enough — no library holds its own env snapshot here.
+
+    `USERPROFILE` as well as `HOME`: on Windows `Path.home()` reads `USERPROFILE` and never `HOME`,
+    so a fixture that set only the second left the real home in reach there, which `ledger.py`'s
+    state directory would have written into. The XDG base directories are removed for the same
+    reason, since `$XDG_STATE_HOME` set on the developer's machine would send a path outside the fake
+    home, and the ledger's own switches are removed so a machine that has opted in does not change
+    what a test sees."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name in os.environ:
+        if name.startswith(("REPO_TASKS_LEDGER", "REPO_TASKS_MAX_WORKERS")):
+            monkeypatch.delenv(name)
     return home
 
 

@@ -17,14 +17,30 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 """
 
 import ast
+import contextlib
+import re
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from invoke import Context, Exit, task
 
 from .configs import require_tool
-from .projects import locked_dev_packages
-from .related import Selection, explain_lines, select, select_everything, summary_line
+from .ledger import Grant, default_ledger, hold
+from .ledger import enabled as ledger_enabled
+from .nextsteps import next_steps
+from .projects import heavy_tests, locked_dev_packages, trunk_branch
+from .related import (
+    Selection,
+    explain_lines,
+    find_misses,
+    heavy_problems,
+    outside_selection,
+    resolve_heavy,
+    select,
+    select_everything,
+    summary_line,
+)
 from .requirements import DOCKER, requires
 
 _INTEGRATION_DIR = Path("tests/integration")
@@ -53,6 +69,10 @@ _BATCH_LIMIT = 6000
 # Refs tried, in this order, as the branch a change is measured against, after whatever origin/HEAD
 # names. `main` is not assumed: a repo on `master`, or one whose trunk is only on the remote, works.
 _BASE_CANDIDATES = ("main", "master", "origin/main", "origin/master")
+
+# A line of pytest's short test summary (`-rfE`): the status word, then the node id, whose path runs
+# up to `::` or the space before ` - reason`.
+_SUMMARY_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+)", re.MULTILINE)
 
 
 def _has_code(module: Path) -> bool:
@@ -122,6 +142,51 @@ def _xdist_args() -> str:
     return "-n auto --dist worksteal" if "pytest-xdist" in locked_dev_packages() else ""
 
 
+# The worker count in an xdist argument string, which is what a ledger grant replaces.
+_WORKERS_FLAG = re.compile(r"-n (auto|\d+)")
+
+
+def _wished_workers(args: str) -> int | None:
+    """How many workers these pytest arguments would start: the number after `-n`, None for `auto`
+    (the ledger then offers its per-run cap), and 1 where there is no `-n` and the run is serial."""
+    found = _WORKERS_FLAG.search(args)
+    if found is None:
+        return 1
+    return None if found.group(1) == "auto" else int(found.group(1))
+
+
+def _clamped(args: str, grant: Grant | None) -> str:
+    """The arguments with `-n` set to what the ledger granted, never more than they asked for. One
+    worker is `-n 0`, which runs in the controller and skips starting a process to hold one test.
+    Unchanged without a grant: no ledger, a nested run, or a ledger that could not be used."""
+    if grant is None or _WORKERS_FLAG.search(args) is None:
+        return args
+
+    def pick(found: re.Match[str]) -> str:
+        asked = None if found.group(1) == "auto" else int(found.group(1))
+        workers = grant.workers if asked is None else min(asked, grant.workers)
+        return f"-n {workers if workers > 1 else 0}"
+
+    return _WORKERS_FLAG.sub(pick, args, count=1)
+
+
+@contextlib.contextmanager
+def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
+    """Hold a slot in the machine-wide capacity ledger for a test run, when this machine has opted in
+    (`REPO_TASKS_LEDGER`; see `ledger.py`). Yields the grant, or None, which `_clamped` leaves alone.
+    Says so only when it grants fewer workers than the run wanted, since that is the one thing the
+    person watching it would otherwise take for a slow machine."""
+    if not ledger_enabled():
+        yield None
+        return
+    wished, shared = _wished_workers(args), default_ledger()
+    with hold(label, ledger=shared, want=wished) as grant:
+        wanted = wished or shared.worker_cap()
+        if grant is not None and grant.workers < wanted:
+            print(f"[ledger] {label}: {grant.workers} of the {wanted} workers it wanted, the rest are in use")
+        yield grant
+
+
 @task
 def unit(c: Context):
     """Run the unit tier — no Docker, no network, nothing outside tmp_path. The one test task in
@@ -132,7 +197,9 @@ def unit(c: Context):
     for it (opt-in, decided 2026-11-29). This tier alone: the others share a cluster, a registry or
     a daemon. `worksteal` because `loadfile` puts one large file on one worker. For a single test,
     or serial output, run `pytest` directly."""
-    _pytest(c, _xdist_args())
+    args = _xdist_args()
+    with _ledger_slot("test.unit", args) as grant:
+        _pytest(c, _clamped(args, grant))
 
 
 def _git(c: Context, args: str) -> str | None:
@@ -143,11 +210,18 @@ def _git(c: Context, args: str) -> str | None:
 
 
 def _detect_base(c: Context) -> str | None:
-    """The branch a change is measured against: where `origin/HEAD` points, else the first of
-    `_BASE_CANDIDATES` that exists, else this branch's upstream. None when the checkout has none of
+    """The branch a change is measured against: where `origin/HEAD` points, else the repo's declared
+    trunk (`repo-tasks.toml`'s `[branches] trunk`, `main` when it declares none) local then remote,
+    else the first of `_BASE_CANDIDATES` that exists, else this branch's upstream. None when the checkout has none of
     them, which `related` answers with the whole tier rather than a guess."""
     origin_head = _git(c, "symbolic-ref --quiet --short refs/remotes/origin/HEAD")
-    for ref in ([origin_head] if origin_head else []) + list(_BASE_CANDIDATES):
+    trunk = trunk_branch()
+    # The declared trunk goes right after origin/HEAD, local then remote, so a repo that names its
+    # trunk gets exactly that branch whatever else is called `main` or `master` beside it. Without a
+    # declaration `trunk_branch` answers `main`, which leads the list anyway: nothing changes.
+    candidates = [origin_head] if origin_head else []
+    candidates += [trunk, f"origin/{trunk}", *_BASE_CANDIDATES]
+    for ref in dict.fromkeys(candidates):
         if _git(c, f"rev-parse --verify --quiet {ref}"):
             return ref
     return _git(c, 'rev-parse --abbrev-ref --symbolic-full-name "@{upstream}"')
@@ -199,23 +273,101 @@ def _quote(path: str) -> str:
     return f'"{path}"' if " " in path else path
 
 
-def _related_args(selection: Selection) -> list[str]:
-    """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
-    runs, flags and all, so a fallback and a plain `test.unit` are the same command. A long list is
-    split across commands rather than handed to a shell that would truncate it."""
-    xdist = _xdist_args()
-    if selection.everything:
-        return [xdist]
+def _batched_args(tests: Sequence[str], flags: str = "") -> list[str]:
+    """The pytest arguments for these test files, one string per command: the xdist rule, any
+    `flags`, then the files. A long list is split across commands rather than handed to a shell that
+    would truncate it."""
+    lead = " ".join(part for part in (_xdist_args(), flags) if part)
     batches: list[list[str]] = []
     size = 0
-    for test in selection.tests:
+    for test in tests:
         quoted = _quote(test)
         if not batches or size + len(quoted) + 1 > _BATCH_LIMIT:
             batches.append([])
             size = 0
         batches[-1].append(quoted)
         size += len(quoted) + 1
-    return [" ".join(part for part in (xdist, *batch) if part) for batch in batches]
+    return [" ".join(part for part in (lead, *batch) if part) for batch in batches]
+
+
+def _related_args(selection: Selection) -> list[str]:
+    """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
+    runs, flags and all, so a fallback and a plain `test.unit` are the same command."""
+    if selection.everything:
+        return [_xdist_args()]
+    return _batched_args(selection.tests)
+
+
+def _failing_files(output: str) -> list[str]:
+    """The test files pytest's short summary names as failed or errored (`FAILED path::test - why`,
+    `ERROR path - why`), once each, as posix paths. `-rfE` is what makes the summary say so, and it
+    is a line format pytest documents, so reading it needs no plugin."""
+    found = (match.group(1).replace("\\", "/") for match in _SUMMARY_LINE.finditer(output))
+    return list(dict.fromkeys(found))
+
+
+def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -> None:
+    """Run the tests the selection left out, after the selection itself passed, and say which of
+    them fail and which changed file should have selected each. A selector that selects too little
+    is a silent pass, and this is the one way to see it: the miss is printed here, where the full
+    gate would only have gone red later without saying what the selection got wrong.
+
+    A miss exits with the failing run's own exit code (1 for a test), because the full gate fails on
+    the same test: a miss is a failure that the selection hid, not a warning about a green run.
+    Whether the test was already red before this change is not something a single run can tell, and
+    the next steps say how to check."""
+    if selection.everything:
+        print("[test.related] verify: the selection is the whole tier, so nothing lies outside it to check")
+        return
+    rest = outside_selection(root, selection)
+    if not rest:
+        print("[test.related] verify: the selection is every test file, so nothing lies outside it to check")
+        return
+    print(f"[test.related] verify: running the {len(rest)} test files outside the selection")
+    require_tool("pytest")
+    failed: list[str] = []
+    exited = 0
+    for args in _batched_args(rest, "-rfE"):
+        # `hide=False` is the marker that keeps the run streaming under report mode, and the output
+        # is still captured on the result, which is where the failing files are read from.
+        result = c.run(f"pytest {_clamped(args, grant)}", echo=True, warn=True, hide=False)
+        failed.extend(_failing_files(result.stdout))
+        if not result.ok and result.exited != _NO_TESTS_COLLECTED:
+            exited = exited or result.exited
+    if not exited:
+        print(f"[test.related] verify: ok — the {len(rest)} test files outside the selection pass")
+        return
+    misses = find_misses(root, selection, failed)
+    if not misses:
+        print(
+            f"[test.related] verify: the run outside the selection failed (exit {exited}), "
+            "and no failing test file could be read from its output"
+        )
+        raise Exit(code=exited)
+    print(f"[test.related] verify: MISS — {len(misses)} test file(s) outside the selection fail:")
+    for miss in misses:
+        print(f"  {miss.test}")
+        print(f"    should have been selected by: {', '.join(miss.suspects) or '(nothing changed)'}")
+        print(f"    because {miss.basis}")
+    next_steps(
+        "run the failing test on the base branch, in a separate checkout: red there means it was already "
+        "broken, not a miss",
+        "otherwise make the link visible to the selector by importing the module in that test; "
+        "`inv quality.check` is the full gate that catches what is left",
+    )
+    raise Exit(code=exited)
+
+
+def _declared_heavy(root: Path) -> frozenset[str]:
+    """The heavy-list files `repo-tasks.toml` declares, with a warning printed for every entry that
+    names no unit-tier test. A malformed list stops the task with the file and key named."""
+    try:
+        declared = heavy_tests(root)
+    except ValueError as error:
+        raise Exit(f"[test.related] {error}", code=1) from error
+    for problem in heavy_problems(root, declared):
+        print(f"[test.related] warning: {problem}")
+    return resolve_heavy(root, declared)[0]
 
 
 @task(
@@ -224,9 +376,20 @@ def _related_args(selection: Selection) -> list[str]:
         "staged": "Only what is staged: the index against HEAD, as a commit is about to contain",
         "explain": "Print each changed file, the tests it selects and why, then what nothing maps to",
         "dry-run": "Print the pytest command and run nothing",
+        "all-heavy": "Also run the heavy tests (repo-tasks.toml [test] heavy) the change only reaches by import",
+        "verify": "After the selection passes, run the rest of the unit tier and name any test outside the selection "
+        "that fails, with the changed file that should have selected it",
     }
 )
-def related(c: Context, base: str | None = None, staged: bool = False, explain: bool = False, dry_run: bool = False):
+def related(
+    c: Context,
+    base: str | None = None,
+    staged: bool = False,
+    explain: bool = False,
+    dry_run: bool = False,
+    verify: bool = False,
+    all_heavy: bool = False,
+):
     """Run the unit tests this change makes relevant, instead of all of them.
 
     Reads the change through git — the branch against its merge base, plus the working tree and
@@ -237,10 +400,26 @@ def related(c: Context, base: str | None = None, staged: bool = False, explain: 
     `contributing/related-tests.md`. Runs with the same xdist rule as `test.unit`, and an empty
     selection is a pass like pytest's own exit 5.
 
+    Tests listed in `repo-tasks.toml`'s `[test] heavy` run only when they are the change's own area
+    (they changed, are named for a changed file, or mention one), not for an import alone;
+    `--all-heavy` runs them anyway, and the full gate and `--verify` always do. An entry that
+    matches no unit-tier file is printed as a warning on every run, never dropped silently.
+
+    `--verify` is how the selection is checked against reality: it runs the selection, and when that
+    passes, the rest of the unit tier as well. A test outside the selection that fails is a **miss**,
+    printed with the changed file that should have selected it, and the task exits with the failing
+    run's code. Costs the full tier on top of the selection, so it is for a change worth the proof,
+    for CI, or after changing the selector itself.
+
     A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
     changes = _read_changes(c, base, staged)
     root = Path.cwd()
-    selection = select_everything(root, changes.unreadable) if changes.unreadable else select(root, changes.files)
+    heavy = _declared_heavy(root)
+    selection = (
+        select_everything(root, changes.unreadable)
+        if changes.unreadable
+        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy)
+    )
     commands = _related_args(selection)
     if explain:
         lines = explain_lines(selection)
@@ -251,9 +430,15 @@ def related(c: Context, base: str | None = None, staged: bool = False, explain: 
     if dry_run:
         for args in commands:
             print(f"pytest {args}".strip())
+        if verify and not selection.everything:
+            for args in _batched_args(outside_selection(root, selection), "-rfE"):
+                print(f"pytest {args}")
         return
-    for args in commands:
-        _pytest(c, args)
+    with _ledger_slot("test.related", _xdist_args()) as grant:
+        for args in commands:
+            _pytest(c, _clamped(args, grant))
+        if verify:
+            _verify(c, root, selection, grant)
 
 
 @task

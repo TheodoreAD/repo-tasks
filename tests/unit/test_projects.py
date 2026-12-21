@@ -363,3 +363,26 @@ def test_docs_generators_is_empty_when_the_config_declares_none(tmp_path):
     # nothing about docs, and must not be read as declaring an empty generator it then runs.
     (tmp_path / "repo-tasks.toml").write_text('[branches]\ntrunk = "master"\n', encoding="utf-8")
     assert projects.docs_generators(tmp_path) == []
+
+
+def test_heavy_tests_reads_the_declared_paths_and_globs(tmp_path):
+    (tmp_path / "repo-tasks.toml").write_text(
+        '[test]\nheavy = ["tests/unit/test_big.py", "tests/unit/slow/*.py"]\n', encoding="utf-8"
+    )
+    assert projects.heavy_tests(tmp_path) == ["tests/unit/test_big.py", "tests/unit/slow/*.py"]
+
+
+def test_heavy_tests_is_none_by_default(tmp_path):
+    # No file, no table and a file about something else all mean the same: skip nothing.
+    assert projects.heavy_tests(tmp_path) == []
+    (tmp_path / "repo-tasks.toml").write_text('[branches]\ntrunk = "master"\n', encoding="utf-8")
+    assert projects.heavy_tests(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "value", ['"tests/unit/test_big.py"', "[1]", '[""]', "{ a = 1 }"], ids=["string", "number", "empty", "table"]
+)
+def test_a_malformed_heavy_list_names_the_file_and_the_key(tmp_path, value):
+    (tmp_path / "repo-tasks.toml").write_text(f"[test]\nheavy = {value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"repo-tasks\.toml: \[test\] heavy must be a list of non-empty path globs"):
+        projects.heavy_tests(tmp_path)

@@ -22,14 +22,18 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
 ## What it does
 
 - **Input**: the branch against its merge base with a base (`--base`, else detected: `origin/HEAD`,
-  `main`, `master`, `origin/main`, `origin/master`, the branch's upstream — never `main` assumed),
-  plus the working tree and untracked files; or `--staged`, the index against HEAD. Read through git
-  with `--no-renames`, so a rename arrives as an old path that is gone and a new one.
+  the trunk the repo declares in `repo-tasks.toml` (`[branches] trunk`, the one `trunkflow` and
+  `gitflow` read), then `main`, `master`, `origin/main`, `origin/master`, the branch's upstream —
+  never `main` assumed), plus the working tree and untracked files; or `--staged`, the index against
+  HEAD. Read through git with `--no-renames`, so a rename arrives as an old path that is gone and a
+  new one.
 - **Mapping**, each recorded with its reason: the test file itself changed; the transitive import
-  closure over `src/` and `tests/`, read with `ast` and never imported, at any depth; the
-  `test_<stem>.py` name (`__init__.py` to `test_init.py`, the convention `test.untested-modules`
-  enforces). A changed file none of those reach is looked up in the tests' text by path or file
-  name, so a test that reads `README.md` or `dprint.json` is its test.
+  closure over every first-party `.py` file in the repo (`src/`, `tests/`, a `tasks/` package, a
+  root script; hidden directories, `node_modules`, virtualenvs and root build output are out), read
+  with `ast` and never imported, at any depth; the `test_<stem>.py` name (`__init__.py` to
+  `test_init.py`, the convention `test.untested-modules` enforces). A changed file none of those
+  reach is looked up in the tests' text by path or file name, so a test that reads `README.md` or
+  `dprint.json` is its test.
 - **The tier** is `tests/unit` where that exists, which is what `pytest.ini`'s `testpaths` names,
   and `tests/` otherwise. The Docker tiers are out.
 - **Running**: the xdist rule `unit` uses, one helper for both, so a selection is never serial where
@@ -38,8 +42,16 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
   `test.unit` runs.
 - **Output**: one line, `[test.related] 6 of 41 test files, for 3 changed files`, or the fallback
   and the file that caused it. `--explain` prints each changed file, the tests it selects and why,
-  then `unattributed:` and `beyond depth:`, each `none` when empty. `--dry-run` prints the command
-  only.
+  then `unattributed:`, `beyond depth:` and `outside the unit tier:`, each `none` when empty.
+  `--dry-run` prints the command only.
+- **Why, in a kind a reader can search for**: `test changed`, `direct import of <file>`,
+  `transitive import of <file> via a.py -> b.py (3 hops)`, `named for <file>`,
+  `text mention of <file>`. A test the optional depth bound cut is listed under `beyond depth:` with
+  the reason it would have been selected (`beyond depth 1: transitive import of ...`), which the
+  design this was ported from computed and never printed. A file that selects nothing says which of
+  three it is: `(every test, because it ...)` for the file that forced the fallback,
+  `(outside the
+  unit tier: not run here)`, or `(no test)` for one no rule reaches.
 
 ## The rule: unattributable means everything, never ignore
 
@@ -48,13 +60,34 @@ test was never run, and nothing says so. That is the one failure that matters he
 errs toward more tests, and a change the selector cannot place runs the whole tier and names the
 file. The cases:
 
-| file                                                         | why it cannot be attributed                       |
-| ------------------------------------------------------------ | ------------------------------------------------- |
-| `pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`         | the configuration every test runs under           |
-| any `conftest.py`                                            | fixtures any test may take, with no import to see |
-| a deleted or renamed Python file that is not a test          | what imported it can no longer be followed        |
-| a Python file under `src/` or `tests/` that does not parse   | an import graph with a hole in it proves nothing  |
-| a non-Python file (or Python outside those) no test mentions | nothing connects it to any test                   |
+| file                                                           | why it cannot be attributed                       |
+| -------------------------------------------------------------- | ------------------------------------------------- |
+| `pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`           | the configuration every test runs under           |
+| any `conftest.py`                                              | fixtures any test may take, with no import to see |
+| a deleted or renamed Python file that is not a test            | what imported it can no longer be followed        |
+| a Python file under `src/` or `tests/` that does not parse     | an import graph with a hole in it proves nothing  |
+| a non-Python file (or Python the graph skips) no test mentions | nothing connects it to any test                   |
+| `setup.py`, `setup.cfg`, `noxfile.py`                          | how the project is built and run, like the above  |
+| a Python helper in the unit tier that no test imports          | pytest may load it by name (`pytest_plugins`, -p) |
+
+[DECISION: **a change in another tier's directory is listed, not run and not a fallback.** A changed
+file under `tests/` but outside `tests/unit` (the integration tier's tests and helpers, and a
+`conftest.py` there, which pytest applies only at or below its own directory) can alter nothing the
+unit tier runs, so it selects nothing and says so under `outside the unit tier:` and in the summary
+line, rather than hiding in `unattributed` or running the whole tier. The Docker tiers have their
+own commands. A `conftest.py` at or above the tier, and one anywhere outside `tests/`, still falls
+back: placing those is what slice 1 had no way to do, and the safe answer is every test. A Python
+helper inside the tier that nothing imports does fall back, as the port design says, since pytest
+can load it by name; a `src/` module nothing imports does not, and is `unattributed`.]
+
+[DECISION: **the graph is the whole repo's Python, not `src/` and `tests/`.** Found by running the
+selector over a game repo's real commits against that repo's own selector (below): a test that
+imports a root `tasks/` module, which imports `src/`, was not selected by a change in `src/`,
+because the walk stopped at two directories. Python under any other directory now counts, a module
+nothing imports is `unattributed` like an unimported `src/` module (it used to be a fallback, as
+"not in the graph"), and a file that does not parse still means everything only under `src/` and
+`tests/`, where the project's own code is: a `.py` template with placeholders in it is unparseable
+on purpose. Only `tests/` aliases every suffix of a dotted path, since only it lands on `sys.path`.]
 
 A module a test loads by string (`importlib.import_module`) cannot be seen by an `ast` walk. It is
 not a fallback: it lands in `unattributed`, which `--explain` and the summary line print, so it is
@@ -77,28 +110,190 @@ cannot do.]
 
 ## Detecting too little
 
-- `--explain` always prints `unattributed:` and `beyond depth:`.
+- `--explain` always prints `unattributed:`, `beyond depth:` and `outside the unit tier:`.
+- `--verify` runs the rest of the tier and names each test the selection should have chosen.
 - `quality.check` and `quality.precommit` stay the full gate, which CI runs, so a selection that
   missed a test is caught there rather than not at all.
 - A unit test pins the main risk: the closure is transitive, and one test fails if it is cut to a
   single hop (`test_the_closure_is_transitive_and_not_cut_to_one_hop`).
 
+## `--verify`: proving the selection did not miss
+
+`inv test.related --verify` runs the selection, and when that passes, the rest of the unit tier
+(`pytest -rfE` over every test file the selection left out, in the same xdist mode). A test outside
+the selection that fails is a **miss**: the change broke it and nothing the selector reads said so.
+
+```text
+[test.related] verify: MISS — 1 test file(s) outside the selection fail:
+  tests/unit/test_loader.py
+    should have been selected by: src/pkg/dyn.py
+    because the test's text names pkg.dyn and no import shows it
+```
+
+[DECISION: **a miss fails, with the failing run's own exit code, and prints a next step.** Not a
+warning on a green run: the test is red, the full gate fails on it too, and the one thing `--verify`
+adds is the sentence saying which changed file the selector should have linked to it. A warning
+would let a script ignore the one run whose job is to say the selector is wrong. What one run cannot
+tell is a miss from a test that was already red, so the next step says to run it on the base branch
+in a separate checkout, and a failure that exists there is not a miss.]
+
+- **Which file is blamed**, best guess first: the changed files the failing test's text names
+  without importing them (its path, a dotted module name such as `pkg.dyn` as
+  `importlib.import_module("pkg.dyn")` spells it, or a data file's name); else the changed files
+  that selected no test at all; else every changed file, and the line says that none of the rules
+  reaches this test. A bare module stem is not searched for, since it is in everything.
+- **A failing selected test stops it.** If the selection itself fails, the run stops there with the
+  failure and the rest is not run: the selection did its job, and a miss cannot exist yet.
+- **A fallback or a full selection has nothing outside it**, and says so rather than running the
+  tier twice. `--verify --dry-run` prints both commands.
+- **No schedule is built in.** The design this came from suggested a weekly CI run or every Nth
+  local run. A run on an unchanged tree selects nothing and passes everything, so it proves nothing;
+  the value is in a change that breaks something, and `quality.check`, which CI runs, is already the
+  net for that. So `--verify` is for a change worth the proof, for the commit that changes the
+  selector, and as the oracle for a consumer's own tests of a coupling.
+- **A known class it shows**: a test that reads a Python file by path is selected only while nothing
+  else reaches that file, since the text lookup is a fallback and not a rule. When the file also has
+  a test named for it, the reader of its path is a miss until it imports the file.
+  `tests/unit/test_related.py` pins the shape.
+
+`tests/integration/test_related_integration.py` runs the real thing in a throwaway git repo: a
+module only a string load links to a test, a change to it, and the run that names the miss, because
+only a real pytest says whether the summary lines `--verify` reads are the ones it prints.
+
+## The heavy list: `[test] heavy` in `repo-tasks.toml`
+
+```toml
+[test]
+heavy = ["tests/unit/test_flight.py", "tests/unit/slow/*.py"]
+```
+
+Paths or globs relative to the repo root (`**` crosses directories), **none by default**. A repo
+that declares nothing skips nothing, so the feature changes no consumer until it asks. Find the
+candidates with `pytest --durations`, not by guessing.
+
+- **What it changes**: a heavy test that the change reaches _only by import_ is left out of the
+  selection and listed under `skipped heavy:` with its reason, in `--explain` under the file that
+  reached it, and as `; N heavy skipped (--all-heavy runs them)` in the one-line summary. Heavy
+  tests import widely, so an import alone would run them for nearly every change, which is the cost
+  the list exists to avoid.
+- **What still runs it**: the test changed, or is named for a changed file (even if it also imports
+  it), or its text mentions one (the file's own area); `--all-heavy`; `--verify`, since it runs
+  everything the selection left out; a fallback, which runs what `test.unit` runs; and
+  `quality.check`/`precommit`, which never read the key. The list narrows the inner loop and nothing
+  else, so the full gate is still the net under it.
+- **A mistyped entry is reported, never dropped.** An entry that names no unit-tier test file (a
+  typo, a moved file, a path into the integration tier, a path that climbs out of the repo) holds
+  nothing back while reading as if it did. `test.related` prints `[test.related] warning:`[test]
+  heavy`entry "..." in repo-tasks.toml matches no test file in the
+  unit tier` on every run, and
+  `inv doctor` prints the same line as a warning. A value that is not a list of non-empty strings
+  stops `test.related` with the file and key named, and fails doctor.
+- **Not by marker.** A marker (`@pytest.mark.heavy`) is only known after collection, and this
+  selector never imports a test. A repo that marks them can list the same files here.
+
+[DECISION: **the unit is the file, as in the design this came from.** Pytest-level selection by test
+id would need a collection run to learn the ids, which is the cost being avoided. A single slow test
+in a file of fast ones is a reason to split the file, which the testing skill says anyway.]
+
+## The capacity ledger: several sessions, one machine
+
+`src/repo_tasks/ledger.py` keeps a shared record of how many test workers the runs on a machine may
+use at once, so ten agents do not each start `-n auto` at the same moment and starve the box (the
+game repo measured a one-minute suite taking ten when several started together). It is the game
+repo's heavy-run limiter, cut down: slots and a grant, no more.
+
+**Opt-in, by the environment**: `REPO_TASKS_LEDGER=1` in the shell profile that every session
+inherits. Off, `test.unit` and `test.related` start their workers exactly as before and write
+nothing. [DECISION: off by default. The documented behaviour of `test.unit` is to start its workers
+at once, and a departure from a tool's default is opt-in even when the user asked for the feature
+(the standing rule, and the same one that made xdist itself opt-in). A key in `repo-tasks.toml`
+would be the wrong place regardless: the question is about this machine, not this repo.]
+
+- **Where**: `$XDG_STATE_HOME/repo-tasks/ledger`, else `~/.local/state/repo-tasks/ledger`, on every
+  OS including Windows, never `%APPDATA%` or a temp directory. `REPO_TASKS_LEDGER_DIR` overrides it.
+  `inv doctor` prints the budget and who holds what, once the ledger is on.
+- **The budget comes from the OS**: 80% of the logical cores or of the physical memory at 1 GiB a
+  worker, whichever is fewer. `REPO_TASKS_LEDGER_CAPACITY`, or a number in the `capacity` file of
+  the directory, overrides it. A run asks for what its xdist flag says, or half the budget for
+  `-n auto` (`REPO_TASKS_MAX_WORKERS`), takes what is left, and waits while under a quarter of its
+  wish is free. The grant replaces the `-n` value, never raising it, and one worker is `-n 0`.
+- **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
+  granted; waiters queue first come, first served. A holder whose process is gone, one older than
+  six hours (a reused pid), and a file never finished being written are reaped by the next run to
+  look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
+  children racing for two slots get exactly two, and a killed holder's slot is taken over.
+- **Advisory, and never a reason for a gate to fail.** A run that waits past
+  `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
+  read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
+  source repo exited 3 on a timeout, which suits a game with an agent to tell; a family gate that
+  fails for waiting fails for a reason that is not about the code.
+- **Tested without sleeping and without the home**: the directory, clock, liveness probe, machine
+  facts and environment are parameters (`Ledger(...)`), so the unit tier steps a clock and reads
+  nothing real. The unit tier's `isolated_home` fixture used to set only `HOME`, which `Path.home()`
+  ignores on Windows (it reads `USERPROFILE`); it sets both now, and clears `XDG_*` and the ledger's
+  switches, so a test cannot reach the developer's real state directory.
+
+Deliberately not ported from the game repo: the labelled `FIRST` priority for the merging session (a
+policy of that repo's workflow, and the label here would be a guess), lowering the process priority
+(it would stay lowered for every later step of a gate that holds a slot only around pytest), and the
+`BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base,
+which now reads the declared trunk first.
+
+## Measured
+
+**This repo's own suite**, 2026-12-21 on Windows, serial (no xdist here), a one-line change in each
+module, the selected files run alone against the whole tier (38 files, **26.9 s**):
+
+| change                                  | selected | seconds | at depth 1 / 2 |
+| --------------------------------------- | -------- | ------- | -------------- |
+| `src/repo_tasks/nextsteps.py`           | 36 of 38 | 20.0    | 1 / 23         |
+| `src/repo_tasks/ledger.py`              | 36 of 38 | 19.5    | 3 / 4          |
+| `src/repo_tasks/related.py`             | 36 of 38 | 19.1    |                |
+| `src/repo_tasks/projects.py`            | 36 of 38 | 19.7    | 7 / 25         |
+| `src/repo_tasks/version.py`             | 36 of 38 | 19.2    |                |
+| `src/repo_tasks/docker.py`              | 36 of 38 | 20.1    | 2 / 36         |
+| `src/repo_tasks/runner.py`              | 36 of 38 | 20.2    |                |
+| `src/repo_tasks/configs/ruff-base.toml` | 5 of 38  | 4.2     |                |
+| `README.md`                             | 3 of 38  | 6.7     |                |
+| `tests/unit/test_nextsteps.py` (a test) | 1 of 38  | 2.2     |                |
+
+Any change under `src/` selects 36 of 38, saving about a quarter of the run, which is the hub in the
+pitfall above measured: `repo_tasks/__init__.py` imports every module, so every test that imports
+the package is reached by a change to any of them. What the selector buys here is the three bottom
+rows (a test, a data file, a doc), not a source edit. The last column is what `select(depth=)` would
+select if the walk were bounded; it is not exposed as a flag, because a bound is the silent miss
+this slice exists to remove. `inv test.related --base HEAD --verify` on a one-line change to
+`nextsteps.py` ran the 36 selected files in 18.2 s and the other 2 in 7.7 s (28.8 s in all, the full
+tier plus start-up), and said `verify: ok`.
+
+**A game repo's real commits**, 274 unit test files, read-only: this selector and that repo's own,
+loaded from its file, over three commits' file lists. Nothing of the game's was run.
+
+| commit                                  | this selector                       | the game's own | both | only this | only the game's |
+| --------------------------------------- | ----------------------------------- | -------------- | ---- | --------- | --------------- |
+| a 2-file change in one rendering module | 120                                 | 86             | 55   | 65        | 31              |
+| 8 files: 3 source, 5 images             | every test (an unmentioned image)   | 86             | 86   | 188       | 0               |
+| a 19-file rendering refactor            | 125 (6 more files outside the tier) | 101            | 75   | 50        | 26              |
+
+The two columns differ in two designed places and one found one. The game bounds its walk at three
+hops and this one does not: every "only this" test in the first and third rows is reached by a four-
+or five-hop chain (65 and 50). The game also adds every unit test that imports anything in the
+changed package, and a smoke test, which are its own rules: every "only the game's" test is one of
+those (30 + 1 and 25 + 1). The found one was that the first run of this selector missed 11 more, the
+chains through the game's root `tasks/` package, which is why the graph now covers the whole repo.
+The middle row is the safe direction and the cost of having no couplings: the game's own table says
+which unit tests an image feeds, and this selector, with nothing to say so, runs them all.
+
 ## Deliberately not in this slice
 
-- **`--verify`**: run the selection and the whole tier, and fail where the full run fails and the
-  selection passed, naming the missed test and the changed file that should have reached it. The way
-  to measure the selector against reality, and the next piece.
-- **A heavy list**: files that run only when they are the change's own area, with their recorded
-  seconds. A repo with none skips nothing, which is the safe direction.
-- **A capacity ledger**: a machine-wide limit on concurrent heavy runs, for a box shared by several
-  sessions. State would live under `$XDG_STATE_HOME`, not a temp directory.
 - **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
   glob mapped to tests), no inert globs (so a docs-only change in a repo whose tests never name the
-  file runs everything), and no per-repo depth. They arrive with that directory; the selector reads
-  no configuration of its own until then.
+  file runs everything), and no per-repo depth. They arrive with that directory; the only
+  configuration the selector reads today is the heavy list, from `repo-tasks.toml`.
 - **Docker tiers and a smoke subset**: the integration tier needs a daemon and is out of the unit
   gate by design (see [`test-tiers.md`](test-tiers.md)).
 
 The selector was written from a game repo's existing implementation, not from scratch; what was left
-behind there is its project-specific coupling tables, its hardcoded `main` and its machine-wide
-ledger.
+behind there is its project-specific coupling tables and its hardcoded `main`. Its three-hop bound,
+its package-level rule and its smoke subset are choices of a 5,000-test game, and the table under
+"Measured" says where they differ from this selector.

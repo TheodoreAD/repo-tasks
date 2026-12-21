@@ -1,0 +1,362 @@
+"""Tests for repo_tasks.ledger: the shared record of how many workers runs on one machine may use.
+
+Every test builds a `Ledger` on a directory under `tmp_path` with a stepped clock, a liveness probe it
+controls and a machine it names, so nothing sleeps, nothing reads the real home and no real process is
+asked about. What only real processes can show (an `O_EXCL` race between two of them, a holder that
+really died) is `tests/integration/test_ledger_integration.py`."""
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from repo_tasks import ledger
+from repo_tasks.ledger import Grant, Ledger, Machine, hold
+
+
+class _Clock:
+    """A clock the test steps. It starts at the real time so a file's own mtime, which the OS sets,
+    is about now on it."""
+
+    def __init__(self) -> None:
+        self.now = time.time()
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _Alive:
+    """A liveness probe: every pid is alive until the test says it died."""
+
+    def __init__(self) -> None:
+        self.dead: set[int] = set()
+
+    def __call__(self, pid: int) -> bool:
+        return pid not in self.dead
+
+
+_MACHINE = Machine(cores=10, memory=64 << 30)  # a budget of 8 workers
+
+
+@pytest.fixture
+def clock() -> _Clock:
+    return _Clock()
+
+
+@pytest.fixture
+def alive() -> _Alive:
+    return _Alive()
+
+
+@pytest.fixture
+def make(tmp_path: Path, clock: _Clock, alive: _Alive):
+    """A factory of ledgers on one shared directory, one per pretend process."""
+
+    def build(pid: int, *, env: dict[str, str] | None = None, machine: Machine | None = _MACHINE) -> Ledger:
+        return Ledger(tmp_path / "ledger", clock=clock, alive=alive, machine=machine, env=env or {}, pid=pid)
+
+    return build
+
+
+# -- where it lives and how big the budget is -------------------------------------------------
+
+
+def test_the_state_directory_follows_xdg_state_home(tmp_path):
+    env = {"XDG_STATE_HOME": str(tmp_path / "state")}
+    assert ledger.state_dir(env, tmp_path / "home") == tmp_path / "state" / "repo-tasks" / "ledger"
+
+
+def test_without_xdg_state_home_it_is_under_dot_local_state_in_the_home(tmp_path):
+    assert ledger.state_dir({}, tmp_path / "home") == tmp_path / "home" / ".local" / "state" / "repo-tasks" / "ledger"
+
+
+def test_an_explicit_directory_beats_both(tmp_path):
+    env = {"REPO_TASKS_LEDGER_DIR": str(tmp_path / "here"), "XDG_STATE_HOME": str(tmp_path / "state")}
+    assert ledger.state_dir(env, tmp_path / "home") == tmp_path / "here"
+
+
+def test_the_default_ledger_reads_the_home_when_asked_and_not_before(monkeypatch, tmp_path):
+    # The fixture points HOME and USERPROFILE at a fake home and removes XDG_STATE_HOME.
+    found = ledger.default_ledger()
+    assert found.directory == Path.home() / ".local" / "state" / "repo-tasks" / "ledger"
+    assert not found.directory.exists()
+
+
+@pytest.mark.parametrize(
+    ("machine", "expected"),
+    [
+        (Machine(cores=10, memory=64 << 30), 8),  # 80% of the cores
+        (Machine(cores=64, memory=8 << 30), 6),  # memory is the lower: 80% of 8 GiB at 1 GiB a worker
+        (Machine(cores=10, memory=None), 8),  # the OS would not say: the cores decide
+        (Machine(cores=1, memory=1 << 30), 1),  # never below one
+    ],
+    ids=["cpu-bound", "memory-bound", "memory-unknown", "tiny"],
+)
+def test_the_budget_is_the_lower_of_the_cpu_and_memory_share(machine, expected):
+    assert ledger.budget(machine) == expected
+
+
+def test_capacity_prefers_the_environment_then_the_file_then_the_machine(make, tmp_path):
+    assert make(1).capacity() == 8
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / "capacity").write_text("5\n", encoding="utf-8")
+    assert make(1).capacity() == 5
+    assert make(1, env={"REPO_TASKS_LEDGER_CAPACITY": "3"}).capacity() == 3
+
+
+@pytest.mark.parametrize("junk", ["", "abc", "0", "-2"])
+def test_a_junk_capacity_is_ignored(make, tmp_path, junk):
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / "capacity").write_text(junk, encoding="utf-8")
+    assert make(1).capacity() == 8
+
+
+def test_a_run_may_ask_for_half_the_budget_unless_told_otherwise(make):
+    assert make(1).worker_cap() == 4
+    assert make(1, env={"REPO_TASKS_MAX_WORKERS": "6"}).worker_cap() == 6
+    assert make(1, env={"REPO_TASKS_MAX_WORKERS": "99"}).worker_cap() == 8
+
+
+# -- what a run is granted ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("want", "claimed", "total", "expected"),
+    [
+        (4, [], 8, 4),  # alone: what it asked for
+        (12, [], 8, 8),  # alone, asking for more than there is
+        (4, [4], 8, 4),  # room for all of it
+        (4, [6], 8, 2),  # what is left, which is at least a quarter of what it wants
+        (4, [7], 8, 1),  # exactly the floor
+        (8, [7], 8, None),  # one worker left is under a quarter of eight
+        (4, [8], 8, None),  # nothing left
+        (4, [0], 8, 4),  # a holder that never said counts as one
+    ],
+)
+def test_the_grant_is_what_is_left_and_waits_below_a_quarter_of_the_wish(want, claimed, total, expected):
+    assert ledger.grant_for(want, claimed, total) == expected
+
+
+# -- taking and releasing slots -----------------------------------------------------------------
+
+
+def test_a_lone_run_takes_what_it_asked_for_and_the_slot_is_a_file(make, tmp_path):
+    grant = make(10).acquire("test.unit", 4)
+    assert grant == Grant(tmp_path / "ledger" / "slot-0.json", 4)
+    record = json.loads(grant.path.read_text(encoding="utf-8"))
+    assert (record["pid"], record["label"], record["workers"]) == (10, "test.unit", 4)
+
+
+def test_the_next_run_takes_what_is_left_and_the_one_after_waits(make):
+    first, second, third = make(1), make(2), make(3)
+    assert first.acquire("a", 4).workers == 4
+    assert second.acquire("b", 4).workers == 4
+    assert third.acquire("c", 4) is None
+    assert third.claimed() == [4, 4]
+
+
+def test_releasing_frees_the_workers_for_the_next_run(make):
+    first, second = make(1), make(2)
+    grant = first.acquire("a", 8)
+    assert second.acquire("b", 4) is None
+    first.release(grant)
+    assert second.acquire("b", 4).workers == 4
+
+
+def test_a_second_release_is_harmless(make):
+    ledger_ = make(1)
+    grant = ledger_.acquire("a", 2)
+    ledger_.release(grant)
+    ledger_.release(grant)
+
+
+def test_a_holder_whose_process_died_is_reaped_and_does_not_block(make, alive):
+    dead, living = make(1), make(2)
+    dead.acquire("a", 8)
+    alive.dead.add(1)
+    assert living.acquire("b", 4).workers == 4
+    assert [holder["pid"] for holder in living.holders()] == [2]
+
+
+def test_a_holder_that_has_held_for_over_six_hours_is_taken_for_a_reused_pid(make, clock):
+    old, new = make(1), make(2)
+    old.acquire("a", 8)
+    clock.now += ledger.MAX_AGE + 1
+    assert new.acquire("b", 4).workers == 4
+
+
+def test_a_file_never_finished_being_written_is_reaped_after_the_grace_period(make, clock, tmp_path):
+    (tmp_path / "ledger").mkdir()
+    half = tmp_path / "ledger" / "slot-0.json"
+    half.write_text("", encoding="utf-8")
+    os.utime(half, (clock.now, clock.now))
+    # Inside the grace period it might be mid-write, so it is neither read as a holder nor removed.
+    assert make(1).holders() == []
+    make(1).reap()
+    assert half.exists()
+    clock.now += ledger.GRACE + 1
+    make(1).reap()
+    assert not half.exists()
+
+
+def test_a_corrupt_slot_does_not_stop_a_run_from_taking_another(make, clock, tmp_path):
+    (tmp_path / "ledger").mkdir()
+    bad = tmp_path / "ledger" / "slot-0.json"
+    bad.write_text("{not json", encoding="utf-8")
+    os.utime(bad, (clock.now - 60, clock.now - 60))
+    assert make(1).acquire("a", 4).path.name == "slot-0.json"
+
+
+def test_the_first_in_the_queue_is_served_first(make, clock):
+    early, late = make(1), make(2)
+    early.enqueue("a")
+    clock.now += 1
+    late.enqueue("b")
+    assert late.acquire("b", 4) is None
+    assert early.acquire("a", 4) is not None
+
+
+def test_a_waiter_that_died_does_not_hold_the_queue(make, clock, alive):
+    ghost, live = make(1), make(2)
+    ghost.enqueue("a")
+    clock.now += 1
+    live.enqueue("b")
+    alive.dead.add(1)
+    assert live.acquire("b", 4) is not None
+
+
+def test_there_are_never_more_slots_than_workers(make):
+    env = {"REPO_TASKS_LEDGER_CAPACITY": "2"}
+    runs = [make(pid, env=env) for pid in (1, 2, 3)]
+    assert runs[0].acquire("a", 1).workers == 1
+    assert runs[1].acquire("b", 1).workers == 1
+    assert runs[2].acquire("c", 1) is None
+
+
+def test_status_lists_who_holds_what_and_who_waits(make, clock):
+    first = make(1)
+    first.acquire("test.unit", 4)
+    make(2).enqueue("test.related")
+    clock.now += 30
+    lines = first.status_lines()
+    assert "capacity: 4 of 8 workers spent" in lines
+    assert "  holding: pid 1 test.unit 4 worker(s) for 30 s" in lines
+    assert "  waiting: 1" in lines
+
+
+# -- holding one around a run ---------------------------------------------------------------------
+
+
+def _hold(ledger_: Ledger, env: dict[str, str], clock: _Clock, lines: list[str], **kwargs):
+    return hold("test.unit", ledger=ledger_, sleep=clock.sleep, out=lines.append, environ=env, **kwargs)
+
+
+def test_hold_gives_the_body_its_grant_and_the_children_what_to_know(make, clock):
+    env: dict[str, str] = {}
+    lines: list[str] = []
+    with _hold(make(1), env, clock, lines, want=3) as grant:
+        assert grant is not None
+        assert grant.workers == 3
+        assert env["REPO_TASKS_LEDGER_WORKERS"] == "3"
+        assert "REPO_TASKS_LEDGER_HELD" in env
+        assert grant.path.exists()
+    assert env == {}
+    assert not grant.path.exists()
+    assert lines == []
+
+
+def test_hold_with_no_wish_asks_for_the_per_run_cap(make, clock):
+    with _hold(make(1), {}, clock, []) as grant:
+        assert grant is not None
+        assert grant.workers == 4
+
+
+def test_hold_restores_the_environment_it_found(make, clock):
+    env = {"REPO_TASKS_LEDGER_WORKERS": "9"}
+    with _hold(make(1), env, clock, [], want=2):
+        pass
+    assert env == {"REPO_TASKS_LEDGER_WORKERS": "9"}
+
+
+def test_a_run_inside_a_holder_takes_nothing_and_does_not_wait(make, clock, tmp_path):
+    env = {"REPO_TASKS_LEDGER_HELD": "123"}
+    with _hold(make(1), env, clock, []) as grant:
+        assert grant is None
+    assert not (tmp_path / "ledger").exists()
+
+
+def test_hold_releases_the_slot_when_the_body_raises(make, clock):
+    ledger_ = make(1)
+    with pytest.raises(RuntimeError, match="boom"), _hold(ledger_, {}, clock, [], want=2):
+        raise RuntimeError("boom")
+    assert ledger_.holders() == []
+    assert ledger_.waiting() == []
+
+
+def test_hold_waits_its_turn_reports_it_and_never_sleeps_for_real(make, clock):
+    blocker = make(1)
+    blocker.acquire("other", 8)
+    lines: list[str] = []
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.sleep(seconds)
+        if len(slept) == 25:  # the blocker finishes after 25 polls
+            blocker.release(Grant(blocker.directory / "slot-0.json", 8))
+
+    waiter = make(2)
+    with hold("test.unit", ledger=waiter, want=4, poll=1.0, sleep=sleep, out=lines.append, environ={}) as grant:
+        assert grant is not None
+        assert grant.workers == 4
+    assert len(slept) == 25
+    assert any("waiting for a slot (8 of 8 workers spent) [test.unit]" in line for line in lines)
+    assert len([line for line in lines if "waiting" in line]) == 2  # at 0 s and at 20 s, not every poll
+
+
+def test_a_run_that_waits_past_the_timeout_says_so_and_runs_anyway(make, clock):
+    make(1).acquire("other", 8)
+    lines: list[str] = []
+    with _hold(make(2), {}, clock, lines, want=4, timeout=60.0) as grant:
+        assert grant is None
+    assert any("no slot in 60 s; running anyway, the ledger is advisory" in line for line in lines)
+    assert make(2).waiting() == []
+
+
+def test_a_directory_that_cannot_be_written_never_fails_the_run(make, clock, tmp_path):
+    (tmp_path / "ledger").write_text("a file where the directory should be", encoding="utf-8")
+    lines: list[str] = []
+    ran = False
+    with _hold(make(1), {}, clock, lines, want=2) as grant:
+        ran = True
+        assert grant is None
+    assert ran
+    assert any(line.startswith("[ledger] unavailable (") and line.endswith("running without a slot") for line in lines)
+
+
+def test_a_timeout_in_the_environment_is_read(make, clock):
+    make(1).acquire("other", 8)
+    lines: list[str] = []
+    with _hold(make(2), {"REPO_TASKS_LEDGER_TIMEOUT": "7"}, clock, lines, want=4) as grant:
+        assert grant is None
+    assert any("no slot in 7 s" in line for line in lines)
+
+
+@pytest.mark.parametrize(("value", "expected"), [("1", True), ("true", True), ("ON", True), ("0", False), ("", False)])
+def test_the_ledger_is_off_unless_the_environment_asks_for_it(value, expected):
+    assert ledger.enabled({"REPO_TASKS_LEDGER": value}) is expected
+
+
+def test_the_ledger_is_off_by_default():
+    assert ledger.enabled({}) is False
+
+
+def test_this_process_is_alive_to_the_probe_and_a_nonsense_pid_is_not():
+    assert ledger.pid_alive(os.getpid())
+    assert not ledger.pid_alive(0)
+    assert not ledger.pid_alive(-5)

@@ -12,6 +12,7 @@ import pytest
 from invoke import Exit, MockContext, Result
 
 from repo_tasks import quality, testing
+from repo_tasks.ledger import Ledger, Machine
 
 
 @pytest.fixture
@@ -524,8 +525,8 @@ def test_related_explain_prints_each_file_with_its_tests_and_the_two_lists(relat
     (related_tree / "src/pkg/loose.py").write_text("L = 1\n", encoding="utf-8")
     testing.related.body(_related_ctx(answers), explain=True, dry_run=True)
     out = capsys.readouterr().out
-    assert "src/pkg/alpha.py\n  tests/unit/test_alpha.py  <- imports src/pkg/alpha.py" in out
-    assert "README.md\n  tests/unit/test_docs.py  <- mentions README.md" in out
+    assert "src/pkg/alpha.py\n  tests/unit/test_alpha.py  <- direct import of src/pkg/alpha.py" in out
+    assert "README.md\n  tests/unit/test_docs.py  <- text mention of README.md" in out
     assert "unattributed:\n  src/pkg/loose.py" in out
     assert "beyond depth:\n  none" in out
     assert out.rstrip().endswith("pytest tests/unit/test_alpha.py tests/unit/test_docs.py")
@@ -544,3 +545,336 @@ def test_related_splits_a_long_selection_across_commands(related_tree):
     assert all(len(args) <= 6000 for args in selection_args)
     joined = " ".join(selection_args)
     assert all(name in joined for name in names)
+
+
+_ALPHA_CHANGED = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/alpha.py\n")}
+_REST = "-rfE tests/unit/test_beta.py tests/unit/test_docs.py"
+
+
+def _verify_ctx(selected_exit: int = 0, rest: Result | None = None) -> MockContext:
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py", exited=selected_exit)
+    # `Result` is falsy when it failed, so `rest or ...` would swallow the failure under test.
+    answers[f"pytest {_REST}"] = Result(stdout="2 passed\n") if rest is None else rest
+    return _related_ctx(answers)
+
+
+def test_verify_runs_the_selection_and_then_everything_outside_it(related_tree, capsys):
+    c = _verify_ctx()
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py", f"pytest {_REST}"]
+    assert "verify: ok — the 2 test files outside the selection pass" in capsys.readouterr().out
+
+
+def test_verify_streams_the_rest_and_reads_its_output(related_tree):
+    c = _verify_ctx()
+    testing.related.body(c, verify=True)
+    assert c.run.call_args_list[-1].kwargs == {"echo": True, "warn": True, "hide": False}
+
+
+def test_verify_names_the_test_that_failed_outside_the_selection_and_exits_with_its_code(related_tree, capsys):
+    rest = Result(stdout="FAILED tests/unit/test_beta.py::test_b - assert 0\n1 failed\n", exited=1)
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=rest), verify=True)
+    assert exc_info.value.code == 1
+    out = capsys.readouterr().out
+    assert "verify: MISS — 1 test file(s) outside the selection fail:" in out
+    assert "  tests/unit/test_beta.py\n    should have been selected by: src/pkg/alpha.py\n" in out
+    assert "Next steps:" in out
+
+
+def test_verify_reads_a_collection_error_as_a_failing_file(related_tree, capsys):
+    rest = Result(stdout="ERROR tests\\unit\\test_docs.py - ImportError\n", exited=2)
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=rest), verify=True)
+    assert exc_info.value.code == 2
+    assert "  tests/unit/test_docs.py\n" in capsys.readouterr().out
+
+
+def test_verify_does_not_run_the_rest_when_the_selection_itself_fails(related_tree):
+    c = _verify_ctx(selected_exit=1)
+    with pytest.raises(Exit):
+        testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+
+
+def test_verify_fails_even_when_it_cannot_read_which_file_failed(related_tree, capsys):
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_verify_ctx(rest=Result(stdout="Interrupted\n", exited=2)), verify=True)
+    assert exc_info.value.code == 2
+    assert "no failing test file could be read" in capsys.readouterr().out
+
+
+def test_verify_treats_no_tests_collected_outside_the_selection_as_a_pass(related_tree, capsys):
+    testing.related.body(_verify_ctx(rest=Result(stdout="no tests ran\n", exited=5)), verify=True)
+    assert "verify: ok" in capsys.readouterr().out
+
+
+def test_verify_of_a_fallback_has_nothing_outside_it_to_check(related_tree, capsys):
+    base = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="uv.lock\n")}
+    c = _related_ctx(_with_pytest(base, ""))
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c) == ["pytest"]
+    assert "the selection is the whole tier" in capsys.readouterr().out
+
+
+def test_verify_of_a_selection_that_is_every_file_has_nothing_outside_it(related_tree, capsys):
+    (related_tree / "tests/unit/test_docs.py").write_text('"README.md"\nfrom pkg import alpha\n', encoding="utf-8")
+    (related_tree / "tests/unit/test_all.py").write_text("from pkg import alpha, beta\n", encoding="utf-8")
+    answers = _with_pytest(
+        {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="src/pkg/__init__.py\n")},
+        "tests/unit/test_all.py tests/unit/test_alpha.py tests/unit/test_beta.py tests/unit/test_docs.py",
+    )
+    c = _related_ctx(answers)
+    testing.related.body(c, verify=True)
+    assert "the selection is every test file" in capsys.readouterr().out
+
+
+def test_verify_dry_run_prints_both_commands_and_runs_neither(related_tree, capsys):
+    c = _related_ctx(_ALPHA_CHANGED)
+    testing.related.body(c, verify=True, dry_run=True)
+    assert capsys.readouterr().out == f"pytest tests/unit/test_alpha.py\npytest {_REST}\n"
+    assert _pytest_commands(c) == []
+
+
+def test_without_verify_nothing_outside_the_selection_runs(related_tree):
+    c = _related_ctx(_with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py"))
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py"]
+
+
+def test_the_failing_files_come_from_the_short_summary_once_each_as_posix_paths():
+    output = (
+        "FAILED tests/unit/test_a.py::test_one - assert 0\n"
+        "FAILED tests/unit/test_a.py::test_two[x y] - assert 0\n"
+        "ERROR tests\\unit\\test_b.py - ImportError\n"
+        "ERROR tests/unit/test_c.py::test_three - setup failed\n"
+        "1 passed, 3 failed\n"
+    )
+    assert testing._failing_files(output) == ["tests/unit/test_a.py", "tests/unit/test_b.py", "tests/unit/test_c.py"]
+
+
+def _write_heavy_tree(root: Path, heavy: str) -> None:
+    """Two tests that import `pkg.alpha`, one declared heavy."""
+    (root / "repo-tasks.toml").write_text(f"[test]\nheavy = {heavy}\n", encoding="utf-8")
+    (root / "tests/unit/test_slow.py").write_text("from pkg import alpha\n", encoding="utf-8")
+
+
+def test_related_skips_a_heavy_test_the_change_only_imports(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    c = _related_ctx(_ALPHA_CHANGED)
+    testing.related.body(c, dry_run=True)
+    assert capsys.readouterr().out == "pytest tests/unit/test_alpha.py\n"
+
+
+def test_related_names_the_skipped_heavy_tests_in_the_summary(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    testing.related.body(_related_ctx(answers))
+    assert "; 1 heavy skipped (--all-heavy runs them)" in capsys.readouterr().out
+
+
+def test_related_all_heavy_runs_them_anyway(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py tests/unit/test_slow.py")
+    c = _related_ctx(answers)
+    testing.related.body(c, all_heavy=True)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py tests/unit/test_slow.py"]
+
+
+def test_related_without_a_heavy_list_runs_every_reached_test(related_tree):
+    (related_tree / "tests/unit/test_slow.py").write_text("from pkg import alpha\n", encoding="utf-8")
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py tests/unit/test_slow.py")
+    c = _related_ctx(answers)
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest tests/unit/test_alpha.py tests/unit/test_slow.py"]
+
+
+def test_related_warns_on_every_run_about_an_entry_that_matches_nothing(related_tree, capsys):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py", "tests/unit/test_gone.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    testing.related.body(_related_ctx(answers))
+    out = capsys.readouterr().out
+    assert '[test.related] warning: `[test] heavy` entry "tests/unit/test_gone.py" in repo-tasks.toml matches no' in out
+    assert 'test_slow.py" in repo-tasks.toml matches' not in out
+
+
+def test_related_stops_on_a_malformed_heavy_list_naming_the_key(related_tree):
+    (related_tree / "repo-tasks.toml").write_text('[test]\nheavy = "tests/unit/test_slow.py"\n', encoding="utf-8")
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_related_ctx(_ALPHA_CHANGED))
+    assert exc_info.value.code == 1
+    assert "[test] heavy must be a list" in str(exc_info.value)
+
+
+def test_verify_runs_the_heavy_tests_the_selection_skipped(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    answers = _with_pytest(_ALPHA_CHANGED, "tests/unit/test_alpha.py")
+    rest = "pytest -rfE tests/unit/test_beta.py tests/unit/test_docs.py tests/unit/test_slow.py"
+    answers[rest] = Result(stdout="3 passed\n")
+    c = _related_ctx(answers)
+    testing.related.body(c, verify=True)
+    assert _pytest_commands(c)[-1].endswith("tests/unit/test_slow.py")
+
+
+def test_a_fallback_runs_the_heavy_tests_because_it_runs_what_unit_runs(related_tree):
+    _write_heavy_tree(related_tree, '["tests/unit/test_slow.py"]')
+    base = {**_INSIDE, **_NO_ORIGIN_HEAD, **_exists("main"), **_changed("main", tracked="uv.lock\n")}
+    c = _related_ctx(_with_pytest(base, ""))
+    testing.related.body(c)
+    assert _pytest_commands(c) == ["pytest"]
+
+
+# -- the capacity ledger, when a machine has asked for it ---------------------------------------
+
+_XDIST_LOCK = (
+    '[[package]]\nname = "x"\nsource = { virtual = "." }\n'
+    '[package.dev-dependencies]\ndev = [{ name = "pytest-xdist" }]\n[[package]]\nname = "pytest-xdist"\n'
+)
+
+
+@pytest.fixture
+def shared_ledger(tmp_cwd, monkeypatch) -> Ledger:
+    """The ledger every gate-sized run reaches, on a directory of its own and a machine of ten cores
+    (a budget of eight workers), switched on the way a machine switches it on: in the environment."""
+    monkeypatch.setattr(testing, "require_tool", lambda tool: None)
+    monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    shared = Ledger(tmp_cwd / "ledger-dir", machine=Machine(cores=10, memory=64 << 30), env={})
+    monkeypatch.setattr(testing, "default_ledger", lambda: shared)
+    (tmp_cwd / "uv.lock").write_text(_XDIST_LOCK, encoding="utf-8")
+    return shared
+
+
+@pytest.mark.parametrize(
+    ("args", "workers", "expected"),
+    [
+        ("-n auto --dist worksteal", 4, "-n 4 --dist worksteal"),
+        ("-n 8 --dist worksteal", 3, "-n 3 --dist worksteal"),
+        ("-n 2", 6, "-n 2"),  # never more than it asked for
+        ("-n auto", 1, "-n 0"),  # one worker is the controller itself
+        ("tests/unit/test_a.py", 4, "tests/unit/test_a.py"),  # serial stays serial
+    ],
+)
+def test_a_grant_replaces_the_worker_count_and_never_raises_it(args, workers, expected, tmp_path):
+    from repo_tasks.ledger import Grant  # noqa: PLC0415
+
+    assert testing._clamped(args, Grant(tmp_path / "slot-0.json", workers)) == expected
+
+
+def test_without_a_grant_the_arguments_are_untouched():
+    assert testing._clamped("-n auto --dist worksteal", None) == "-n auto --dist worksteal"
+
+
+def test_unit_takes_a_slot_and_starts_what_it_was_granted(c, shared_ledger):
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n 4 --dist worksteal"  # the per-run cap, half the budget
+    assert shared_ledger.holders() == []  # released after the run
+
+
+def test_unit_starts_fewer_workers_when_others_hold_the_budget_and_says_so(c, shared_ledger, capsys):
+    # Another session's slot, held by a process that is alive (this one), with two workers left.
+    other = Ledger(shared_ledger.directory, machine=Machine(cores=10, memory=64 << 30), env={})
+    other.acquire("someone else", 6)
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n 2 --dist worksteal"
+    assert "[ledger] test.unit: 2 of the 4 workers it wanted, the rest are in use" in capsys.readouterr().out
+
+
+def test_a_serial_unit_run_still_counts_as_one_worker_and_changes_nothing(c, shared_ledger):
+    (shared_ledger.directory.parent / "uv.lock").write_text("", encoding="utf-8")
+    seen: list[list[int]] = []
+    original = c.run
+
+    def watch(command: str, **kwargs):
+        seen.append(shared_ledger.claimed())
+        return original(command, **kwargs)
+
+    c.run = watch
+    testing.unit.body(c)
+    assert seen == [[1]]
+
+
+def test_a_ledger_that_cannot_be_written_never_fails_the_run(c, shared_ledger, capsys):
+    shared_ledger.directory.write_text("a file where the directory should be", encoding="utf-8")
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n auto --dist worksteal"
+    assert "[ledger] unavailable" in capsys.readouterr().out
+
+
+def test_nothing_is_written_to_the_ledger_unless_the_machine_asked_for_it(c, shared_ledger, monkeypatch):
+    monkeypatch.delenv("REPO_TASKS_LEDGER")
+    testing.unit.body(c)
+    assert c.run.call_args_list[0].args[0] == "pytest -n auto --dist worksteal"
+    assert not shared_ledger.directory.exists()
+
+
+def test_related_and_its_verify_run_hold_one_slot_for_both_halves(related_tree, shared_ledger, monkeypatch):
+    seen: list[list[int]] = []
+    answers = _with_pytest(_ALPHA_CHANGED, "-n 4 --dist worksteal tests/unit/test_alpha.py")
+    answers["pytest -n 4 --dist worksteal -rfE tests/unit/test_beta.py tests/unit/test_docs.py"] = Result(stdout="")
+    inner = _related_ctx(answers)
+    real_run = inner.run
+
+    def run(command: str, **kwargs):
+        if command.startswith("pytest"):
+            seen.append(shared_ledger.claimed())
+        return real_run(command, **kwargs)
+
+    inner.run = run  # type: ignore[method-assign]
+    testing.related.body(inner, verify=True)
+    assert seen == [[4], [4]]
+    assert shared_ledger.holders() == []
+
+
+def test_a_dry_run_takes_no_slot(related_tree, shared_ledger):
+    testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True)
+    assert not shared_ledger.directory.exists()
+
+
+def _declare_trunk(root: Path, name: str) -> None:
+    (root / "repo-tasks.toml").write_text(f'[branches]\ntrunk = "{name}"\n', encoding="utf-8")
+
+
+def _refs(*present: str) -> dict[str, Result]:
+    """`rev-parse --verify` answers for the refs a base detection may ask about when the repo has
+    declared a trunk of its own: those named exist, the rest do not."""
+    every = ("stable", "origin/stable", "main", "master", "origin/main", "origin/master")
+    return {
+        f"{_GIT}rev-parse --verify --quiet {ref}": Result(stdout="deadbeef\n") if ref in present else Result(exited=1)
+        for ref in every
+    }
+
+
+def _asked(c: MockContext) -> list[str]:
+    return [call.args[0] for call in c.run.call_args_list]
+
+
+def test_related_measures_against_the_declared_trunk_before_any_guessed_name(related_tree):
+    _declare_trunk(related_tree, "stable")
+    changed = _changed("stable", tracked="src/pkg/beta.py\n")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("stable", "main"), **changed})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD stable" in _asked(c)
+    assert f"{_GIT}merge-base HEAD main" not in _asked(c)
+
+
+def test_a_declared_trunk_that_only_exists_on_the_remote_is_found_there(related_tree):
+    _declare_trunk(related_tree, "stable")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("origin/stable"), **_changed("origin/stable")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD origin/stable" in _asked(c)
+
+
+def test_origin_head_still_beats_a_declared_trunk(related_tree):
+    _declare_trunk(related_tree, "stable")
+    head = {f"{_GIT}symbolic-ref --quiet --short refs/remotes/origin/HEAD": Result(stdout="origin/trunk\n")}
+    refs = {f"{_GIT}rev-parse --verify --quiet origin/trunk": Result(stdout="deadbeef\n")}
+    c = _related_ctx({**_INSIDE, **head, **refs, **_changed("origin/trunk")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD origin/trunk" in _asked(c)
+
+
+def test_a_declared_trunk_that_does_not_exist_falls_through_to_the_guessed_names(related_tree):
+    _declare_trunk(related_tree, "stable")
+    c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("master"), **_changed("master")})
+    testing.related.body(c, dry_run=True)
+    assert f"{_GIT}merge-base HEAD master" in _asked(c)
