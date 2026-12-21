@@ -574,3 +574,94 @@ def test_an_entry_that_matches_no_unit_test_is_reported_not_dropped(heavy_tree, 
 def test_an_empty_heavy_list_reports_nothing(heavy_tree):
     assert resolve_heavy(heavy_tree, []) == (frozenset(), ())
     assert heavy_problems(heavy_tree, []) == []
+
+
+# -- first-party Python outside src/ and tests/ -------------------------------------------------
+
+
+def test_a_chain_through_a_root_package_reaches_the_test(tree):
+    # test_art imports tasks/art.py, which imports pkg.solo: the walk used to stop at src/ and tests/,
+    # so a change to solo.py never reached test_art through the tasks package.
+    _write(
+        tree,
+        {
+            "tasks/__init__.py": "",
+            "tasks/art.py": "from pkg.orphan import ORPHAN\n",
+            "tests/unit/test_art.py": "from tasks import art\n",
+        },
+    )
+    selection = select(tree, ["src/pkg/orphan.py"])
+    assert selection.tests == ("tests/unit/test_art.py",)
+    assert selection.reasons["src/pkg/orphan.py"]["tests/unit/test_art.py"] == (
+        "transitive import of src/pkg/orphan.py via tasks/art.py (2 hops)"
+    )
+
+
+def test_a_change_to_a_root_package_module_selects_the_tests_that_import_it(tree):
+    _write(tree, {"tasks/art.py": "A = 1\n", "tests/unit/test_art.py": "from tasks.art import A\n"})
+    assert select(tree, ["tasks/art.py"]).tests == ("tests/unit/test_art.py",)
+
+
+def test_a_module_at_the_root_is_a_node_too(tree):
+    _write(tree, {"helper.py": "H = 1\n", "tests/unit/test_uses_helper.py": "import helper\n"})
+    assert select(tree, ["helper.py"]).tests == ("tests/unit/test_uses_helper.py",)
+
+
+def test_two_root_files_that_share_a_stem_are_not_joined(tree):
+    # Only `tests/` aliases every suffix of a dotted path, since only it lands on sys.path.
+    _write(
+        tree,
+        {
+            "tasks/util.py": "A = 1\n",
+            "scripts/util.py": "B = 1\n",
+            "tests/unit/test_scripts.py": "from scripts import util\n",
+        },
+    )
+    assert select(tree, ["tasks/util.py"]).tests == ()
+
+
+def test_a_root_script_no_test_imports_is_unattributed_and_not_a_fallback(tree):
+    _write(tree, {"scripts/release.py": "RELEASE = 1\n"})
+    selection = select(tree, ["scripts/release.py"])
+    assert selection.fallback is None
+    assert selection.unattributed == ("scripts/release.py",)
+
+
+def test_a_test_that_names_a_root_script_by_its_path_still_selects_through_the_mention(tree):
+    _write(
+        tree,
+        {"scripts/release.py": "RELEASE = 1\n", "tests/unit/test_cli.py": 'SCRIPT = "scripts/release.py"\n'},
+    )
+    selection = select(tree, ["scripts/release.py"])
+    assert selection.tests == ("tests/unit/test_cli.py",)
+
+
+def test_python_that_does_not_parse_outside_src_and_tests_is_not_a_reason_to_run_everything(tree):
+    # A template's placeholders make its .py files invalid on purpose.
+    _write(tree, {"template/app.py": "class {{ name }}:\n    pass\n"})
+    assert select(tree, ["src/pkg/other.py"]).fallback is None
+
+
+def test_python_that_does_not_parse_under_src_still_is(tree):
+    _write(tree, {"src/pkg/broken.py": "class {{ name }}:\n"})
+    selection = select(tree, ["src/pkg/other.py"])
+    assert selection.fallback is not None
+    assert "src/pkg/broken.py does not parse" in selection.fallback
+
+
+@pytest.mark.parametrize("name", ["build", "dist", "site", "htmlcov", "node_modules", ".venv", ".hidden", "venv"])
+def test_directories_that_hold_output_or_someone_elses_python_stay_out_of_the_graph(tree, name):
+    # A file in the graph that nothing imports is `unattributed`; one outside it is "not mapped to any
+    # test" and runs everything, which is what tells the two apart.
+    _write(tree, {f"{name}/pkg/mod.py": "X = 1\n"})
+    selection = select(tree, [f"{name}/pkg/mod.py"])
+    assert selection.fallback is not None
+    assert "is not mapped to any test" in selection.fallback
+
+
+@pytest.mark.parametrize("name", ["setup.py", "setup.cfg", "noxfile.py"])
+def test_the_build_and_session_files_change_everything_like_the_other_shared_configuration(tree, name):
+    _write(tree, {name: "X = 1\n"})
+    selection = select(tree, [name])
+    assert selection.everything
+    assert name in (selection.fallback or "")

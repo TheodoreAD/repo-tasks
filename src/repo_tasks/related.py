@@ -14,7 +14,8 @@ Three rules map a change to tests, each recorded with its reason:
 
 - **the test itself changed**;
 - **the import closure**: a test that imports the changed module, directly or through any number
-  of intermediate modules under `src/` and `tests/`. Read with `ast`, nothing is imported or run.
+  of intermediate modules anywhere in the repo (`src/`, `tests/`, a `tasks/` package, a root script).
+  Read with `ast`, nothing is imported or run.
   There is no depth bound by default, since a bound is a silent miss and the unit tier is cheap;
   `depth` exists for a caller that wants one, and what it cuts is reported in `indirect` rather
   than dropped;
@@ -27,6 +28,7 @@ is unattributable, and a non-Python file in that state falls back to everything.
 """
 
 import ast
+import os
 import re
 from collections import deque
 from collections.abc import Iterable, Sequence
@@ -39,7 +41,9 @@ _UNIT_TIER = "tests/unit"
 
 # Files whose change can alter any test's outcome without any import saying so. Matched by file
 # name at any depth, so a workspace member's own copy counts too.
-_SHARED_CONFIG = frozenset({"pyproject.toml", "uv.lock", "pytest.ini", "tox.ini"})
+_SHARED_CONFIG = frozenset(
+    {"pyproject.toml", "uv.lock", "pytest.ini", "tox.ini", "setup.py", "setup.cfg", "noxfile.py"}
+)
 
 _CONFTEST = "conftest.py"
 
@@ -47,8 +51,11 @@ _CONFTEST = "conftest.py"
 # a name that matches or a text that mentions the file.
 _IMPORT_KINDS = ("direct import of", "transitive import of")
 
-# Directories that can sit under src/ or tests/ and hold Python that is not this project's.
+# Directories, at any depth, that hold Python that is not this project's.
 _SKIPPED_PARTS = frozenset({"__pycache__", "node_modules", ".venv", "venv"})
+
+# Directories at the repo root that hold build output and never source.
+_SKIPPED_ROOTS = frozenset({"build", "dist", "site", "htmlcov"})
 
 
 @dataclass(frozen=True)
@@ -87,7 +94,7 @@ class Selection:
 
 @dataclass
 class _Graph:
-    """Who imports whom among the Python files under src/ and tests/."""
+    """Who imports whom among the first-party Python files."""
 
     importers: dict[str, set[str]]
     paths: set[str]
@@ -99,17 +106,29 @@ def _is_test_file(path: str) -> bool:
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
-def _python_files(root: Path) -> list[str]:
+def _walk(root: Path, base: Path) -> list[str]:
+    """Every `.py` file under `base`, as posix paths relative to `root`, sorted. Prunes hidden
+    directories and `_SKIPPED_PARTS` while walking, so a `node_modules` is never entered."""
     found: list[str] = []
-    for top in (_SRC, _TESTS):
-        base = root / top
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*.py")):
-            relative = path.relative_to(root).as_posix()
-            if not _SKIPPED_PARTS.intersection(PurePosixPath(relative).parts):
-                found.append(relative)
-    return found
+    for directory, subdirectories, names in os.walk(base):
+        subdirectories[:] = sorted(
+            name for name in subdirectories if not name.startswith(".") and name not in _SKIPPED_PARTS
+        )
+        found.extend((Path(directory) / name).relative_to(root).as_posix() for name in names if name.endswith(".py"))
+    return sorted(found)
+
+
+def _python_files(root: Path) -> list[str]:
+    """The first-party Python the import graph covers: every `.py` file under the repo root, so a test
+    that imports `tasks/art.py` reaches what that imports, and a module only a root script
+    imports is still a node. Hidden directories, `_SKIPPED_PARTS` and the root build directories
+    stay out."""
+    found = [entry.name for entry in root.iterdir() if entry.is_file() and entry.suffix == ".py"]
+    skipped = _SKIPPED_PARTS | _SKIPPED_ROOTS
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.name.startswith(".") and entry.name not in skipped:
+            found.extend(_walk(root, entry))
+    return sorted(found)
 
 
 def _names(path: str) -> tuple[list[str], str]:
@@ -117,7 +136,10 @@ def _names(path: str) -> tuple[list[str], str]:
     from. Under `src/` the one name is the path below it. Under `tests/` every suffix of the dotted
     path is a name: with pytest's default `prepend` import mode a test directory without an
     `__init__.py` is itself on `sys.path`, so `tests/unit/support.py` is imported as `support` as
-    readily as `tests.unit.support`. An alias too many selects a test too many, never one too few."""
+    readily as `tests.unit.support`. An alias too many selects a test too many, never one too few.
+    Anywhere else (`tasks/`, a root script) the one name is the full dotted path: those directories
+    are not put on `sys.path` by the test runner, and aliasing every suffix there would join
+    unrelated files that share a stem."""
     parts = list(PurePosixPath(path).with_suffix("").parts)
     package = parts[:-1]
     if parts[-1] == "__init__":
@@ -126,6 +148,8 @@ def _names(path: str) -> tuple[list[str], str]:
         parts = parts[1:]
         package = package[1:]
         return ([".".join(parts)] if parts else []), ".".join(package)
+    if parts and parts[0] != _TESTS:
+        return [".".join(parts)], ".".join(package)
     return [".".join(parts[start:]) for start in range(len(parts))], ".".join(package)
 
 
@@ -182,7 +206,10 @@ def _build_graph(root: Path) -> _Graph:
         try:
             tree = ast.parse((root / path).read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
-            broken.append(path)
+            # Only a hole in the graph of src/ and tests/ is a reason to run everything: Python
+            # elsewhere (a template with placeholders in it, say) can be unparseable on purpose.
+            if path.startswith((f"{_SRC}/", f"{_TESTS}/")):
+                broken.append(path)
             continue
         for dotted in _imported(tree, package_of[path]):
             for prefix in _prefixes(dotted):
@@ -216,8 +243,10 @@ def _tier_dir(root: Path) -> str:
 def tier_tests(root: Path) -> list[str]:
     """The test files the unit tier would run: every test module under `_tier_dir`. Reads the file
     names and parses nothing, so it is cheap enough for a check that only needs the list."""
-    prefix = f"{_tier_dir(root)}/"
-    return [path for path in _python_files(root) if path.startswith(prefix) and _is_test_file(path)]
+    tier = _tier_dir(root)
+    if not (root / tier).is_dir():
+        return []
+    return [path for path in _walk(root, root / tier) if _is_test_file(path)]
 
 
 def _glob(root: Path, pattern: str) -> set[str]:
@@ -369,10 +398,10 @@ def _outside_tier(path: str, tier_dir: str) -> bool:
 
 def _unmapped_trigger(path: str, graph: _Graph, tier_dir: str) -> str | None:
     """Why a changed file no test reaches still cannot be left out, as what follows `it`, or None where
-    leaving it out is right. A file outside `src/` and `tests/` Python (a data file, a script at the root) is
-    something no import graph describes. A Python helper inside the tier that no test imports may
-    still be loaded by name (`pytest_plugins`, `-p`), where a source module nobody imports is only
-    reported, as `unattributed`."""
+    leaving it out is right. A file the graph does not hold (a data file, Python in a hidden or
+    output directory) is something no import graph describes. A Python helper inside the tier that
+    no test imports may still be loaded by name (`pytest_plugins`, `-p`), where a module anywhere
+    else that nobody imports is only reported, as `unattributed`."""
     if path not in graph.paths:
         return "is not mapped to any test and no test mentions it"
     if path.startswith(f"{tier_dir}/"):

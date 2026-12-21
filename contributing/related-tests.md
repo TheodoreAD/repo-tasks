@@ -28,10 +28,12 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
   HEAD. Read through git with `--no-renames`, so a rename arrives as an old path that is gone and a
   new one.
 - **Mapping**, each recorded with its reason: the test file itself changed; the transitive import
-  closure over `src/` and `tests/`, read with `ast` and never imported, at any depth; the
-  `test_<stem>.py` name (`__init__.py` to `test_init.py`, the convention `test.untested-modules`
-  enforces). A changed file none of those reach is looked up in the tests' text by path or file
-  name, so a test that reads `README.md` or `dprint.json` is its test.
+  closure over every first-party `.py` file in the repo (`src/`, `tests/`, a `tasks/` package, a
+  root script; hidden directories, `node_modules`, virtualenvs and root build output are out), read
+  with `ast` and never imported, at any depth; the `test_<stem>.py` name (`__init__.py` to
+  `test_init.py`, the convention `test.untested-modules` enforces). A changed file none of those
+  reach is looked up in the tests' text by path or file name, so a test that reads `README.md` or
+  `dprint.json` is its test.
 - **The tier** is `tests/unit` where that exists, which is what `pytest.ini`'s `testpaths` names,
   and `tests/` otherwise. The Docker tiers are out.
 - **Running**: the xdist rule `unit` uses, one helper for both, so a selection is never serial where
@@ -58,14 +60,15 @@ test was never run, and nothing says so. That is the one failure that matters he
 errs toward more tests, and a change the selector cannot place runs the whole tier and names the
 file. The cases:
 
-| file                                                         | why it cannot be attributed                       |
-| ------------------------------------------------------------ | ------------------------------------------------- |
-| `pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`         | the configuration every test runs under           |
-| any `conftest.py`                                            | fixtures any test may take, with no import to see |
-| a deleted or renamed Python file that is not a test          | what imported it can no longer be followed        |
-| a Python file under `src/` or `tests/` that does not parse   | an import graph with a hole in it proves nothing  |
-| a non-Python file (or Python outside those) no test mentions | nothing connects it to any test                   |
-| a Python helper in the unit tier that no test imports        | pytest may load it by name (`pytest_plugins`, -p) |
+| file                                                           | why it cannot be attributed                       |
+| -------------------------------------------------------------- | ------------------------------------------------- |
+| `pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`           | the configuration every test runs under           |
+| any `conftest.py`                                              | fixtures any test may take, with no import to see |
+| a deleted or renamed Python file that is not a test            | what imported it can no longer be followed        |
+| a Python file under `src/` or `tests/` that does not parse     | an import graph with a hole in it proves nothing  |
+| a non-Python file (or Python the graph skips) no test mentions | nothing connects it to any test                   |
+| `setup.py`, `setup.cfg`, `noxfile.py`                          | how the project is built and run, like the above  |
+| a Python helper in the unit tier that no test imports          | pytest may load it by name (`pytest_plugins`, -p) |
 
 [DECISION: **a change in another tier's directory is listed, not run and not a fallback.** A changed
 file under `tests/` but outside `tests/unit` (the integration tier's tests and helpers, and a
@@ -76,6 +79,15 @@ own commands. A `conftest.py` at or above the tier, and one anywhere outside `te
 back: placing those is what slice 1 had no way to do, and the safe answer is every test. A Python
 helper inside the tier that nothing imports does fall back, as the port design says, since pytest
 can load it by name; a `src/` module nothing imports does not, and is `unattributed`.]
+
+[DECISION: **the graph is the whole repo's Python, not `src/` and `tests/`.** Found by running the
+selector over a game repo's real commits against that repo's own selector (below): a test that
+imports a root `tasks/` module, which imports `src/`, was not selected by a change in `src/`,
+because the walk stopped at two directories. Python under any other directory now counts, a module
+nothing imports is `unattributed` like an unimported `src/` module (it used to be a fallback, as
+"not in the graph"), and a file that does not parse still means everything only under `src/` and
+`tests/`, where the project's own code is: a `.py` template with placeholders in it is unparseable
+on purpose. Only `tests/` aliases every suffix of a dotted path, since only it lands on `sys.path`.]
 
 A module a test loads by string (`importlib.import_module`) cannot be seen by an `ast` walk. It is
 not a fallback: it lands in `unattributed`, which `--explain` and the summary line print, so it is
