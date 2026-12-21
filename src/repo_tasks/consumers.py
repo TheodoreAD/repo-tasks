@@ -347,6 +347,8 @@ def _report(
         parts.append(f"config files behind: {', '.join(drift.config_files)}")
     if drift.missing_deps:
         parts.append(f"dev group missing: {', '.join(drift.missing_deps)}")
+    if drift.inactive_layering:
+        parts.append(f"layering inactive for {', '.join(item.tool for item in drift.inactive_layering)}")
     if drift.unconstrained_deps:
         parts.append(f"declared without the manifest's constraint: {', '.join(drift.unconstrained_deps)}")
     parts.extend(finding.text for finding in findings)

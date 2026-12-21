@@ -15,6 +15,7 @@ from invoke.exceptions import Exit
 
 from repo_tasks import consumers, projects
 from repo_tasks.configs import Drift  # where it is defined; `consumers` only re-exports it
+from repo_tasks.layering import Inactive
 
 _REPO_TASKS_TOML = '[[consumer]]\nname = "alpha"\n\n[[consumer]]\nname = "beta"\n'
 
@@ -189,6 +190,22 @@ def test_a_drifted_consumer_reports_each_kind_of_drift(tmp_cwd, monkeypatch, cap
     assert "config files behind: ruff.toml" in out
     assert "dev group missing: pytest-socket" in out
     assert "declared without the manifest's constraint: hadolint-py!=2.15.1.2" in out
+
+
+def test_a_consumer_whose_file_does_not_extend_its_base_is_behind_even_with_every_file_current(
+    tmp_cwd, monkeypatch, capsys
+):
+    """The layering that has not been migrated: the bases are pulled and current, and the tool reads
+    something else. Nothing about a file being stale shows it."""
+    _declare(tmp_cwd, '[[consumer]]\nname = "alpha"\n')
+    monkeypatch.setenv("REPO_TASKS_PROJECTS_ROOT", str(tmp_cwd))
+    _consumer_tree(tmp_cwd, "alpha")
+    drift = Drift([], [], [], None, [Inactive("ruff", "ruff.toml", ".repo-tasks/ruff-base.toml")])
+    monkeypatch.setattr(consumers, "_measure", lambda *_: drift)
+    with pytest.raises(Exit) as excinfo:
+        consumers.diff.body(_ctx())
+    assert excinfo.value.code == 1
+    assert "layering inactive for ruff" in capsys.readouterr().out
 
 
 def test_the_self_referential_skip_is_reported_where_it_applies(tmp_cwd, monkeypatch, capsys):

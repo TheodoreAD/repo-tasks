@@ -249,6 +249,17 @@ def test_pull_overwrites_a_stale_base_and_says_what_it_dropped(c, tmp_cwd, capsy
     assert ".repo-tasks/ruff-base.toml: 2 line(s) this repo had are gone" in capsys.readouterr().out
 
 
+def test_pull_reports_a_root_file_that_does_not_extend_its_base_and_names_the_next_step(c, tmp_cwd, capsys):
+    (tmp_cwd / "ruff.toml").write_text("line-length = 90\n", encoding="utf-8")
+
+    configs.pull.body(c, source=None)
+
+    out = capsys.readouterr().out
+    assert "layering inactive for ruff: ruff.toml does not extend .repo-tasks/ruff-base.toml" in out
+    assert "inv configs.migrate" in out
+    assert "layering inactive for dprint" not in out  # its stub was written, and extends
+
+
 def test_a_repo_with_no_javascript_is_not_given_the_biome_base(c, tmp_cwd):
     # Pulled and committed into every Python-only consumer, it would be a file nothing reads.
     configs.pull.body(c, source=None)
@@ -293,6 +304,17 @@ def test_drift_names_a_stale_or_missing_base_by_its_path_in_the_dot_directory(c,
     (tmp_cwd / "ruff.toml").unlink()
 
     assert sorted(_drifted_names()) == [".repo-tasks/dprint-base.json", ".repo-tasks/ruff-base.toml", "ruff.toml"]
+
+
+def test_inactive_layering_is_drift_for_consumers_diff_and_for_doctor(c, tmp_cwd):
+    configs.pull.body(c, source=None)
+    (tmp_cwd / "ruff.toml").write_text("line-length = 90\n", encoding="utf-8")
+
+    summary = configs.drift_summary()
+
+    assert [item.tool for item in summary.inactive_layering] == ["ruff"]
+    assert summary.config_files == []
+    assert summary.clean is False
 
 
 def test_pull_from_local_source(c, tmp_path, monkeypatch):
