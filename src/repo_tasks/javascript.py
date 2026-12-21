@@ -79,9 +79,11 @@ def _nothing_to_check(task_name: str) -> None:
 
 @task
 def js_check(c: Context):
-    """Check the JavaScript without changing it: Biome's lint and format check, then `tsc --checkJs`
-    once per `tsconfig*.json` in each root declared in `repo-tasks.toml`'s `[javascript] roots`.
-    No-ops cleanly on a repo that declares none, so it is safe in every consumer's `check`."""
+    """Check the JavaScript without changing it.
+
+    That is Biome's lint and format check, then `tsc --checkJs` once per `tsconfig*.json` in each
+    root declared in `repo-tasks.toml`'s `[javascript] roots`. No-ops cleanly on a repo that
+    declares none, so it is safe in every consumer's `check`."""
     roots = _roots()
     if not roots:
         _nothing_to_check("js-check")

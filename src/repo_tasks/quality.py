@@ -308,8 +308,10 @@ def check(c: Context):
 
 @task(pre=[fix, *_CHECKS, docs_build])
 def precommit(c: Context):
-    """Fix, then every step of check, then build the docs site — the one command to run before
-    considering a change done, with no need to know or invoke the individual tools.
+    """Fix what can be fixed, run every check, and build the docs site: the command to run before a
+    change is done.
+
+    It needs no knowledge of the individual tools.
 
     `docs.build` is here rather than in `check`, and that placement is the whole decision.
     `zensical build --strict` catches what a renderer objects to and nothing else here sees, but it
@@ -331,17 +333,17 @@ def precommit(c: Context):
 
 @task(pre=[*_STATIC_CHECKS, related_tests])
 def related(c: Context):
-    """The gate with its test step narrowed to what the change can affect: every step of `check`,
-    with `test.unit` swapped for `test.related`, not added to it, so the unit tier is paid once.
+    """Run the gate with its test step narrowed to what the change can affect.
 
-    The inner-loop gate, for the commit that touches two files in a repo whose tests take minutes.
-    `check` and `precommit` are unchanged and stay the full gate, which is also what CI runs and the
-    net under this one: a selector that selects too little is a green run on a broken change, and the
-    only protection is that the full run still exists. It falls back to every test, naming the file,
-    wherever a change cannot be attributed. Nothing is fixed here, as in `check`, and it has no
-    options: invoke passes a pre-task its defaults, so the change is read as `test.related` reads it
-    by default. Run `inv test.related --staged` or `--base` for the others. See
-    `contributing/related-tests.md`.
+    Every step of `check`, with `test.unit` swapped for `test.related`, not added to it, so the
+    unit tier is paid once. The inner-loop gate, for the commit that touches two files in a repo
+    whose tests take minutes. `check` and `precommit` are unchanged and stay the full gate, which is
+    also what CI runs and the net under this one: a selector that selects too little is a green run
+    on a broken change, and the only protection is that the full run still exists. It falls back to
+    every test, naming the file, wherever a change cannot be attributed. Nothing is fixed here, as in
+    `check`, and it has no options: invoke passes a pre-task its defaults, so the change is read as
+    `test.related` reads it by default. Run `inv test.related --staged` or `--base` for the others.
+    See `contributing/related-tests.md`.
 
     Ends with the same verdict line as `check`."""
     verdict("quality.related")

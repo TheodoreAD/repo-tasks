@@ -1,6 +1,8 @@
-"""Canonical tool config distribution, shipped as package data so a fix or improvement lands once and
-reaches every consumer deliberately (a pinned dependency bump), instead of being hand-copied and
-silently drifting per repo. Two shapes, by whether the tool can extend another file:
+"""Canonical tool config distribution, shipped as package data.
+
+A fix or improvement lands once and reaches every consumer deliberately (a pinned dependency
+bump), instead of being hand-copied and silently drifting per repo. Two shapes, by whether the tool
+can extend another file:
 
 - **Layered** — ruff, dprint, Biome and pyrefly (`layering.py`). The shipped base is written to
   `.repo-tasks/<tool>-base.<ext>` and overwritten by every pull; the tool's own canonical file in the
@@ -768,9 +770,10 @@ def _report_unconstrained(drifted: list[str]) -> None:
 
 @task(help={"source": _SOURCE_HELP})
 def diff(c: Context, source: str | None = None):
-    """Show what `configs.pull` would change, plus any repo-tasks-quality entry this project's
-    dependency-groups.dev is missing or declares without the manifest's version constraint, without
-    writing anything. Exits nonzero if anything differs.
+    """Show what `configs.pull` would change, without writing anything.
+
+    Any repo-tasks-quality entry this project's dependency-groups.dev is missing, or declares
+    without the manifest's version constraint, is shown too. Exits nonzero if anything differs.
 
     All of it in one command deliberately: a consumer snapshots the shipped config files and the
     dependency manifest at the same moment and drifts from both the same way, so the check that
@@ -809,10 +812,12 @@ def diff(c: Context, source: str | None = None):
 
 @task
 def migrate(c: Context):
-    """Move this repo's ruff, dprint, Biome and pyrefly files from the old shape, where each was
-    shipped whole and overwritten by every pull, to the layered one: the repo's own file extends the
-    base in `.repo-tasks/`. Explicit and never part of `pull` or the gate, because it rewrites files the
-    repo owns. It prints a diff before it writes each one, and a second run changes nothing.
+    """Move this repo's ruff, dprint, Biome and pyrefly files to the layered shape.
+
+    In the old shape each was shipped whole and overwritten by every pull; in the layered one the
+    repo's own file extends the base in `.repo-tasks/`. Explicit and never part of `pull` or the
+    gate, because it rewrites files the repo owns. It prints a diff before it writes each one, and a
+    second run changes nothing.
 
     Per file: a root file that equals the shipped copy becomes the stub; an absent one is written as
     the stub (not pyrefly's, which `inv typecheck.adopt` writes); a pyrefly.toml or biome.json that
@@ -1008,9 +1013,11 @@ def check_include(c: Context):
 @task
 def ensure_deps(c: Context):
     """Ensure this project's pyproject.toml declares every quality-tooling dependency repo-tasks
-    needs (sourced from repo-tasks' own dependency-groups.quality — never a second,
-    separately-maintained list) — creates a minimal pyproject.toml first if none exists. Additive
-    only: never touches an entry already present (by bare package name, ignoring version), so
+    needs.
+
+    They are sourced from repo-tasks' own dependency-groups.quality — never a second,
+    separately-maintained list — and a minimal pyproject.toml is created first if none exists.
+    Additive only: never touches an entry already present (by bare package name, ignoring version), so
     existing lock files and CI runs stay stable. Never adds `repo-tasks`/`invoke` themselves —
     those only ever belong in repo-tasks' own main dependencies; a project that wants them anyway
     is free to add them by hand. Also never adds the manifest entry naming the project it is running

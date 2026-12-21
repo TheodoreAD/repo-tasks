@@ -1,5 +1,6 @@
-"""Manages this package's own daily-driver install as a global `uv tool` — decoupled from any
-consumer repo's dependency groups. Nested under the `repo_tasks` collection name (invoke
+"""Manages this package's own daily-driver install as a global `uv tool`.
+
+It is decoupled from any consumer repo's dependency groups. Nested under the `repo_tasks` collection name (invoke
 dashifies that to `repo-tasks` on the CLI, same as `dev_env` -> `dev-env`), so `update`/`status`/
 `version`/`stamp` can never collide with a consuming project's own local task names.
 

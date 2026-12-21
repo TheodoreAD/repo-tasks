@@ -336,12 +336,13 @@ def _dev_version(commit_length: int = 7) -> Version:
 
 @task(help={"group": "Version group to rewrite (default: the repo's own root project)"})
 def set_dev(c: Context, group: str | None = None) -> str:
-    """Write a dev-build version into the working tree — `pyproject.toml`, `uv.lock`, and every
-    chart in the group — without committing: `1.0.1.dev3+g1a2b3c` from a tree three commits past
-    `v1.0.0`, `1.0.1-dev.3.g1a2b3c` in the charts. For `dist.build --dev`/`docker.build --dev`/
-    `helm.package --dev`, which call it first. Refuses on a dirty tree, so it can never write over
-    uncommitted work and the undo is always the `git restore` it prints; a CI checkout is clean by
-    construction. Returns the new PEP 440 string."""
+    """Write a dev-build version into the working tree, without committing it.
+
+    It goes into `pyproject.toml`, `uv.lock` and every chart in the group: `1.0.1.dev3+g1a2b3c`
+    from a tree three commits past `v1.0.0`, `1.0.1-dev.3.g1a2b3c` in the charts. For
+    `dist.build --dev`/`docker.build --dev`/`helm.package --dev`, which call it first. Refuses on a
+    dirty tree, so it can never write over uncommitted work and the undo is always the `git restore`
+    it prints; a CI checkout is clean by construction. Returns the new PEP 440 string."""
     # Through `c.run`, like every other command in this package, rather than the `subprocess.run`
     # this used to call while holding a Context: a command that reaches around the runner is
     # invisible to report mode, and its unit test had to monkeypatch `subprocess.run` for the whole

@@ -12,9 +12,11 @@ from .venv import create
 
 @task(pre=[create, allow, install_skills, install_javascript])
 def setup(c: Context):
-    """Run once after cloning: create/refresh .venv, let direnv auto-activate it, install the repo's own
-    skills from skills/ for every agent, and the tools of each declared JavaScript root (a no-op where
-    there is none). The one command to run before anything else.
+    """Run once after cloning: create or refresh .venv and let direnv auto-activate it.
+
+    It also installs the repo's own skills from skills/ for every agent, and the tools of each
+    declared JavaScript root (a no-op where there is none). The one command to run before
+    anything else.
 
     It no longer writes a Claude Code hook into the repo: an agent's per-directory venv is now a
     machine-level concern (power-user-linux-setup's `[packages.claude-direnv-hook]`)."""
