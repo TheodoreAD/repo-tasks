@@ -439,6 +439,12 @@ is `quality.check` with `test.unit` swapped for that run, for the inner loop; `q
 `quality.precommit` are unchanged and stay the full gate. The reasoning is in
 [`contributing/related-tests.md`](contributing/related-tests.md).
 
+`inv test.related --verify` then runs the rest of the unit tier and names any test outside the
+selection that fails, with the changed file that should have selected it. `[test] heavy` in
+`repo-tasks.toml` lists expensive test files that a change only reaches by import (`--all-heavy`
+runs them; none by default). `REPO_TASKS_LEDGER=1` makes `test.unit` and `test.related` share the
+machine's workers through `~/.local/state/repo-tasks/ledger`, for several sessions on one box.
+
 `inv test.integration` exercises `dist.py`/`docker.py`/`helm.py`/`version.py` — including the whole
 `tests/fixtures/sample-service` round trip — against a real local `pypi-server` and a real local
 `registry:3` container. It needs a reachable Docker daemon and is never part of `check`/`precommit`.

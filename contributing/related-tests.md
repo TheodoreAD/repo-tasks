@@ -110,7 +110,8 @@ cannot do.]
 
 ## Detecting too little
 
-- `--explain` always prints `unattributed:` and `beyond depth:`.
+- `--explain` always prints `unattributed:`, `beyond depth:` and `outside the unit tier:`.
+- `--verify` runs the rest of the tier and names each test the selection should have chosen.
 - `quality.check` and `quality.precommit` stay the full gate, which CI runs, so a selection that
   missed a test is caught there rather than not at all.
 - A unit test pins the main risk: the closure is transitive, and one test fails if it is cut to a
@@ -238,6 +239,51 @@ policy of that repo's workflow, and the label here would be a guess), lowering t
 `BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base,
 which now reads the declared trunk first.
 
+## Measured
+
+**This repo's own suite**, 2026-12-21 on Windows, serial (no xdist here), a one-line change in each
+module, the selected files run alone against the whole tier (38 files, **26.9 s**):
+
+| change                                  | selected | seconds | at depth 1 / 2 |
+| --------------------------------------- | -------- | ------- | -------------- |
+| `src/repo_tasks/nextsteps.py`           | 36 of 38 | 20.0    | 1 / 23         |
+| `src/repo_tasks/ledger.py`              | 36 of 38 | 19.5    | 3 / 4          |
+| `src/repo_tasks/related.py`             | 36 of 38 | 19.1    |                |
+| `src/repo_tasks/projects.py`            | 36 of 38 | 19.7    | 7 / 25         |
+| `src/repo_tasks/version.py`             | 36 of 38 | 19.2    |                |
+| `src/repo_tasks/docker.py`              | 36 of 38 | 20.1    | 2 / 36         |
+| `src/repo_tasks/runner.py`              | 36 of 38 | 20.2    |                |
+| `src/repo_tasks/configs/ruff-base.toml` | 5 of 38  | 4.2     |                |
+| `README.md`                             | 3 of 38  | 6.7     |                |
+| `tests/unit/test_nextsteps.py` (a test) | 1 of 38  | 2.2     |                |
+
+Any change under `src/` selects 36 of 38, saving about a quarter of the run, which is the hub in the
+pitfall above measured: `repo_tasks/__init__.py` imports every module, so every test that imports
+the package is reached by a change to any of them. What the selector buys here is the three bottom
+rows (a test, a data file, a doc), not a source edit. The last column is what `select(depth=)` would
+select if the walk were bounded; it is not exposed as a flag, because a bound is the silent miss
+this slice exists to remove. `inv test.related --base HEAD --verify` on a one-line change to
+`nextsteps.py` ran the 36 selected files in 18.2 s and the other 2 in 7.7 s (28.8 s in all, the full
+tier plus start-up), and said `verify: ok`.
+
+**A game repo's real commits**, 274 unit test files, read-only: this selector and that repo's own,
+loaded from its file, over three commits' file lists. Nothing of the game's was run.
+
+| commit                                  | this selector                       | the game's own | both | only this | only the game's |
+| --------------------------------------- | ----------------------------------- | -------------- | ---- | --------- | --------------- |
+| a 2-file change in one rendering module | 120                                 | 86             | 55   | 65        | 31              |
+| 8 files: 3 source, 5 images             | every test (an unmentioned image)   | 86             | 86   | 188       | 0               |
+| a 19-file rendering refactor            | 125 (6 more files outside the tier) | 101            | 75   | 50        | 26              |
+
+The two columns differ in two designed places and one found one. The game bounds its walk at three
+hops and this one does not: every "only this" test in the first and third rows is reached by a four-
+or five-hop chain (65 and 50). The game also adds every unit test that imports anything in the
+changed package, and a smoke test, which are its own rules: every "only the game's" test is one of
+those (30 + 1 and 25 + 1). The found one was that the first run of this selector missed 11 more, the
+chains through the game's root `tasks/` package, which is why the graph now covers the whole repo.
+The middle row is the safe direction and the cost of having no couplings: the game's own table says
+which unit tests an image feeds, and this selector, with nothing to say so, runs them all.
+
 ## Deliberately not in this slice
 
 - **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
@@ -248,5 +294,6 @@ which now reads the declared trunk first.
   gate by design (see [`test-tiers.md`](test-tiers.md)).
 
 The selector was written from a game repo's existing implementation, not from scratch; what was left
-behind there is its project-specific coupling tables, its hardcoded `main` and its machine-wide
-ledger.
+behind there is its project-specific coupling tables and its hardcoded `main`. Its three-hop bound,
+its package-level rule and its smoke subset are choices of a 5,000-test game, and the table under
+"Measured" says where they differ from this selector.
