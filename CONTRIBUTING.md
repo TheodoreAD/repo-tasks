@@ -58,6 +58,10 @@ tab, so this is what keeps a failed run from going unnoticed; see
   pyrefly ship as bases in `.repo-tasks/` that a repo's own file extends, and the other four stay
   root copies; why a base is written for its own directory and named `*-base.*`; the three silent
   passes and what `inv doctor` asks each tool; `configs.migrate`; and what was rejected.
+- [`contributing/task-list.md`](contributing/task-list.md) — `inv help`, the grouped task list that
+  replaces reading `inv -l`: the daily commands, why the name, how a summary is cut from a
+  docstring, how it finds a consumer's own namespace, and what invoke's own text cannot be made to
+  say.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
   why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
   the shared tool manifest or a shipped config changes.
