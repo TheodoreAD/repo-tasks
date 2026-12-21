@@ -1,0 +1,206 @@
+---
+status: in-progress
+updated: 2026-12-22
+source_repo: personal/power-user-linux-setup
+source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
+source_moment: 2026-12-21T23:28:00Z
+source_plan: plans/2026-12-21-herdr-tsukimori-move-as-pull-requests.md
+---
+
+# Gitflow and trunkflow from the release rehearsal
+
+## Context
+
+A new public repository is about to take 32 replayed pull requests and a first release, and the
+owner (2026-12-22) asked that it use "gitflow and trunkflow as we've already worked out in
+repo-tasks, unless something there doesn't make sense", and that the whole process be thought
+through "in all gitflow situations, all the way". This plan reads `contributing/release-flow.md`,
+`gitflow.py` and `trunkflow.py` against two things measured on 2026-12-22: a rehearsal of
+squash-merged releases on a throwaway repository, and a local lab that runs each release strategy
+over the same situations. Nothing in this repository has been changed.
+
+What exists is thorough: twelve gitflow tasks, a release-candidate cycle, the hotfix redirect,
+support lines, `sync/<tag>` back-merge pull requests, guards that read real state, and eleven tests
+against a permanent twin on GitHub. The gaps below are at its edges.
+
+## Evidence
+
+**The private repository that uses it has never released.** It runs gitflow with squash-merge only:
+no tag, `main` is a single README commit, `develop` is 42 squashed features ahead. So what is proven
+there is `feature_start` and `feature_finish`. The release half has only the twin's tests, in which
+`develop` does not move between cutting the release and syncing it.
+
+**The lab** (local git repositories, no network; one release then a second, over what `develop` did
+after the cut). `sync-main` is the existing `sync/<tag>` merge, `sync-ours` merges `main` letting
+`develop` win conflicting hunks, `sync-release` merges the release branch, as nvie describes:
+
+| **Release entered by** | **Sync**       | **develop idle, other file, far lines** | **develop edits the same lines** | **first release, `main` nearly empty** |
+| ---------------------- | -------------- | --------------------------------------- | -------------------------------- | -------------------------------------- |
+| **squash**             | none           | release 2 conflicts, no version bump    | release 2 conflicts              | release 2 conflicts                    |
+| **squash**             | `sync-main`    | clean                                   | **the sync conflicts**           | **the sync conflicts, every cell**     |
+| **squash**             | `sync-ours`    | clean                                   | clean                            | clean, **the version bump is lost**    |
+| **squash**             | `sync-release` | sync clean, **release 2 conflicts**     | release 2 conflicts              | release 2 conflicts                    |
+| **merge commit**       | any, or none   | clean                                   | clean                            | clean                                  |
+
+The same shape was seen on GitHub: a squash-merged release 0.1.0 left release 0.2.0 `CONFLICTING`
+with the merge base still the seed commit, a plain back-merge conflicted too, and a release merged
+with a merge commit left the next one `MERGEABLE` (but `BEHIND` when `main` requires branches to be
+up to date).
+
+**Per-branch merge methods are enforceable on the host.** Two rulesets with a `pull_request` rule
+and `allowed_merge_methods`, `["squash"]` on `develop` and `["merge"]` on `main`, made the host
+refuse a merge commit into `develop` and a squash into `main`, and accept the other. Tried on a
+throwaway repository, 2026-12-22.
+
+## Findings
+
+1. **A squash-merged release is the one thing the flow cannot absorb.** Squashing gives `main` a
+   commit with no ancestry from the release branch, so the next release's merge base is stale. The
+   `sync/<tag>` pull request repairs that, but only when it merges cleanly: it conflicts when
+   `develop` re-edits lines the release carried, and always on a first release into a nearly empty
+   `main`. `sync-ours` hides the conflict and drops what only `main` had, which in the first-release
+   case is the version bump. The twin's tests never see it because `develop` is idle in them.
+2. **A merge commit has none of these problems, and it is what nvie's `--no-ff` already is.** The
+   release branch's commits become ancestors of `main`, the sync adds only the bump, and release 2
+   merges cleanly in every cell.
+3. **Features and releases want different methods**, so a repository that squashes features has to
+   allow both and say which goes where. A ruleset does that.
+4. **The flow does not notice which method was used.** `_require_merged_pr` reads the PR's state
+   because a squash leaves no ancestry, which is right for "is it merged", and says nothing about
+   whether the merge was the kind that keeps the next release mergeable.
+5. **Trunkflow assumes an unprotected trunk.** `cut` commits the bump on the trunk and
+   `release.push-tag` pushes the branch before the tag. A trunk whose ruleset requires a pull
+   request rejects the push, so the model is "owner direct to `main`" only, as its doc says.
+
+## Scenarios, and where each stands
+
+| **Situation**                                   | **Gitflow or trunk** | **State**                                                     |
+| ----------------------------------------------- | -------------------- | ------------------------------------------------------------- |
+| **Feature, squash into develop**                | gitflow              | covered (twin); the PR title and body are placeholders        |
+| **Release, develop idle after the cut**         | gitflow              | covered (twin)                                                |
+| **Release, develop moves after the cut**        | gitflow              | **gap** when squashed: the sync conflicts on shared lines     |
+| **First release into a nearly empty `main`**    | gitflow              | **gap** when squashed: the sync conflicts on every file       |
+| **Release merged with a merge commit**          | gitflow              | covered (twin); measured clean everywhere                     |
+| **Release with a candidate cycle**              | gitflow              | covered                                                       |
+| **Hotfix straight, and into an open release**   | gitflow              | covered, the version-line conflict is documented              |
+| **Support line and its patches**                | gitflow              | covered; no merge back, by design                             |
+| **Abandoned branch, early finalize, wrong tag** | gitflow              | covered by guards and documented                              |
+| **A sync pull request left unmerged**           | gitflow              | covered by the tag-exists guard                               |
+| **`main` requires branches up to date**         | gitflow              | **gap**: release after release shows `BEHIND`; not documented |
+| **Merge methods differ by branch**              | gitflow              | **gap**: not documented, verified here with rulesets          |
+| **Release notes from the merged pull requests** | both                 | `release.create` takes a notes file; the skills produce them  |
+| **Trunk, unprotected `main`, owner direct**     | trunk                | covered                                                       |
+| **Trunk, protected `main`**                     | trunk                | **gap**: the bump and tag cannot reach `main`                 |
+| **Trunk, a patch for an old version**           | trunk                | **gap**: the support tasks live only in the gitflow namespace |
+| **A repository that has never released**        | both                 | unproven in practice; the first release is where it shows     |
+
+## Recommended direction
+
+Items 1 to 8 are approved (the owner, 2026-12-22, who also allowed changing anything in repo-tasks
+and asked that the flows be exercised on throwaway repositories until every git operation and
+failure is clear). The semver design below drives the order; nothing is built until its milestone
+says so.
+
+1. **Release and hotfix pull requests merge with a merge commit; document it as part of the model**,
+   with the lab's table as the reason, and say that features squash. A repository that wants squash
+   for everything else needs the two-ruleset recipe (the JSON is in the throwaway test and goes in
+   the doc).
+2. **`release_finalize` and `hotfix_finalize` check the method that was used.** After the PR reads
+   `MERGED`, `git merge-base --is-ancestor <release head> origin/main` says whether it was a merge
+   commit. If it was squashed, stop before tagging and print what will conflict and the recovery,
+   with an explicit flag for someone who accepts it. It reads state, like the other guards.
+3. **No automatic `sync-ours`.** It silently drops anything only `main` had; a hotfix hunk would go
+   with it. When a sync does conflict, print the recipe: take `develop`'s content, take the
+   release's version line.
+4. **Document the protection settings**: `main` requires the checks but not "up to date", and the
+   guard job gets a short name since its name is the required-check context.
+5. **`*_finish` accepts `--title` and `--body-file`**, which is the open plan on the placeholder
+   body, so a description written by the pr-scribe skill is what the pull request carries. No
+   dependency on the skill.
+6. **Trunkflow for a protected trunk**: `cut --pr` branches `release/<version>` off the trunk, bumps
+   on it and opens the pull request, and a `finalize` tags the merged tip. A trunk has no second
+   branch to reconverge, so squash is right here and no sync exists.
+7. **Make the support tasks reachable from a trunk repository**, or say that a trunk repo patching
+   an old version needs gitflow's `support` line.
+8. **Keep the lab as unit tests**: local repositories, no network, one test per cell of the table,
+   so the strategy table cannot rot. The twin keeps what needs GitHub.
+
+## Semver, made a rule of the flow rather than a habit
+
+The owner asked for semver to be "a very serious part of all this", and for merging `main` into
+`develop` to move the version on, for example `1.2.3` to `1.3.0.dev0`, "to avoid a semver mess at
+the next merge if someone is careless". Today `develop` carries the released number after a sync, so
+it holds `1.2.3` while holding unreleased work, and a careless merge of `main` can set it back to
+whatever `main` says. bump-my-version was probed (1.5.1): with a `dev` part in the scheme every
+transition below round-trips when stated outright with `--new-version` (`1.4.0.dev0`, `1.4.0rc1`,
+`1.4.0rc2`, `1.4.0`, `1.5.0.dev0`, `2.0.0.dev0`), while part arithmetic on a dev version is wrong
+(`minor` from `1.4.0.dev0` gave `1.5.0rc1.dev0`). So a transition that touches a dev version is
+always stated outright.
+
+**What a version file may hold, by where it is**
+
+| **Where**           | **Holds**                       | **Means**                                                     |
+| ------------------- | ------------------------------- | ------------------------------------------------------------- |
+| **`develop`**       | `X.Y.0.dev0`                    | the next release is at least `X.Y.0`; never a released number |
+| **`release/X.Y.0`** | `X.Y.0rcN`, then `X.Y.0`        | a candidate of exactly the version the branch is named for    |
+| **`main`**          | a final `X.Y.Z`, equal to a tag | what shipped                                                  |
+| **`hotfix/X.Y.Z`**  | `X.Y.Z` (or `rcN` with `--rc`)  | the latest tag on `main`, plus one patch                      |
+| **`support/X.Y`**   | `X.Y.Z` patches                 | a line that never reconverges; each above its own latest tag  |
+
+**The rules**
+
+1. A final version is tagged once and never reused; the tag-exists guard stays.
+2. Order is numeric by base, and for one base `dev < rc < final` (the same in PEP 440 and SemVer 2,
+   already measured). `Version` gains an ordering, and "the later of two" is how every version
+   conflict is settled.
+3. After a release, `develop` is set to `X.(Y+1).0.dev0` in the same pull request that syncs `main`
+   into it, and never to a lower dev base than it already holds. A dev base is a floor, not a
+   promise: the release part is still chosen at `release_start`.
+4. **A release is refused if its version is lower than `develop`'s dev base**, so a patch cannot be
+   cut from a `develop` that already promises a minor. Patches ship as hotfixes from `main`.
+5. **A release is refused if its part is below the impact recorded since the last tag**, read from
+   `Impact:` trailers in the merged commits (pr-scribe writes them; a repository without them has no
+   floor). Under `0.x` a recorded major means minor, the existing rule; from `1.0` a major means
+   major, as `versioning.md` already says.
+6. **Syncing resolves a version conflict by the later version**, mechanically, so the documented
+   "expected" conflict of a hotfix redirect stops being a manual step. Any other conflict stops the
+   task with the recovery printed.
+7. **`version.verify` checks the table above for the current branch** and is what CI runs on a pull
+   request, so a careless merge that moves `develop` back to a released number fails a check instead
+   of reaching the next release.
+8. Dev builds (`set_dev`) keep their git-derived distance, now counted from the committed `.dev0`
+   base when there is one, so an artifact built from `develop` is `X.Y.0.devN+g<hash>` and agrees
+   with the file.
+
+Trunkflow does not get a committed dev version: a trunk is always shippable, its file names the last
+release, and `set_dev` already stamps anything built after it. That choice is recorded in
+`versioning.md` with the reason.
+
+## Milestones
+
+Each is its own commit in repo-tasks, through its gate, and each ends with the lab or the throwaway
+repository showing it work. Tick them here as they land.
+
+- [ ] **M1 Version model**: `Version` ordering, a committed `.devN`, `next_version` for the dev and
+      outright transitions, the bump config's dev part, the integration pin extended.
+- [ ] **M2 `version.verify`** and `version.set-next`.
+- [ ] **M3 Gitflow**: release start guards (dev base, impact floor), squash detection at finalize,
+      the sync branch cut from `develop` with version-aware conflict resolution and the next-dev
+      commit, `--title` and `--body-file` on every finish.
+- [ ] **M4 Trunkflow for a protected trunk**: `cut --pr` and `finalize`.
+- [ ] **M5 Support lines** reachable from a trunk repository, with the semver guards.
+- [ ] **M6 The lab as unit tests**, one per cell of the table, plus the version transitions.
+- [ ] **M7 Documentation**: every workflow and failure as the exact git commands and the state each
+      leaves, in `release-flow.md`; the rules above in `versioning.md`; the protection and ruleset
+      recipe.
+- [ ] **M8 Exercised on a throwaway repository** with the real tasks: feature, release with
+      candidates, hotfix alone and into an open release, support, a squashed release, a careless
+      merge, trunk with a protected `main`. Whatever breaks is fixed and recorded.
+
+## Open questions
+
+- [NEEDS CLARIFICATION: Should a squash-merged release be refused outright, or allowed with a flag,
+  for the private repository whose settings allow squash only? Leaning: refuse by default, an
+  explicit `--allow-squash` for those who accept the consequences.]
+- [NEEDS CLARIFICATION: Does a trunk repository ever need a release candidate, or is that always the
+  reason to choose gitflow?]
