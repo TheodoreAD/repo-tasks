@@ -22,9 +22,7 @@ no change; a narrowed run says what it left out and which later step covers it.
 2. **The import graph, reported**, and a layering check with an allowlist that only shrinks. Compare
    with import-linter first and settle on one. Built: `inv imports.report [--write]`,
    `inv quality.imports-check` in the gate, `contributing/imports.md`.
-3. **One shared worker limit**: what the game repo's limiter does that `ledger.py` does not (a slot
-   for a whole gate, lower priority, a direct `pytest` takes a slot, crashed runs). Off by default.
-   Leave the machine's `capacity` files alone.
+3. **One shared worker limit**: built (decisions below).
 4. **Faster runs**: waits for a message from the driver.
 5. **Docs and skill**: the three sizes of run and what makes a selection grow, in `contributing/`;
    carry out `plans/2026-09-29-ship-a-skill-for-running-repo-tasks.md` if it is ready, else say what
@@ -48,6 +46,16 @@ no change; a narrowed run says what it left out and which later step covers it.
 
 - [DECISION: import-linter for the rules, `ast` for the measurement; reasons and costs in
   `contributing/imports.md`. It is not added to the `repo-tasks-quality` manifest.]
+
+## Decisions for piece 3
+
+- [DECISION: still off by default and turned on by `REPO_TASKS_LEDGER=1` in the user's environment;
+  that variable is not set on this machine, and setting it is the driver's to propose to the user.]
+- [DECISION: a gate holds its slot from a first pre-step to process exit (`hold_for_the_run`).]
+- [DECISION: `first=True` is offered to a repo's own task and used by nothing here.]
+- [DECISION: a timeout still runs anyway; the game repo's limiter exits 3.]
+- Found on this machine, left alone: the ledger's `capacity` file reads 4, while the user's number
+  for the machine is 8.
 
 ## Reports to the driver
 
