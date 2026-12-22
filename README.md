@@ -234,6 +234,8 @@ with a message naming the task.
 | `inv helm.push`                         | network         |
 | `inv javascript.audit`                  | network         |
 | `inv javascript.install`                | network         |
+| `inv protect.apply`                     | gh, network     |
+| `inv protect.status`                    | gh, network     |
 | `inv release.create`                    | gh, network     |
 | `inv release.push-tag`                  | network         |
 | `inv repo-tasks.stamp`                  | network         |

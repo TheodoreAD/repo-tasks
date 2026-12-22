@@ -21,6 +21,7 @@ from . import (
     gitflow,
     helm,
     javascript,
+    protect,
     quality,
     release,
     runner,
@@ -55,6 +56,7 @@ ns.add_collection(Collection.from_module(quality), name="quality")
 ns.add_collection(Collection.from_module(testing), name="test")
 ns.add_collection(Collection.from_module(version), name="version")
 ns.add_collection(Collection.from_module(semver), name="semver")
+ns.add_collection(Collection.from_module(protect), name="protect")
 ns.add_collection(Collection.from_module(gitflow), name="gitflow")
 ns.add_collection(Collection.from_module(trunkflow), name="trunkflow")
 ns.add_collection(Collection.from_module(release), name="release")
