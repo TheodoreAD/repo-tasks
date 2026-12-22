@@ -328,7 +328,7 @@ def test_hold_waits_its_turn_reports_it_and_never_sleeps_for_real(make, clock):
         assert grant is not None
         assert grant.workers == 4
     assert len(slept) == 25
-    assert any("waiting for a slot (8 of 8 workers spent) [test.unit]" in line for line in lines)
+    assert any("waiting for a slot (8 of 8 workers spent) [test.unit]; held by pid " in line for line in lines)
     assert len([line for line in lines if "waiting" in line]) == 2  # at 0 s and at 20 s, not every poll
 
 

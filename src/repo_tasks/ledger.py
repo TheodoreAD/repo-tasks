@@ -423,18 +423,21 @@ class Ledger:
     def release(self, grant: Grant) -> None:
         _remove(grant.path)
 
+    def holding(self) -> list[str]:
+        """Who holds slots, one phrase each: the process, what it runs, its workers and how long."""
+        found: list[str] = []
+        for held in self.holders():
+            since = held.get("since")
+            age = self._clock() - since if isinstance(since, int | float) else 0.0
+            found.append(f"pid {held.get('pid')} {held.get('label')} {_workers(held)} worker(s) for {age:.0f} s")
+        return found
+
     def status_lines(self) -> list[str]:
-        live = self.holders()
         lines = [
             f"directory: {self.directory}",
             f"capacity: {sum(self.claimed())} of {self.capacity()} workers spent",
         ]
-        for held in live:
-            since = held.get("since")
-            age = self._clock() - since if isinstance(since, int | float) else 0.0
-            lines.append(
-                f"  holding: pid {held.get('pid')} {held.get('label')} {_workers(held)} worker(s) for {age:.0f} s"
-            )
+        lines.extend(f"  holding: {held}" for held in self.holding())
         lines.append(f"  waiting: {len(self.waiting())}")
         return lines
 
@@ -497,7 +500,8 @@ def _take(
             if waited - last_report >= REPORT_EVERY:
                 last_report = waited
                 spent, total = sum(ledger.claimed()), ledger.capacity()
-                out(f"[ledger] waiting for a slot ({spent} of {total} workers spent) [{label}]")
+                held = "; ".join(ledger.holding()) or "nobody"
+                out(f"[ledger] waiting for a slot ({spent} of {total} workers spent) [{label}]; held by {held}")
             sleep(poll)
     finally:
         _remove(ticket)
