@@ -137,7 +137,9 @@ def _develop_or_none(c: Context) -> str | None:
     """The development branch if the repository has one, here or on origin, else None: a trunk-based
     repository never created it, and its branches are not held to a development version."""
     develop = develop_branch()
-    refs = c.run(f"git for-each-ref --format=%(refname) refs/heads/{develop} refs/remotes/origin/{develop}", hide=True)
+    refs = c.run(
+        f'git for-each-ref --format="%(refname)" refs/heads/{develop} refs/remotes/origin/{develop}', hide=True
+    )
     return develop if refs.stdout.strip() else None
 
 

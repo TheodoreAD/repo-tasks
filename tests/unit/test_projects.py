@@ -9,6 +9,7 @@ member dir with no pyproject.toml, a table-less root), independent of whatever t
 happens to look like."""
 
 import ast
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -70,6 +71,27 @@ def test_no_literal_command_is_single_quoted():
         and node.args
         and "'" in "".join(_literal_parts(node.args[0]))
     ]
+    assert offenders == []
+
+
+def test_no_literal_command_has_a_parenthesis_outside_double_quotes():
+    # bash reads `%(refname)` as a syntax error, cmd.exe does not: the unquoted form passed on the machine this was
+    # written on and failed on the first Linux runner (`git for-each-ref --format=%(refname)`, 2026-12-22).
+    source = Path(projects.__file__).parent
+    offenders = []
+    for module in sorted(source.glob("*.py")):
+        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "run"
+                and node.args
+            ):
+                continue
+            literal = "".join(_literal_parts(node.args[0]))
+            outside = re.sub(r'"[^"]*"', "", literal)
+            if "(" in outside or ")" in outside:
+                offenders.append(f"{module.name}:{node.lineno}")
     assert offenders == []
 
 

@@ -124,7 +124,7 @@ def test_a_repository_with_no_develop_branch_has_no_development_rule(facts, monk
 
 @pytest.mark.parametrize(("refs", "expected"), [("refs/remotes/origin/develop\n", "develop"), ("", None)])
 def test_the_development_branch_is_looked_for_here_and_on_origin(refs, expected):
-    command = "git for-each-ref --format=%(refname) refs/heads/develop refs/remotes/origin/develop"
+    command = 'git for-each-ref --format="%(refname)" refs/heads/develop refs/remotes/origin/develop'
     assert _develop_or_none(MockContext(run={command: Result(stdout=refs, exited=0)})) == expected
 
 
