@@ -855,7 +855,9 @@ def test_a_patch_release_cannot_be_cut_from_a_develop_that_promises_a_minor(deve
     number. A patch is a hotfix from the trunk."""
     develop_at("1.4.0.dev0", latest="1.3.0")
     c = _start_clone()
-    with pytest.raises(ValueError, match=r"below develop's development base 1\.4\.0\.dev0.*hotfix"):
+    with pytest.raises(
+        ValueError, match=r"below develop's development base 1\.4\.0\.dev0.*--bump=minor ships 1\.4\.0.*hotfix"
+    ):
         gitflow.release_start.body(c, bump="patch")
     assert not any(call[0][0].startswith("git checkout -b") for call in c.run.call_args_list)
 

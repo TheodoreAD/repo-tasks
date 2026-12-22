@@ -391,11 +391,11 @@ def test_a_conflict_that_is_only_the_version_is_settled_by_the_later_version(lab
 # ---------------------------------------------------------------------------
 
 
-def _hotfix(repo: Lab, bump: str = "patch") -> str:
+def _hotfix(repo: Lab, bump: str = "patch", value: int = 99) -> str:
     repo.on("main")
     gitflow.hotfix_start.body(repo.c, bump=bump)
     branch = current_branch(repo.c)
-    _write(repo.dev / "src" / "app.py", "VALUE = 99\n")
+    _write(repo.dev / "src" / "app.py", f"VALUE = {value}\n")
     _git(repo.dev, "commit", "-qam", "the hotfix")
     gitflow.hotfix_finish.body(repo.c)
     assert repo.hub_merge(branch, "main", "merge")
@@ -452,6 +452,64 @@ def test_a_hotfix_during_an_open_release_goes_into_the_release_and_keeps_its_can
     assert repo.read("origin/main", "src/app.py") == "VALUE = 99\n"
     assert repo.read("origin/develop", "src/app.py") == "VALUE = 99\n"
     assert repo.version("origin/develop") == "0.3.0.dev0"
+
+
+def test_two_hotfixes_in_a_row_each_reach_develop_and_neither_moves_its_line(lab):
+    repo = lab()
+    repo.release()
+    first = _hotfix(repo)
+    assert repo.hub_merge(f"sync/{first}", "develop", "merge")
+    second = _hotfix(repo, value=100)
+    assert (first, second) == ("v0.1.1", "v0.1.2")  # the second counts from the first's tag, on main
+    assert repo.hub_merge(f"sync/{second}", "develop", "merge")
+    assert repo.version("origin/main") == "0.1.2"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    assert repo.tags() == ["v0.1.0", "v0.1.1", "v0.1.2"]
+    repo.verify("develop")
+    repo.verify("main")
+
+
+def test_a_hotfix_does_not_lower_a_development_base_that_was_raised_to_a_major(lab):
+    """develop was raised to 1.0.0.dev0 on purpose; a 0.1.1 hotfix reaching it must leave that alone."""
+    repo = lab()
+    repo.release()
+    repo.on("develop")
+    set_version(repo.c, "1.0.0.dev0")
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    tag = _hotfix(repo)
+    assert repo.hub_merge(f"sync/{tag}", "develop", "merge")
+    assert repo.version("origin/develop") == "1.0.0.dev0"
+    repo.verify("develop")
+    with pytest.raises(ValueError, match=r"--bump=major ships 1\.0\.0"):  # the refusal names the part that fits
+        gitflow.release_start.body(repo.c, bump="minor")
+    _git(repo.dev, "checkout", "-q", "develop")
+    assert repo.release(bump="major") == "v1.0.0"  # the release is the base the owner chose
+
+
+def test_a_major_release_moves_develop_to_the_next_minor_of_the_new_major(lab):
+    repo = lab()
+    repo.release()
+    assert repo.release(bump="major") == "v1.0.0"
+    assert repo.version("origin/main") == "1.0.0"
+    assert repo.version("origin/develop") == "1.1.0.dev0"
+    repo.verify("develop")
+
+
+def test_release_candidates_are_tagged_on_the_branch_and_the_final_follows_them(lab):
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert repo.version("HEAD") == "0.1.0rc1"
+    gitflow.release_candidate.body(repo.c)
+    gitflow.release_candidate.body(repo.c)
+    assert repo.version("HEAD") == "0.1.0rc3"
+    assert repo.tags() == ["v0.1.0rc2", "v0.1.0rc3"]  # rc1 is the start's own and is tagged by hand
+    assert "v0.1.0rc3" in _git(repo.dev, "ls-remote", "--tags", "origin").stdout
+    repo.verify("release/0.1.0")
+    repo.finish_release("release/0.1.0", "merge", "merge")
+    assert repo.version("origin/main") == "0.1.0"
+    assert repo.tags() == ["v0.1.0", "v0.1.0rc2", "v0.1.0rc3"]
+    repo.verify("develop")  # the rc tags are not final releases and do not count as one
 
 
 # ---------------------------------------------------------------------------

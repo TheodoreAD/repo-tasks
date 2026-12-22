@@ -165,10 +165,17 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
     _require_impact_floor(c, bump, latest)
     version = next_version(latest.pep440(), bump, rc=False)
     if Version.parse(version).key() < base.key():
+        # Name the part that actually reaches the base: with the base raised to a major, `minor` does not.
+        fitting = [
+            part
+            for part in ("minor", "major")
+            if Version.parse(next_version(latest.pep440(), part, rc=False)).key() >= base.key()
+        ]
+        advice = f"--bump={fitting[0]} ships {next_version(latest.pep440(), fitting[0], rc=False)}" if fitting else ""
         raise ValueError(
             f"a {bump} release would ship {version}, below {develop_branch()}'s development base "
-            f"{base.pep440()}.dev0 — that branch already holds work for {base.pep440()}. Release "
-            f"{base.pep440()} or higher (--bump=minor or major); a patch of v{latest.pep440()} is a hotfix"
+            f"{base.pep440()}.dev0 — that branch already holds work for {base.pep440()}. Release at least that "
+            f"({advice}); a patch of v{latest.pep440()} is a hotfix"
         )
     return version, True
 
