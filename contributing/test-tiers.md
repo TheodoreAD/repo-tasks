@@ -23,7 +23,9 @@ where every strategy question was answered (squash or merge commit, develop idle
 before or during a release), so the table in the release-flow plan cannot rot. It needs no network,
 never skips, and is slow because each scenario runs `bump-my-version` several times; run it with
 `pytest tests/integration/test_gitflow_lab.py` after any change to `gitflow.py`, `syncback.py`,
-`trunkflow.py` or `semver.py`.
+`trunkflow.py` or `semver.py`. On Windows a scenario takes 20 to 60 seconds, almost all of it
+starting processes; the whole lab takes about 20 seconds in WSL, on its own disk, split over eight
+pytest processes, so iterate there and run the touched scenarios on Windows.
 
 `inv test.all` runs the unit tier then the whole integration tier. `inv test.smoke` and
 `inv test.regression` slice the integration tier by the `smoke` marker — the fast happy-path set

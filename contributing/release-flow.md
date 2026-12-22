@@ -215,10 +215,14 @@ time it is tried, so the pull request opens with the one-line body and the next 
 commands that repair it. Refusing would leave a published release with no way back into `develop`
 over a piece of prose.]
 
-The last two lines `*_finalize` prints are the sync's merge command and the one that drafts the
-GitHub release. With `release-herald` that is `herald.py publish --tag <tag> --notes-from-pr <N>`,
-where N is the pull request that **shipped** (the notes are proposed there), not the sync's; without
-it, `inv release.create --draft`. No release is created by the task.
+The last steps `*_finalize` prints are the sync's merge command
+(`pr_scribe.py merge <N> --wait 600`: right after opening, the checks are pending and a merge
+without a wait is refused) and the one that drafts the GitHub release. After a hotfix went into an
+open release there is one between them, which brings that release's branch and pull request up to
+date. For the draft, with `release-herald` that is
+`herald.py publish --tag <tag> --notes-from-pr <N>`, where N is the pull request that **shipped**
+(the notes are proposed there), not the sync's; without it, `inv release.create --draft`. No release
+is created by the task.
 
 ### Every stopping point prints what to run next
 
@@ -332,10 +336,15 @@ re-run the task. Offline, or with no `origin`, the check is skipped, and a faile
 
 ### Abandoning a release or hotfix branch
 
-The cheap one, by construction: branch-then-bump means `develop`/`main` never received anything.
-Delete the branch (`git branch -D release/<v>`, plus `git push origin --delete release/<v>` and
-closing its PR if `*_finish` already ran). The version number was never tagged, so it stays
-available and the next `release_start` computes it again.
+The cheap one, by construction: branch-then-bump means `develop`/`main` never received anything. The
+version number was never tagged, so it stays available and the next `release_start` computes it
+again. While the branch exists, that start refuses and prints both ways on, carry on with it or give
+it up (close its PR, `git push origin --delete release/<v>`, `git branch -D release/<v>`), and
+deletes nothing itself.
+
+[DECISION: **candidate tags of an abandoned cycle stay.** A tag-triggered workflow may have
+published them, which cannot be taken back, so no printed recovery deletes one. The next cycle's
+first candidate is the number after the last tagged one instead.]
 
 ### `*_finalize` run before the PR merged
 
@@ -376,12 +385,13 @@ another clone it is there once that clone has fetched `main` since the release (
 tags into fetched history), so a stale clone that skipped fetching can still get past it.
 
 Recovery is re-creating what `*_finalize` did: `git checkout -b sync/<tag> origin/develop`,
-`git merge <tag>`, push it, open a PR into `develop` (or into the open `release/*` branch for a
-hotfix — the redirect rule applies to the retry as much as to the original), merged with a **merge
-commit**. There is no task for this on purpose: the merge itself is the PR stage a team cannot
-automate. Since 2026-12 `release_start` also refuses outright when `develop` does not contain `main`
-(a sync never merged, squashed, or a hotfix that never arrived), so the stale number is no longer
-the only symptom.
+`git merge <tag>`, `inv semver.set-next` if the merge left the released version in the file
+(`inv semver.verify` says so), push it, open a PR into `develop` (or into the open `release/*`
+branch for a hotfix — the redirect rule applies to the retry as much as to the original), merged
+with a **merge commit**. There is no task for this on purpose: the merge itself is the PR stage a
+team cannot automate. Since 2026-12 `release_start` also refuses outright when `develop` does not
+contain `main` (a sync never merged, squashed, or a hotfix that never arrived), so the stale number
+is no longer the only symptom.
 
 [DECISION: both guards read state that already exists (`gh`'s PR state, the local tag list) instead
 of tracking flow progress in a file. The tool stays stateless — `<support>` is passed explicitly at
@@ -517,6 +527,72 @@ What the runs showed beyond pass or fail:
   unmerged new PR.
 - Rebase merge was not driven. Nothing in `gitflow.py` depends on the strategy beyond the PR state,
   which held for squash and merge commits alike.
+
+### Rehearsing a release on a throwaway repository
+
+The lab and the twin prove the tasks. A rehearsal proves a **particular repository's** release: its
+history, its checks, and what `pr-scribe` and `release-herald` write about it. Do one before a first
+release, which is the odd one (no earlier tag, every file new, the whole history in one pull
+request), and after changing the tasks or either skill. It needs GitHub, since the checks and the
+rulesets are part of what is tested.
+
+**Use one throwaway repository that exists for this, and reset it**, rather than making one per
+trial. It is public, because rulesets need that on a free plan, so rehearse only what may be public.
+Nothing depends on it and everything in it may be destroyed.
+
+**Reset it to a copy of the real one:**
+
+1. List its releases, tags, branches and rulesets, so that anything left from the last round is
+   seen.
+2. Delete its rulesets, which refuse the forced push:
+   `gh api -X DELETE repos/<owner>/<throwaway>/rulesets/<id>`.
+3. Delete its releases, drafts included, then every tag, then every branch but `main` and `develop`,
+   which also closes the pull requests that were open.
+4. From a clone of the real repository, `git push --force` `main` and `develop` **to the throwaway's
+   full URL, never to a remote name**: this is the one command here that destroys something when it
+   goes to the wrong place.
+5. In a fresh clone of the throwaway, put the protection back with `inv protect.apply`, giving it
+   the real repository's model and checks, and confirm it with `inv protect.status`.
+6. List everything again and expect two branches, no tag and no release.
+
+**Pin the commit under test.** Run repo-tasks at an exact commit, not at a branch, and write that
+commit down beside the result, with the skills' own. Where the project's environment holds
+repo-tasks, the pin belongs in the commit that is pushed at the reset, because `release-start`
+refuses a dirty tree.
+
+**The happy path**, with both skills installed:
+
+1. `inv gitflow.release-start --bump minor`.
+2. `pr_scribe.py describe` for the release branch, then `inv gitflow.release-finish --body-file`.
+3. `herald.py collect --proposed` and `herald.py propose` on the release pull request. The throwaway
+   has the commits and not the pull requests, so `--pulls-repo` names the real repository, and so
+   does pr-scribe's `--repo` in step 2.
+4. `pr_scribe.py merge` of the release, then `inv gitflow.release-finalize`.
+5. The two commands it prints: the sync's merge, and `herald.py publish --notes-from-pr`.
+
+It passes when a reviewer can read the description (about 500 words, without the one-line-per-member
+list), the proposal reads as the release a user will see and is the draft's body, the sync merges
+with no hand edit under the subject `Merge v<ver> into develop (#N)`, and `inv semver.verify` passes
+on `main` and on `develop`.
+
+**Then each unhappy path once, following what is printed and nothing else.** One that needs a step
+the message does not name has failed, even if the release can be saved:
+
+| **Path**                      | **How to cause it**                                                                            | **What it must print, and what following it must give**                                                                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **A sync that conflicts**     | change one line differently on the release branch and on `develop`, then finalize              | refused, checkout clean, steps ending in a second finalize; that opens a sync whose description names the file and the side kept, and `develop` ends on its next development version |
+| **A candidate cycle**         | `release-candidate --open-pr`, a fix with `release-push`, a second candidate, `release-finish` | one draft that cannot be merged, whose description and proposal follow every push; ready after the finish; `propose` refuses after the merge                                         |
+| **A hotfix during a release** | push the release branch, then ship a hotfix                                                    | the sync targets the release branch and leaves its candidate version alone; the steps say how to bring that branch up to date                                                        |
+| **An abandoned release**      | `release-start` twice, once with the branch only local and once after `release-finish`         | refused with both ways on, and nothing deleted; each way works, and the next start goes through                                                                                      |
+| **Finalize before the merge** | `release-finalize` with the pull request open                                                  | refused in one message, no tag                                                                                                                                                       |
+| **A squash-merged release**   | allow squash on `main` for this, and squash it                                                 | refused, no tag; after the revert, a new pull request from `release-finish` and a merge commit, finalize goes through                                                                |
+
+[PITFALL: **the suite was green while two of these were broken.** An abandoned branch ended in git's
+own `fatal: a branch named ... already exists`, and a conflicting sync, resolved exactly as printed,
+left `develop` holding the released version while `semver.verify` called the sync branch right. Both
+were found 2026-12-22 by following the advice, which no test did. The lab's last section now takes
+the commands out of each message and runs them, so a rehearsal is for what only GitHub and the
+skills can show.]
 
 ### The protected trunk, on GitHub
 

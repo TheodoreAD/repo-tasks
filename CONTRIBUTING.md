@@ -24,7 +24,7 @@ tab, so this is what keeps a failed run from going unnoticed; see
   list and `inv help --topic` can show its first sentence and first paragraph.
 - [`contributing/release-flow.md`](contributing/release-flow.md) — how gitflow is applied (branch
   first, then bump; PR mode as two steps; the hotfix redirect; `support/*`), the known bad states
-  and how to get out of each.
+  and how to get out of each, and how to rehearse a release on a throwaway repository.
 - [`contributing/versioning.md`](contributing/versioning.md) — semver bumped explicitly, version
   groups, the python/docker/helm format split, why bump-my-version, and why `uv.lock` moves with the
   bump.
