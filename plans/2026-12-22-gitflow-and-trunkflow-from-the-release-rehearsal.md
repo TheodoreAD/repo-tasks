@@ -204,10 +204,9 @@ repository showing it work. Tick them here as they land.
 - [x] **M7 Documentation**: `contributing/git-operations.md` (every operation as commands and the
       state it leaves, every failure with the way out, the ruleset and protection recipe), the rules
       in `versioning.md`, `release-flow.md` corrected, the lab in `test-tiers.md`.
-- [ ] **M8 Exercised on GitHub** with the real tasks. Done: the twin suite, 11 of 11 green against
-      the changed tasks (below). Not yet: a fresh throwaway repository with the rulesets from the
-      recipe, to prove GitHub refuses a squash into `main` and a merge commit into a squash-only
-      branch the way the doc says, with a protected trunk running `cut --pr` end to end.
+- [x] **M8 Exercised on GitHub** with the real tasks: the gitflow twin (11 of 11) against the
+      changed tasks, and a protected trunk against a throwaway repository with a squash-only ruleset
+      (3 of 3, `tests/integration/test_trunkflow_twin_integration.py`). Findings below.
 
 ## What the real GitHub twin found (M8, so far)
 
@@ -260,3 +259,17 @@ Each of these was a prediction that the lab confirmed or corrected, and each is 
   explicit `--allow-squash` for those who accept the consequences.]
 - [NEEDS CLARIFICATION: Does a trunk repository ever need a release candidate, or is that always the
   reason to choose gitflow?]
+
+## What the protected-trunk trial found (M8)
+
+The throwaway repository is `TheodoreAD/repo-tasks-trunk-trial-4eab3828aa86` (public, left in place:
+the `gh` token has no `delete_repo` scope).
+
+1. A direct push is refused (`GH013`) and a merge commit is refused by the host ("Merge commits are
+   not allowed on this repository"), so the squash-only ruleset needs nothing from the task.
+2. **`finalize` tags the pull request's own commit.** The first trial merged the other pull request
+   before the release and so could not tell the tip from the release commit; the second merged the
+   release first. Tag `v0.3.0` was on the release's squash commit, lacked the later file, and `main`
+   kept it.
+3. `semver.verify` passes on a trunk with no `develop`, before and after.
+4. Not driven: a support line on GitHub (the lab covers it in both models), and a rebase merge.
