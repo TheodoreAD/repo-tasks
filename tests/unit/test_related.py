@@ -1027,6 +1027,34 @@ def square():
     assert select(tmp_path, ["src/pkg/hooks.py"], scope=scope).tests == (expected if scope == "safe" else ())
 
 
+@pytest.mark.parametrize("scope", ["safe", "merge", "branch"])
+def test_a_narrowed_scope_ties_a_data_file_to_names_holding_its_id_and_to_any_case(tmp_path, scope):
+    _write(
+        tmp_path,
+        {
+            "data/doors.ink": "x\n",
+            "tests/unit/test_iso_doors.py": "def test_a():\n    pass\n",
+            "tests/unit/test_quoted.py": 'NAME = "Doors"\n',
+            "tests/unit/test_other.py": "X = 1\n",
+        },
+    )
+    picked = select(tmp_path, ["data/doors.ink"], scope=scope)
+    expected = {
+        "safe": None,
+        "merge": ("tests/unit/test_iso_doors.py", "tests/unit/test_quoted.py"),
+        "branch": ("tests/unit/test_iso_doors.py",),
+    }[scope]
+    if expected is None:
+        assert picked.everything
+    else:
+        assert picked.tests == expected
+
+
+def test_a_document_is_tied_to_no_test_by_its_name(tmp_path):
+    _write(tmp_path, {"docs/doors.md": "x\n", "tests/unit/test_iso_doors.py": 'N = "Doors"\n'})
+    assert select(tmp_path, ["docs/doors.md"], scope="merge").tests == ()
+
+
 def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):
     before = "def room():\n    return 1\n"
     _write(

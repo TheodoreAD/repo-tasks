@@ -85,7 +85,11 @@ adds tests, and the answer without it was a silent miss.]
   it (63 test files against 21 for one module in the game repo).
 - **A data file's id counts as a mention**: the id in quotes or `folder/id`, four characters or
   more, and never the bare word. The file name and the path count in every scope, as before. A file
-  called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why.
+  called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why. The
+  id is read in any case (`"Plants"` for `plants.yaml`).
+- **A data file is tied to the tests with its id inside their file name** (`doors.ink` to
+  `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`,
+  `.txt`), whose name is an ordinary word.
 - **With `[test] hub` declared, `merge` follows no chain of three imports through a hub**, a module
   more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
   alone. Each such test is listed as left to the full gate. Without the key nothing changes.

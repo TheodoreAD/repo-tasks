@@ -569,20 +569,33 @@ def _is_import_reason(reason: str) -> bool:
 # Stems too common to be an id: every repo has a README, and most data folders an index.
 _PLAIN_STEMS = frozenset({"readme", "index", "default", "config", "__init__"})
 _SHORTEST_ID = 4
+# Prose, which is named by words every test uses: its id is read as written, and ties no test by name.
+_DOCUMENTS = frozenset({".md", ".rst", ".txt"})
+
+
+def _asset_id(changed: str) -> str | None:
+    """The id a data file goes by, its stem, or None where the stem is too plain to be one."""
+    path = PurePosixPath(changed)
+    stem = path.stem
+    if path.suffix == ".py" or len(stem) < _SHORTEST_ID or stem.lower() in _PLAIN_STEMS:
+        return None
+    return stem
 
 
 def _id_mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
     """The tests that name a data file as content without its extension: the id in quotes, or
-    `folder/id`. Never the bare word, which prose and identifiers are full of."""
+    `folder/id`, in any case unless it is a document. Never the bare word, which prose and
+    identifiers are full of."""
     path = PurePosixPath(changed)
-    stem = path.stem
-    if path.suffix == ".py" or len(stem) < _SHORTEST_ID or stem.lower() in _PLAIN_STEMS:
+    stem = _asset_id(changed)
+    if stem is None:
         return {}
     word = re.escape(stem)
     patterns = [rf"""(["']){word}\1"""]
     if path.parent.name:
         patterns.append(rf"(?<![\w-]){re.escape(path.parent.name)}/{word}(?![\w.-])")
-    named = re.compile("|".join(patterns))
+    case = re.NOFLAG if path.suffix.lower() in _DOCUMENTS else re.IGNORECASE
+    named = re.compile("|".join(patterns), case)
     return {test: f"text mention of {stem}, the id of {changed}" for test, text in texts.items() if named.search(text)}
 
 
@@ -821,6 +834,19 @@ def _follow_name(tree: _Tree, path: str, picks: _Picks) -> None:
             picks.own.add(test)
 
 
+def _follow_stem(tree: _Tree, path: str, picks: _Picks) -> None:
+    """A narrowed scope also ties a data file to the tests with its id inside their file name:
+    `doors.ink` to `test_iso_doors.py`."""
+    stem = _asset_id(path)
+    if stem is None or PurePosixPath(path).suffix.lower() in _DOCUMENTS:
+        return
+    wanted = stem.lower().replace("-", "_")
+    for test in tree.tier:
+        if wanted in PurePosixPath(test).stem.lower():
+            picks.why.setdefault(test, f"named for {path}")
+            picks.own.add(test)
+
+
 def _helper_users(tree: _Tree, path: str) -> frozenset[str] | None:
     """The tests a changed test helper reaches by the names they take (`helper_names.py`); None for
     anything else, or where names cannot tell, which leaves it to the imports."""
@@ -885,6 +911,9 @@ def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
     _follow_name(tree, path, picks)
     if not picks.why and not picks.by_name:
         _follow_mentions(tree, path, picks)
+    # After the mentions, so a name match never stands in for them.
+    if tree.narrowed:
+        _follow_stem(tree, path, picks)
     # Added after the rest, so declaring a coupling never takes a test out of a selection.
     for coupling in tree.rules.couplings:
         if _matching([path], [coupling.changed]):
