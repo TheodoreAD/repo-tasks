@@ -102,8 +102,10 @@ def _unmerged(c: Context) -> list[str]:
     return c.run("git diff --name-only --diff-filter=U", hide=True).stdout.split()
 
 
-def _settle_conflicts(c: Context, tag: str, target: str, sync_branch: str, original: str) -> None:
-    """Resolve what the merge left, or put everything back and say how to do it by hand."""
+def _settle_conflicts(c: Context, tag: str, target: str, sync_branch: str, original: str, resume: str) -> None:
+    """Resolve what the merge left, or put everything back and say how to do it by hand. `resume` is how
+    the caller is run again: it takes the resolved branch from there, so the version is settled and the
+    pull request opened by the same code as when nothing conflicts."""
     files = _unmerged(c)
     resolved: dict[str, str] = {}
     stuck: list[str] = []
@@ -127,9 +129,8 @@ def _settle_conflicts(c: Context, tag: str, target: str, sync_branch: str, origi
             f"and its branch removed, and the checkout is back on {original}; {tag} is already tagged and pushed, "
             f"and the finished branch is kept, so only the way back into {target} is open. To finish by hand: "
             f"`git checkout -b {sync_branch} origin/{target}`, `git merge {tag}`, resolve the files (for a version "
-            f"line keep the later one), `git add` them, `git commit --no-edit`, `inv semver.verify`, "
-            f"`git push -u origin {sync_branch}`, open the pull request into {target} and merge it with a MERGE "
-            "COMMIT, then delete the finished release/hotfix branch. A squash-merged release is the usual "
+            f"line keep either one), `git add` them, `git commit --no-edit`, then {resume}, which settles the "
+            "version, opens the pull request and removes the finished branch. A squash-merged release is the usual "
             "cause: it left no ancestry, so every line develop changed since the cut conflicts "
             "(contributing/release-flow.md)"
         )
@@ -153,25 +154,46 @@ def settle_version(c: Context, before: str, tag: str, develop: bool, group: str 
     return after
 
 
-def merge_into(c: Context, tag: str, target: str, sync_branch: str, develop: bool, group: str | None) -> str:
+def _finished_by_hand(c: Context, tag: str, sync_branch: str) -> bool:
+    """Whether `sync_branch` already holds the merge, from an earlier run or a person who resolved its
+    conflict; checks it out if so. One on origin wins, being what a pull request would show. A local
+    one is kept only when it contains the tag: cutting it again would throw a resolution away."""
+    if c.run(f"git ls-remote --heads origin {quote(sync_branch)}", hide=True).stdout.strip():
+        c.run(f"git fetch origin {quote(sync_branch)}", echo=True)
+        c.run(f"git checkout -B {quote(sync_branch)} origin/{quote(sync_branch)}", echo=True)
+        if not c.run(f"git merge-base --is-ancestor {quote(tag)} HEAD", hide=True, warn=True).ok:
+            raise Refusal(
+                f"{sync_branch} is on origin but does not contain {tag}, so it is not the sync. If nobody needs "
+                f"it: `git push origin --delete {sync_branch}`, then re-run this"
+            )
+        return True
+    local = f"refs/heads/{sync_branch}"
+    if not c.run(f"git merge-base --is-ancestor {quote(tag)} {quote(local)}", hide=True, warn=True).ok:
+        return False
+    c.run(f"git checkout {quote(sync_branch)}", echo=True)
+    return True
+
+
+def merge_into(
+    c: Context, tag: str, target: str, sync_branch: str, develop: bool, group: str | None, resume: str
+) -> str:
     """Cut `sync_branch` from `origin/<target>`, merge `tag` into it, and settle the version file.
     Leaves the checkout on `sync_branch`, ready to push; returns the version it holds.
 
     `develop` says the target is the development branch, whose version must also be moved on to the
     next development version. A conflict that is only a version line is resolved by the later
-    version, and any other conflict puts the checkout back as it was and raises with the recovery."""
+    version, and any other conflict puts the checkout back as it was and raises with the recovery, which
+    ends in `resume`. A branch that already holds the merge is taken as it is and only its version is
+    settled: whoever resolved a conflict by hand cannot be expected to know the rule."""
     original = current_branch(c)
     c.run(f"git fetch origin {quote(target)}", echo=True)
-    # A branch left by an earlier run: one that reached origin is the sync, finished and only needing its
-    # pull request, and one that did not is a half-made local copy that is cut again from the target.
-    if c.run(f"git ls-remote --heads origin {quote(sync_branch)}", hide=True).stdout.strip():
-        c.run(f"git fetch origin {quote(sync_branch)}", echo=True)
-        c.run(f"git checkout -B {quote(sync_branch)} origin/{quote(sync_branch)}", echo=True)
-        return current_version(c, group=group)
-    c.run(f"git branch -D {quote(sync_branch)}", echo=True, warn=True)
-    c.run(f"git checkout -b {quote(sync_branch)} origin/{quote(target)}", echo=True)
+    c.run(f"git checkout --detach origin/{quote(target)}", echo=True)
     before = current_version(c, group=group)
+    if _finished_by_hand(c, tag, sync_branch):
+        return settle_version(c, before, tag, develop, group)
+    c.run(f"git branch -D {quote(sync_branch)}", hide=True, warn=True)
+    c.run(f"git checkout -b {quote(sync_branch)} origin/{quote(target)}", echo=True)
     message = quote(f"Merge {tag} into {target}")
     if not c.run(f"git merge --no-ff -m {message} {quote(tag)}", echo=True, warn=True).ok:
-        _settle_conflicts(c, tag, target, sync_branch, original)
+        _settle_conflicts(c, tag, target, sync_branch, original, resume)
     return settle_version(c, before, tag, develop, group)

@@ -91,6 +91,19 @@ def _open_pr_query(branch, url=""):
     return {f"gh pr list --head {branch} --state open --json url --jq .[0].url": Result(stdout=f"{url}\n", exited=0)}
 
 
+def _not_started(branch):
+    """What a start asks before it cuts `branch`: whether it exists here or on origin, and which candidates
+    of its version were ever tagged. Nothing and none."""
+    version = branch.split("/", 1)[1]
+    commands = (
+        f'git for-each-ref --format="%(refname:short)" refs/heads/{branch}',
+        f"git ls-remote --heads origin refs/heads/{branch}",
+        f'git tag --list "v{version}rc*"',
+        f'git ls-remote --tags origin "refs/tags/v{version}rc*"',
+    )
+    return {command: Result(stdout="", exited=0) for command in commands}
+
+
 def _tag_list(tag, exists=False):
     return {f"git tag --list {tag}": Result(stdout=f"{tag}\n" if exists else "", exited=0)}
 
@@ -161,10 +174,11 @@ def test_release_start_branches_off_develop_before_bumping_to_rc1(c):
     assert call_strings[3] == "git remote"
     assert call_strings[4] == ALL_RELEASES  # what has shipped, which the release's version is counted from
     assert call_strings[5] == "git tag --list v0.2.0"  # the final version's tag, which is the branch's name
-    assert call_strings[6] == "git checkout -b release/0.2.0"
+    cut = call_strings.index("git checkout -b release/0.2.0")
+    assert set(_not_started("release/0.2.0")) & set(call_strings[6:cut])  # refused if it was started before
     # A final develop version: rc1 is bump-my-version's own arithmetic for `minor`, no --new-version.
-    assert call_strings[7].startswith("bump-my-version bump minor --config-file ")
-    assert "--new-version" not in call_strings[7]
+    assert call_strings[cut + 1].startswith("bump-my-version bump minor --config-file ")
+    assert "--new-version" not in call_strings[cut + 1]
 
 
 @pytest.mark.parametrize("task", ["release_start", "hotfix_start"])
@@ -182,16 +196,16 @@ def test_hotfix_start_branches_off_main_and_bumps_straight_to_final(c):
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert call_strings[1] == "git checkout main"
     assert call_strings[3] == "git tag --list v0.1.1"
-    assert call_strings[4] == "git checkout -b hotfix/0.1.1"
-    assert call_strings[5].startswith("bump-my-version bump patch --config-file ")
-    assert call_strings[5].endswith(" --new-version 0.1.1")
+    cut = call_strings.index("git checkout -b hotfix/0.1.1")
+    assert call_strings[cut + 1].startswith("bump-my-version bump patch --config-file ")
+    assert call_strings[cut + 1].endswith(" --new-version 0.1.1")
 
 
 def test_hotfix_start_rc_opts_into_the_candidate_cycle(c, capsys):
     gitflow.hotfix_start.body(c, bump="patch", rc=True)
     call_strings = [call[0][0] for call in c.run.call_args_list]
-    assert call_strings[4] == "git checkout -b hotfix/0.1.1"  # still named after the final
-    assert "--new-version" not in call_strings[5]
+    cut = call_strings.index("git checkout -b hotfix/0.1.1")  # still named after the final
+    assert "--new-version" not in call_strings[cut + 1]
     assert "release-candidate" in capsys.readouterr().out
 
 
@@ -201,6 +215,7 @@ def _start_context(behind: str, fetch_ok: bool = True) -> MockContext:
     return MockContext(
         run={
             **_ok("git checkout develop", "git checkout -b release/0.2.0"),
+            **_not_started("release/0.2.0"),
             STATUS: Result(stdout="", exited=0),
             "git remote": Result(stdout="origin\n", exited=0),
             "git fetch origin develop": Result(exited=0 if fetch_ok else 128, stderr="" if fetch_ok else "fatal"),
@@ -249,6 +264,7 @@ def test_a_hotfix_does_not_need_the_trunk_in_develop():
     c = MockContext(
         run={
             **_ok("git checkout main", "git checkout -b hotfix/0.1.1", "git fetch origin main"),
+            **_not_started("hotfix/0.1.1"),
             STATUS: Result(stdout="", exited=0),
             "git remote": Result(stdout="origin\n", exited=0),
             "git rev-list --count main..origin/main": Result(stdout="0\n", exited=0),
@@ -705,6 +721,7 @@ def test_finalize_refuses_a_published_tag_that_points_outside_the_trunk():
 
 def test_finalize_does_not_open_a_second_sync_pull_request(capsys):
     c = _finalize_context("release/0.2.0", "v0.2.0", published_tag=True, open_sync_pr=PR_URL)
+    c.set_result_for("run", "git push origin sync/v0.2.0", Result(exited=0))  # its version, if it had to be settled
     gitflow.release_finalize.body(c)
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert not any(s.startswith("gh pr create") for s in call_strings)
@@ -1034,12 +1051,12 @@ def test_allow_squash_goes_on_and_says_what_to_expect(capsys, syncback_calls):
     gitflow.release_finalize.body(c, allow_squash=True)
     assert "git tag v0.2.0" in [call[0][0] for call in c.run.call_args_list]
     assert "expect a conflict at the next sync" in capsys.readouterr().out
-    assert syncback_calls["merge"] == [("v0.2.0", "develop", "sync/v0.2.0", True, None)]
+    assert [call[:5] for call in syncback_calls["merge"]] == [("v0.2.0", "develop", "sync/v0.2.0", True, None)]
 
 
 def test_a_hotfix_sync_into_an_open_release_is_not_a_development_branch(syncback_calls):
     gitflow.hotfix_finalize.body(_finalize_context("hotfix/0.1.1", "v0.1.1", open_release_branch="release/0.2.0"))
-    assert syncback_calls["merge"] == [("v0.1.1", "release/0.2.0", "sync/v0.1.1", False, None)]
+    assert [call[:5] for call in syncback_calls["merge"]] == [("v0.1.1", "release/0.2.0", "sync/v0.1.1", False, None)]
 
 
 # ---------------------------------------------------------------------------

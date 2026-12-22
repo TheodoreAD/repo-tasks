@@ -12,6 +12,7 @@ strategy lab measured") asked, so the table cannot rot: what does the next relea
 one was merged this way, with develop having moved that way. Needs `git` and `bump-my-version` only, so it never skips.
 """
 
+import re
 import shlex
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from invoke import Config, Context, Result, UnexpectedExit
 
 from repo_tasks import gitflow, pullrequest, semver, syncback, trunkflow
 from repo_tasks.projects import current_branch
+from repo_tasks.refusal import Refusal
 from repo_tasks.skillscripts import PR_SCRIBE, RELEASE_HERALD
 from repo_tasks.version import set_version
 
@@ -1116,3 +1118,186 @@ def test_release_push_refuses_any_other_branch(lab):
     repo.on("develop")
     with pytest.raises(ValueError, match="check out the branch that will ship"):
         gitflow.release_push.body(repo.c)
+
+
+# ---------------------------------------------------------------------------
+# Every refusal's way out, followed exactly as it is printed
+# ---------------------------------------------------------------------------
+
+
+def _printed(text: str) -> list[str]:
+    """The commands a message gives, in order: what stands between backticks."""
+    return re.findall(r"`([^`]+)`", text)
+
+
+def _follow(repo: Lab, commands: list[str]) -> None:
+    """Run printed git commands as a person would paste them."""
+    for command in commands:
+        program, *args = shlex.split(command)
+        assert program == "git", command
+        _git(repo.dev, *args)
+
+
+def _refused(task, *args, **kwargs) -> str:
+    with pytest.raises(Refusal) as refused:
+        task.body(*args, **kwargs)
+    return str(refused.value)
+
+
+def test_a_release_started_twice_is_refused_and_can_be_carried_on_or_given_up(started):
+    repo = started
+    repo.on("develop")
+    message = _refused(gitflow.release_start, repo.c, bump="minor")
+    assert _printed(message) == ["git checkout release/0.1.0", "git branch -D release/0.1.0"]
+    assert _git(repo.dev, "branch", "--list", "release/0.1.0").stdout.strip()  # it deleted nothing itself
+
+    carry_on, give_up = _printed(message)
+    _follow(repo, [carry_on])
+    assert repo.version("HEAD") == "0.1.0rc1"
+    repo.on("develop")
+    _follow(repo, [give_up])
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "release/0.1.0"
+
+
+def test_an_abandoned_release_with_its_pull_request_open_is_given_up_as_printed(started):
+    """Already finished, so it is on origin with a pull request, and a candidate was tagged. The tag stays,
+    and the next cycle counts on from it instead of stopping at it."""
+    repo = started
+    gitflow.release_candidate.body(repo.c)  # v0.1.0rc2
+    gitflow.release_finish.body(repo.c)
+    message = _refused(gitflow.release_start, repo.c, bump="minor")
+    assert "in this clone and on origin" in message
+    _resume, close, *delete = _printed(message)
+    assert close == "gh pr close https://example.invalid/pull/1"
+    del repo.opened["release/0.1.0"]
+    _follow(repo, delete)
+    assert not _on_origin(repo, "refs/heads/release/0.1.0")
+
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert repo.version("HEAD") == "0.1.0rc3"
+    gitflow.release_candidate.body(repo.c)
+    assert repo.tags() == ["v0.1.0rc2", "v0.1.0rc4"]
+    assert repo.finish_release("release/0.1.0", "merge", "merge") == "v0.1.0"
+
+
+def test_a_release_somebody_else_started_is_refused_and_can_be_fetched(started):
+    repo = started
+    gitflow.release_push.body(repo.c)
+    repo.on("develop")
+    _git(repo.dev, "branch", "-D", "release/0.1.0")
+    message = _refused(gitflow.release_start, repo.c, bump="minor")
+    assert "(on origin)" in message
+    _follow(repo, _printed(message)[:2])
+    assert repo.version("HEAD") == "0.1.0rc1"
+
+
+def test_a_hotfix_started_twice_is_refused_the_same_way(lab):
+    repo = lab()
+    repo.release()
+    branch = _hotfix_branch_pushed(repo)
+    message = _refused(gitflow.hotfix_start, repo.c, bump="patch")
+    assert f"git branch -D {branch}" in _printed(message)
+    assert f"git push origin --delete {branch}" in _printed(message)
+
+
+def _conflicting_release(repo: Lab) -> str:
+    """A release merged into main whose sync conflicts with develop on a README line; the refusal's text."""
+    gitflow_branch = current_branch(repo.c)
+    _write(repo.dev / "README.md", README.replace("line 3", "line 3, fixed on the release"))
+    _git(repo.dev, "commit", "-qam", "a fix on the release branch")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge(gitflow_branch, "main", "merge")
+    repo.commit("develop", "README.md", README.replace("line 3", "line 3, changed on develop"))
+    _git(repo.dev, "checkout", "-q", gitflow_branch)
+    return _refused(gitflow.release_finalize, repo.c)
+
+
+@pytest.mark.parametrize("pushed", [False, True], ids=["left local", "pushed by hand"])
+def test_a_conflict_resolved_as_printed_ends_in_a_described_sync_with_the_version_settled(started, fake_skill, pushed):
+    """The version line is resolved to the released number, the wrong side, which is what a person may well
+    pick: the re-run puts develop's own back."""
+    repo = started
+    scribe = fake_skill(PR_SCRIBE)
+    branch, merge, add, commit, back, again = _printed(_conflicting_release(repo))
+    _follow(repo, [branch])
+    assert _git(repo.dev, *shlex.split(merge)[1:], check=False).returncode != 0
+    _write(repo.dev / "README.md", README.replace("line 3", "line 3, both"))
+    _git(repo.dev, "checkout", "v0.1.0", "--", "pyproject.toml")
+    _follow(repo, [f"{add} -A", commit])
+    if pushed:
+        _git(repo.dev, "push", "-q", "-u", "origin", "sync/v0.1.0")
+    _follow(repo, [back])
+    assert again == "inv gitflow.release-finalize"
+    gitflow.release_finalize.body(repo.c)
+
+    assert scribe.commands == ["describe", "check"]
+    assert "described" in repo.opened["sync/v0.1.0"][1]
+    assert _git(repo.dev, "branch", "--list", "release/0.1.0").stdout.strip() == ""
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    assert repo.read("origin/develop", "README.md") == README.replace("line 3", "line 3, both")
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    repo.verify("develop")
+
+
+def test_a_sync_pull_request_opened_by_hand_is_settled_by_the_re_run(started):
+    repo = started
+    branch, _merge, _add, _commit, back, _again = _printed(_conflicting_release(repo))
+    _follow(repo, [branch])
+    _git(repo.dev, "merge", "v0.1.0", check=False)
+    _git(repo.dev, "checkout", "v0.1.0", "--", "README.md", "pyproject.toml")
+    _git(repo.dev, "commit", "-q", "--no-edit")
+    with pytest.raises(Refusal, match=r"must stay above 0\.1\.0"):
+        semver.verify.body(repo.c)
+    pullrequest.open_pr(repo.c, "sync/v0.1.0", "develop", "by hand", "")
+    _follow(repo, [back])
+    gitflow.release_finalize.body(repo.c)
+    assert repo.opened["sync/v0.1.0"] == ("by hand", "")
+    repo.verify("sync/v0.1.0")
+    assert repo.version("origin/sync/v0.1.0") == "0.2.0.dev0"
+
+
+def test_a_branch_named_like_the_sync_without_the_release_in_it_is_refused(started):
+    repo = started
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    _git(repo.dev, "push", "-q", "origin", "origin/develop:refs/heads/sync/v0.1.0")
+    message = _refused(gitflow.release_finalize, repo.c)
+    assert "does not contain v0.1.0" in message
+    assert current_branch(repo.c) == "release/0.1.0"
+    _follow(repo, _printed(message))
+    gitflow.release_finalize.body(repo.c)
+    assert "sync/v0.1.0" in repo.opened
+
+
+def test_a_squashed_release_is_put_right_as_printed(started):
+    repo = started
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "squash")
+    message = _refused(gitflow.release_finalize, repo.c)
+    assert "Nothing was tagged" in message
+    assert "inv gitflow.release-finish" in _printed(message)
+    _git(repo.hub, "revert", "--no-edit", "HEAD")
+    _git(repo.hub, "push", "-q", "origin", "main")
+    del repo.opened["release/0.1.0"], repo.merge_oids["release/0.1.0"]
+    assert repo.finish_release("release/0.1.0", "merge", "merge") == "v0.1.0"
+    assert repo.version("origin/main") == "0.1.0"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+
+
+def test_a_hotfix_into_an_open_release_says_to_bring_that_release_up_to_date(lab, fake_skill, capsys):
+    repo = lab()
+    repo.release()
+    repo.commit("develop", "src/other.py", "x = 3\n")
+    gitflow.release_start.body(repo.c, bump="minor")
+    fake_skill(PR_SCRIBE)
+    gitflow.release_candidate.body(repo.c, open_pr=True)
+    tag = _hotfix(repo)
+    out = capsys.readouterr().out.rsplit("Next steps:", 1)[1]
+    line = next(line for line in out.splitlines() if "Then bring release/0.2.0 up to date" in line)
+    commands = line.split("up to date: ")[1].split(" && ")
+    assert repo.hub_merge(f"sync/{tag}", "release/0.2.0", "merge")
+    _follow(repo, commands[:-1])
+    assert commands[-1] == "inv gitflow.release-push"
+    assert repo.read("HEAD", "src/app.py") == "VALUE = 99\n"
+    assert repo.version("HEAD") == "0.2.0rc2"

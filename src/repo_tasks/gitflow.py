@@ -26,6 +26,7 @@ reason — a reader on `master` should not have to translate.
 Every command that stops short of "the whole flow is done" — a PR was opened, a guard clause
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
+import re
 from dataclasses import dataclass
 
 from invoke import Context, UnexpectedExit, task
@@ -200,10 +201,50 @@ def _require_trunk_in_develop(c: Context, develop: str) -> None:
         return
     raise Refusal(
         f"{develop} does not contain {trunk}: something that shipped never reached it, or reached it squashed. "
+        "If its release-finalize or hotfix-finalize never ran, run that from its branch. "
         f"Merge the open sync/<tag> pull request into {develop} with a MERGE COMMIT (not a squash) first; if it "
         f"was squashed, merge {trunk} into {develop} with `git merge --no-ff origin/{trunk}`, settle the version "
         "with `inv semver.set-next`, and push — then re-run this"
     )
+
+
+def _require_branch_unused(c: Context, kind: str, branch: str) -> None:
+    """Refuse to start what was already started, and print both ways on: carry on with that branch, or
+    give it up. `git checkout -b` refuses too, but its message knows neither. Nothing is deleted
+    here: the branch may hold fixes nobody else has."""
+    local = c.run(f'git for-each-ref --format="%(refname:short)" refs/heads/{branch}', hide=True).stdout.strip()
+    has_origin = "origin" in c.run("git remote", hide=True).stdout.split()
+    pushed = (
+        has_origin
+        and c.run(f"git ls-remote --heads origin refs/heads/{branch}", hide=True, warn=True).stdout.strip() != ""
+    )
+    if not local and not pushed:
+        return
+    url = pullrequest.existing_pr(c, branch) if pushed else ""
+    where = " and ".join([*(["in this clone"] if local else []), *(["on origin"] if pushed else [])])
+    resume = f"`git checkout {branch}`" if local else f"`git fetch origin {branch}`, `git checkout {branch}`"
+    give_up = [
+        *([f"`gh pr close {url}`"] if url else []),
+        *([f"`git push origin --delete {branch}`"] if pushed else []),
+        *([f"`git branch -D {branch}`"] if local else []),
+    ]
+    raise Refusal(
+        f"{branch} already exists ({where}{f', with its pull request open: {url}' if url else ''}), so this {kind} was "
+        f"already started. To carry on with it: {resume}. To give it up, with every commit made on it: "
+        f"{', '.join(give_up)}, then re-run this"
+    )
+
+
+def _first_candidate(c: Context, version: str) -> int:
+    """The number of the first candidate: 1, or the one after the last candidate tagged by a release of
+    this version that was given up. Its tags stay, since what they published cannot be taken back, and a
+    new cycle under the same numbers would stop at the first of them."""
+    pattern = f"v{version}rc*"
+    names = c.run(f'git tag --list "{pattern}"', hide=True).stdout.split()
+    if "origin" in c.run("git remote", hide=True).stdout.split():
+        names += c.run(f'git ls-remote --tags origin "refs/tags/{pattern}"', hide=True, warn=True).stdout.split()
+    numbers = [int(name.rsplit("rc", 1)[1]) for name in names if re.search(r"rc\d+$", name)]
+    return max(numbers, default=0) + 1
 
 
 def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: bool) -> str:
@@ -220,10 +261,13 @@ def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: b
         version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
     pullrequest.require_tag_absent(c, f"v{version}")
     branch = f"{kind}/{version}"
+    _require_branch_unused(c, kind, branch)
+    first = _first_candidate(c, version) if rc else 1
     c.run(f"git checkout -b {branch}", echo=True)
-    if from_development:
-        # Part arithmetic on a `.devN` version is wrong, so the first candidate is stated outright.
-        set_version(c, f"{version}rc1" if rc else version, group=group)
+    if from_development or first > 1:
+        # Part arithmetic on a `.devN` version is wrong, and it only ever lands on rc1, so the first candidate
+        # is stated outright.
+        set_version(c, f"{version}rc{first}" if rc else version, group=group)
     else:
         bump_version(c, bump, group=group, tag=False, rc=rc)
     return branch
@@ -242,6 +286,7 @@ def release_start(c: Context, bump: str, group: str | None = None):
     there; `release-finish` drops the rc when the release ships."""
     branch = _start(c, "release", develop_branch(), bump, group, rc=True)
     next_steps(
+        "To put it on origin, where a hotfix that ships meanwhile finds it: inv gitflow.release-push",
         f"To build a candidate for staging: inv gitflow.release-candidate (from the {branch} branch)",
         f"When ready to ship: inv gitflow.release-finish (from the {branch} branch)",
     )
@@ -562,15 +607,18 @@ def _require_merge_commit(c: Context, branch: str, trunk: str, allow_squash: boo
     a merge commit leaves and nothing else does."""
     if c.run(f"git merge-base --is-ancestor HEAD origin/{trunk}", hide=True, warn=True).ok:
         return
-    message = (
+    what_happened = (
         f"{branch} was squashed or rebased into {trunk}, not merged with a merge commit, so {trunk} does not contain "
-        "its commits and the next release will conflict with everything develop changed since the cut. "
-        f"Allow merge commits on {trunk} (a per-branch ruleset can leave develop squash-only), revert the merge "
-        "and merge the PR again; or, to carry on anyway, re-run with --allow-squash"
+        "its commits and the next release will conflict with everything develop changed since the cut"
     )
     if not allow_squash:
-        raise Refusal(message)
-    what_happened = message.split(". Allow ", maxsplit=1)[0]
+        kind = branch.split("/", 1)[0]
+        raise Refusal(
+            f"{what_happened}. Nothing was tagged. To put it right: allow merge commits on {trunk} (a per-branch "
+            f"ruleset can leave develop squash-only), revert on {trunk} what the pull request put there, open a new "
+            f"one with `inv gitflow.{kind}-finish` from {branch}, merge it with a MERGE COMMIT, and re-run this. "
+            "To carry on anyway, re-run with --allow-squash"
+        )
     print(f"[gitflow] --allow-squash: {what_happened}. Continuing; expect a conflict at the next sync")
 
 
@@ -604,7 +652,7 @@ class _Sync:
     repair: tuple[str, ...] = ()
 
 
-def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None) -> _Sync:
+def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None, resume: str) -> _Sync:
     """Cut `sync/<tag>` from the target with the tag merged in, push it and open the pull request. Cut
     from the *target* and merge the tag into it: what the pull request proposes is "this branch, plus
     what shipped", with its version settled, instead of "replace the target with the trunk". Returns the
@@ -616,8 +664,11 @@ def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None)
     existing = pullrequest.existing_pr(c, sync_branch)
     if existing:
         print(f"[gitflow] the sync pull request is already open: {existing}")
+        # Opened by hand, it may still hold the released version: settle it like any other.
+        merge_into(c, tag, target, sync_branch, target == develop_branch(), group, resume)
+        c.run(f"git push origin {sync_branch}", echo=True)
         return _Sync(existing)
-    held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
+    held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group, resume)
     title = f"Merge {tag} into {target}"
     body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
     scribe = find(PR_SCRIBE)
@@ -632,10 +683,11 @@ def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None)
     return _Sync(url, pullrequest.back_merge_repair(scribe, base, sync_branch, title, pullrequest.number_in(url)))
 
 
-def _after_sync(kind: str, tag: str, sync: _Sync, released: int | None) -> list[str]:
+def _after_sync(kind: str, tag: str, sync: _Sync, released: int | None, release_branch: str | None) -> list[str]:
     """What is left once the sync pull request is open, in the order it has to happen: its description
     if that failed, its merge, and the release's notes. `released` is the number of the pull request
-    that shipped, where release-herald keeps the proposed notes; None without the skill."""
+    that shipped, where release-herald keeps the proposed notes; None without the skill. `release_branch`
+    is the open release a hotfix went into, whose own pull request then describes less than it holds."""
     steps = [f"PR opened: {sync.url}"]
     if sync.repair:
         write, put = sync.repair
@@ -648,6 +700,11 @@ def _after_sync(kind: str, tag: str, sync: _Sync, released: int | None) -> list[
         else f"gh pr merge {sync.url} --merge"
     )
     steps.append(f"Once it's approved, merge it with a merge commit, which finishes the {kind}: {merge}")
+    if release_branch is not None:
+        steps.append(
+            f"Then bring {release_branch} up to date: git checkout {release_branch} && git pull --ff-only origin "
+            f"{release_branch} && inv gitflow.release-push"
+        )
     herald = find(RELEASE_HERALD)
     publish = (
         command(herald, "publish", "--tag", tag, "--notes-from-pr", str(released))
@@ -680,11 +737,11 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     # The tag is public from here on, so a failure below is a half-finished release that this task is run
     # again to finish: the checkout goes back to the branch it needs to be on, and the sync resumes.
     try:
-        sync = _open_sync(c, tag, trunk, target, group)
+        sync = _open_sync(c, tag, trunk, target, group, f"`git checkout {branch}`, `inv gitflow.{kind}-finalize`")
     except Exception:
-        # Only a failure that stranded the checkout on the sync branch needs moving: a conflict has already put
-        # it back where it was, and says so, and a second move would contradict that message.
-        if current_branch(c) == f"sync/{tag}":
+        # Only a failure that stranded the checkout on the sync branch, or detached on the way to it, needs moving:
+        # a conflict has already put it back where it was, and says so, and a second move would contradict that.
+        if current_branch(c) in (f"sync/{tag}", "HEAD"):
             c.run(f"git checkout {branch}", echo=True, warn=True)
         print(
             f"[gitflow] {tag} is published but its sync into {target} is not open. Fix the cause above and re-run this"
@@ -697,7 +754,7 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
         released = pullrequest.number_of(c, branch)
     # Last, so a failure anywhere above leaves the branch where it was for whoever investigates.
     pullrequest.delete_finished_branch(c, branch)
-    next_steps(*_after_sync(kind, tag, sync, released))
+    next_steps(*_after_sync(kind, tag, sync, released, target if target != develop_branch() else None))
 
 
 @requires(GH, NETWORK)
