@@ -33,16 +33,9 @@ from . import pullrequest
 # namespace, so a trunk repository never has to list a gitflow it does not use.
 from .gitflow import support_hotfix_finalize, support_hotfix_finish, support_hotfix_start, support_start
 from .nextsteps import next_steps
-from .projects import current_branch, trunk_branch
+from .projects import current_branch, require_clean_tree, trunk_branch
 from .requirements import GH, NETWORK, requires
 from .version import bump_version, current_version, next_version
-
-
-def _require_clean_tree(c: Context) -> None:
-    """A bump commits every file the version appears in, so an unrelated staged or modified file
-    would ride along in the release commit under a message describing only the bump."""
-    if c.run("git status --porcelain", hide=True).stdout.strip():
-        raise ValueError("working tree is not clean — commit or stash before cutting a release")
 
 
 def _require_in_sync(c: Context, branch: str) -> None:
@@ -105,7 +98,7 @@ def cut(
     current = current_branch(c)
     if current != branch:
         raise ValueError(f"on {current}, not {branch} — check out {branch} first, or pass --branch")
-    _require_clean_tree(c)
+    require_clean_tree(c, "cutting a release")
     _require_in_sync(c, branch)
 
     version = next_version(current_version(c, group), bump, rc=False)

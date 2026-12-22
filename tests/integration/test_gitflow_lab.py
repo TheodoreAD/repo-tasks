@@ -52,6 +52,7 @@ class Lab:
             for key, value in (("user.name", "Lab"), ("user.email", "lab@example.invalid"), ("core.autocrlf", "false")):
                 _git(path, "config", key, value)
         self.merge_oids: dict[str, str] = {}
+        self.opened: set[str] = set()
         # main's first commit: all of the project, or hekate's shape, a README and nothing else
         _write(self.dev / "README.md", README)
         if trunk_only:
@@ -75,6 +76,11 @@ class Lab:
         # pushing its branch, and the commit it left is the one the test recorded when it merged.
         monkeypatch.setattr(pullrequest, "require_merged", lambda c, branch, base: None)
         monkeypatch.setattr(pullrequest, "open_pr", self._open_pr)
+        monkeypatch.setattr(
+            pullrequest,
+            "existing_pr",
+            lambda c, branch: f"https://example.invalid/pull/{branch}" if branch in self.opened else "",
+        )
         monkeypatch.setattr(pullrequest, "merge_commit", lambda c, branch: self.merge_oids[branch])
 
     def _start_develop(self) -> None:
@@ -91,6 +97,7 @@ class Lab:
 
     def _open_pr(self, c: Context, branch: str, base: str, title: str, body: str) -> str:
         _git(self.dev, "push", "-q", "-u", "origin", branch)
+        self.opened.add(branch)
         return f"https://example.invalid/pull/{branch}"
 
     # -- what GitHub does ---------------------------------------------------------------------
@@ -102,6 +109,20 @@ class Lab:
         _git(self.hub, "checkout", "-q", "-B", base, f"origin/{base}")
         if method == "merge":
             done = _git(self.hub, "merge", "--no-ff", "-qm", f"Merge {head}", f"origin/{head}", check=False)
+        elif method == "rebase":
+            # GitHub's "rebase and merge": the head's commits replayed onto the base, new hashes, no merge
+            # commit. It rewrites them even when a fast-forward was possible, with GitHub as the committer, so
+            # the replay is forced and carries that identity; a plain rebase would be a no-op here.
+            _git(self.hub, "checkout", "-q", "-B", "rebased", f"origin/{head}")
+            done = _git(
+                self.hub,
+                *("-c", "user.name=GitHub", "-c", "user.email=noreply@github.com"),
+                *("rebase", "-q", "--force-rebase", f"origin/{base}"),
+                check=False,
+            )
+            if done.returncode == 0:
+                _git(self.hub, "checkout", "-q", base)
+                done = _git(self.hub, "merge", "--ff-only", "-q", "rebased", check=False)
         else:
             done = _git(self.hub, "merge", "--squash", f"origin/{head}", check=False)
             if done.returncode == 0:
@@ -271,6 +292,28 @@ def test_a_squashed_release_is_refused_at_finalize_before_anything_is_tagged(lab
     assert repo.tags() == []
 
 
+@pytest.mark.parametrize("kind", ["release", "hotfix"])
+def test_a_rebase_merged_release_or_hotfix_is_refused_like_a_squash(lab, kind):
+    """GitHub's third method rewrites the branch's commits onto the trunk with no merge commit, so the
+    branch tip is not an ancestor of the trunk and `finalize` cannot tell it from a squash. It must say so
+    before it tags anything, and the way out is the same flag."""
+    repo = lab()
+    if kind == "release":
+        repo.on("develop")
+        gitflow.release_start.body(repo.c, bump="minor")
+        gitflow.release_finish.body(repo.c)
+        branch, finalize = "release/0.1.0", gitflow.release_finalize
+    else:
+        repo.release()
+        branch = _hotfix_branch_pushed(repo)
+        finalize = gitflow.hotfix_finalize
+    assert repo.hub_merge(branch, "main", "rebase")
+    before = repo.tags()
+    with pytest.raises(ValueError, match="squashed or rebased"):
+        finalize.body(repo.c)
+    assert repo.tags() == before
+
+
 @pytest.mark.parametrize("main_shape", ["bare", "full"])
 def test_a_squashed_sync_is_caught_when_the_next_release_starts(lab, main_shape):
     """The sync merged as a squash leaves main's tip outside develop, so release two would conflict on
@@ -391,13 +434,19 @@ def test_a_conflict_that_is_only_the_version_is_settled_by_the_later_version(lab
 # ---------------------------------------------------------------------------
 
 
-def _hotfix(repo: Lab, bump: str = "patch", value: int = 99) -> str:
+def _hotfix_branch_pushed(repo: Lab, bump: str = "patch", value: int = 99) -> str:
+    """A hotfix started, committed and finished (its PR opened, so the branch is on origin) but not merged."""
     repo.on("main")
     gitflow.hotfix_start.body(repo.c, bump=bump)
     branch = current_branch(repo.c)
     _write(repo.dev / "src" / "app.py", f"VALUE = {value}\n")
     _git(repo.dev, "commit", "-qam", "the hotfix")
     gitflow.hotfix_finish.body(repo.c)
+    return branch
+
+
+def _hotfix(repo: Lab, bump: str = "patch", value: int = 99) -> str:
+    branch = _hotfix_branch_pushed(repo, bump, value)
     assert repo.hub_merge(branch, "main", "merge")
     gitflow.hotfix_finalize.body(repo.c)
     return f"v{branch.removeprefix('hotfix/')}"
@@ -510,6 +559,126 @@ def test_release_candidates_are_tagged_on_the_branch_and_the_final_follows_them(
     assert repo.version("origin/main") == "0.1.0"
     assert repo.tags() == ["v0.1.0", "v0.1.0rc2", "v0.1.0rc3"]
     repo.verify("develop")  # the rc tags are not final releases and do not count as one
+
+
+# ---------------------------------------------------------------------------
+# Unhappy paths: a step fails halfway, a command runs twice, the tree is dirty, the branch is wrong
+# ---------------------------------------------------------------------------
+
+
+def _finished_release(repo: Lab) -> str:
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    branch = current_branch(repo.c)
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge(branch, "main", "merge")
+    return branch
+
+
+def test_a_finalize_that_fails_after_the_tag_is_pushed_can_be_run_again(lab, monkeypatch):
+    """The sync pull request is the step most likely to fail (network, `gh` auth), and it comes after the
+    tag is public. Re-running must finish the job rather than refuse because the tag now exists."""
+    repo = lab()
+    branch = _finished_release(repo)
+    real_open_pr = pullrequest.open_pr
+
+    def fails(c, head, base, title, body):
+        raise RuntimeError("gh: network is down")
+
+    monkeypatch.setattr(pullrequest, "open_pr", fails)
+    with pytest.raises(RuntimeError, match="network is down"):
+        gitflow.release_finalize.body(repo.c)
+    assert repo.tags() == ["v0.1.0"]  # public, and the sync is what is missing
+    monkeypatch.setattr(pullrequest, "open_pr", real_open_pr)
+
+    gitflow.release_finalize.body(repo.c)  # the retry
+    assert repo.tags() == ["v0.1.0"]
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    repo.verify("develop")
+    assert branch not in _git(repo.dev, "branch", "--list").stdout
+
+
+def test_a_finalize_whose_sync_branch_reached_origin_but_not_its_pull_request_resumes(lab, monkeypatch):
+    """The push succeeded and `gh pr create` did not: the branch exists on origin with the merge in it, so the
+    retry must use it as it is and open the pull request, not cut a second copy that cannot be pushed."""
+    repo = lab()
+    _finished_release(repo)
+    real_open_pr = pullrequest.open_pr
+
+    def pushes_then_fails(c, head, base, title, body):
+        _git(repo.dev, "push", "-q", "-u", "origin", head)
+        raise RuntimeError("gh: rate limited")
+
+    monkeypatch.setattr(pullrequest, "open_pr", pushes_then_fails)
+    with pytest.raises(RuntimeError, match="rate limited"):
+        gitflow.release_finalize.body(repo.c)
+    assert _git(repo.dev, "ls-remote", "--heads", "origin", "sync/v0.1.0").stdout.strip()
+    pushed = _git(repo.dev, "rev-parse", "origin/sync/v0.1.0").stdout.strip()
+    monkeypatch.setattr(pullrequest, "open_pr", real_open_pr)
+
+    gitflow.release_finalize.body(repo.c)
+    assert (
+        _git(repo.dev, "rev-parse", "origin/sync/v0.1.0").stdout.strip() == pushed
+    )  # the same branch, not a rebuilt one
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    repo.verify("develop")
+
+
+def test_a_finalize_run_a_second_time_after_it_finished_says_what_is_left(lab):
+    repo = lab()
+    repo.release()
+    with pytest.raises(ValueError, match="not on a release/"):
+        gitflow.release_finalize.body(repo.c)
+    assert repo.tags() == ["v0.1.0"]
+
+
+def test_a_dirty_tree_stops_a_release_start_before_anything_is_branched(lab):
+    repo = lab()
+    repo.on("develop")
+    _write(repo.dev / "src" / "app.py", "VALUE = 'uncommitted'\n")
+    with pytest.raises(ValueError, match="working tree is not clean"):
+        gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "develop"
+    assert "release/0.1.0" not in _git(repo.dev, "branch", "--list").stdout
+
+
+@pytest.mark.parametrize("task", ["release_candidate", "release_finish", "release_finalize"])
+def test_a_release_command_on_the_wrong_branch_changes_nothing(lab, task):
+    repo = lab()
+    repo.on("develop")
+    before = _git(repo.dev, "rev-parse", "HEAD").stdout
+    with pytest.raises(ValueError, match="not on a"):
+        getattr(gitflow, task).body(repo.c)
+    assert _git(repo.dev, "rev-parse", "HEAD").stdout == before
+    assert repo.tags() == []
+
+
+def test_a_release_whose_pull_request_was_closed_unmerged_is_not_finalized(lab, monkeypatch):
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+
+    def closed(c, branch, base):
+        raise ValueError(f"the pull request for {branch} is not merged yet (CLOSED)")
+
+    monkeypatch.setattr(pullrequest, "require_merged", closed)
+    with pytest.raises(ValueError, match="not merged yet"):
+        gitflow.release_finalize.body(repo.c)
+    assert repo.tags() == []
+
+
+def test_a_release_finish_run_twice_does_not_open_a_second_branch_of_confusion(lab):
+    """finish pushes the branch and opens the PR; a second run (a retry after a slow network) must not
+    fail in a way that loses the first."""
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    gitflow.release_finish.body(repo.c)  # idempotent in the lab: the push is a no-op
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    gitflow.release_finalize.body(repo.c)
+    assert repo.tags() == ["v0.1.0"]
 
 
 # ---------------------------------------------------------------------------

@@ -30,6 +30,15 @@ def open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
     return result.stdout.strip()
 
 
+def existing_pr(c: Context, branch: str) -> str:
+    """The URL of the open pull request whose head is `branch`, or "" when there is none. A finalize
+    that failed after publishing its tag is re-run to finish its sync pull request, and opening a
+    second one for the same head would either fail or leave two."""
+    result = c.run(f"gh pr list --head {quote(branch)} --state open --json url --jq .[0].url", hide=True, warn=True)
+    url = result.stdout.strip() if result.ok else ""
+    return "" if url == "null" else url
+
+
 def require_merged(c: Context, branch: str, base: str) -> None:
     """Refuse to finalize until the PR from `branch` into `base` has actually merged. Without this
     the finalize sequence fails open: `git merge --ff-only origin/main` succeeds trivially when

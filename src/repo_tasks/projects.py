@@ -37,6 +37,17 @@ def tracked_files(c: Context, *patterns: str) -> list[str]:
     return result.stdout.split() if result.ok else []
 
 
+def require_clean_tree(c: Context, action: str) -> None:
+    """Refuse to go on with `action` while the working tree has uncommitted or untracked changes.
+
+    A version bump commits every file the version appears in, so an unrelated modified file would ride
+    along in a commit whose message describes only the bump, and `bump-my-version` refuses a dirty tree
+    itself, but only after the caller has already made its branch, leaving the user on a half-started
+    one. Asked first, it costs nothing and leaves everything as it was."""
+    if c.run("git status --porcelain", hide=True).stdout.strip():
+        raise ValueError(f"working tree is not clean — commit or stash before {action}")
+
+
 def current_branch(c: Context) -> str:
     """The branch the checkout is on.
 

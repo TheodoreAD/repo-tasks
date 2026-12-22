@@ -161,6 +161,13 @@ def merge_into(c: Context, tag: str, target: str, sync_branch: str, develop: boo
     version, and any other conflict puts the checkout back as it was and raises with the recovery."""
     original = current_branch(c)
     c.run(f"git fetch origin {quote(target)}", echo=True)
+    # A branch left by an earlier run: one that reached origin is the sync, finished and only needing its
+    # pull request, and one that did not is a half-made local copy that is cut again from the target.
+    if c.run(f"git ls-remote --heads origin {quote(sync_branch)}", hide=True).stdout.strip():
+        c.run(f"git fetch origin {quote(sync_branch)}", echo=True)
+        c.run(f"git checkout -B {quote(sync_branch)} origin/{quote(sync_branch)}", echo=True)
+        return current_version(c, group=group)
+    c.run(f"git branch -D {quote(sync_branch)}", echo=True, warn=True)
     c.run(f"git checkout -b {quote(sync_branch)} origin/{quote(target)}", echo=True)
     before = current_version(c, group=group)
     message = quote(f"Merge {tag} into {target}")

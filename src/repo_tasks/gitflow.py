@@ -30,7 +30,7 @@ from invoke import Context, task
 
 from . import pullrequest
 from .nextsteps import next_steps
-from .projects import current_branch, develop_branch, trunk_branch
+from .projects import current_branch, develop_branch, require_clean_tree, trunk_branch
 from .requirements import GH, NETWORK, requires
 from .shell import quote
 from .syncback import merge_into, settle_version
@@ -205,6 +205,7 @@ def _require_trunk_in_develop(c: Context, develop: str) -> None:
 
 
 def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: bool) -> str:
+    require_clean_tree(c, f"starting a {kind}")  # before any branch exists, so a refusal leaves nothing behind
     c.run(f"git checkout {base}", echo=True)
     _require_base_current(c, base, f"{kind}-start")
     if kind == "release":
@@ -448,6 +449,42 @@ def _require_merge_commit(c: Context, branch: str, trunk: str, allow_squash: boo
     print(f"[gitflow] --allow-squash: {what_happened}. Continuing; expect a conflict at the next sync")
 
 
+def _publish_tag(c: Context, tag: str, trunk: str) -> None:
+    """Tag the trunk and push the tag, or recognise that an earlier run already did.
+
+    A finalize can fail after its tag is public (the sync pull request is the step most likely to). Run
+    again, `git tag` would refuse and the release could never be finished. A tag already on origin is
+    accepted when it is inside the trunk, which is what makes it this release's tag, and refused when
+    it is not: that is a different commit under the same name, which nothing here may move."""
+    if c.run(f"git ls-remote --tags origin refs/tags/{tag}", hide=True).stdout.strip():
+        c.run(f"git fetch origin tag {tag}", echo=True, warn=True)
+        if not c.run(f"git merge-base --is-ancestor {tag} origin/{trunk}", hide=True, warn=True).ok:
+            raise ValueError(
+                f"{tag} is already on origin but points outside {trunk}, so it is not this release — "
+                "do not move a published tag; find who made it and why"
+            )
+        print(f"[gitflow] {tag} is already published and inside {trunk}; carrying on with the sync")
+        return
+    if not c.run(f"git rev-parse -q --verify refs/tags/{tag}", hide=True, warn=True).ok:
+        c.run(f"git tag {tag}", echo=True)
+    c.run(f"git push origin {tag}", echo=True)
+
+
+def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None) -> str:
+    """Cut `sync/<tag>` from the target with the tag merged in, push it and open the pull request. Cut
+    from the *target* and merge the tag into it: what the pull request proposes is "this branch, plus
+    what shipped", with its version settled, instead of "replace the target with the trunk". Returns the
+    pull request's URL, the existing one when an earlier run got that far."""
+    sync_branch = f"sync/{tag}"
+    existing = pullrequest.existing_pr(c, sync_branch)
+    if existing:
+        print(f"[gitflow] the sync pull request is already open: {existing}")
+        return existing
+    held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
+    body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
+    return pullrequest.open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
+
+
 def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: bool = False) -> None:
     prefix = f"{kind}/"
     branch = _require_branch(c, prefix, f"checkout the {prefix}* branch whose PR you just merged, then re-run this")
@@ -459,8 +496,7 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     _require_merge_commit(c, branch, trunk, allow_squash)
     c.run(f"git checkout {trunk}", echo=True)
     c.run(f"git merge --ff-only origin/{trunk}", echo=True)
-    c.run(f"git tag {tag}", echo=True)
-    c.run(f"git push origin {tag}", echo=True)
+    _publish_tag(c, tag, trunk)
 
     target = develop_branch()
     if kind == "hotfix":
@@ -468,12 +504,16 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
         if release_branch is not None:
             target = release_branch
 
-    # Cut from the *target* and merge the tag into it: what the pull request proposes is "this branch,
-    # plus what shipped", with its version settled, instead of "replace the target with the trunk".
-    sync_branch = f"sync/{tag}"
-    held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
-    body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
-    url = pullrequest.open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
+    # The tag is public from here on, so a failure below is a half-finished release that this task is run
+    # again to finish: the checkout goes back to the branch it needs to be on, and the sync resumes.
+    try:
+        url = _open_sync(c, tag, trunk, target, group)
+    except Exception:
+        c.run(f"git checkout {branch}", echo=True, warn=True)
+        print(
+            f"[gitflow] {tag} is published but its sync into {target} is not open. Fix the cause above and re-run this"
+        )
+        raise
     # Last, so a failure anywhere above leaves the branch where it was for whoever investigates.
     pullrequest.delete_finished_branch(c, branch)
     next_steps(
