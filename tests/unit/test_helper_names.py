@@ -82,14 +82,15 @@ def test_only_the_users_of_a_changed_name_are_reached_a_conftest_through_its_fix
     }
     importers = {path: (source, "") for path, source in tests.items() if "builders" in source}
     importers["tests/unit/conftest.py"] = (conftest, "tests.unit")
-    found = users(_MODULES, _BEFORE, after, importers, tests)
+    asks = {path: requested(source) for path, source in tests.items()}
+    found = users(_MODULES, _BEFORE, after, importers, tests, asks, {})
     assert found == {"tests/unit/test_yard.py", "tests/unit/test_garden.py"}
 
 
 def test_another_helper_passing_a_name_on_means_every_user():
     after = _BEFORE.replace("return 1", "return 2")
     importers = {"tests/unit/other.py": ("from builders import yard\n", "tests.unit")}
-    assert users(_MODULES, _BEFORE, after, importers, {}) is None
+    assert users(_MODULES, _BEFORE, after, importers, {}, {}, {}) is None
 
 
 def test_a_fixture_brings_only_the_modules_it_names_through_the_conftests_own_definitions():

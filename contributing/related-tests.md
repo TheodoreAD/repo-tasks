@@ -109,7 +109,11 @@ In the game repo these, with the cache, took one merge of 46 files from 357 test
 - **Parsed imports are cached by file content**, under `$XDG_CACHE_HOME/repo-tasks/related/` (else
   `~/.cache`), one file per checkout, never in the tree. The file is replaced whole, so two runs
   never mix it, and a change to the selector or the Python version empties it. In the game repo a
-  selection went from 7.6 s to 0.34 s; here the graph went from 0.385 s to 0.034 s.
+  selection went from 7.6 s to 0.34 s; here the graph went from 0.385 s to 0.034 s. It keeps, per
+  test file, the fixture names it asks for and what it takes from each import, which were the other
+  two things worked out again on every run: on a generated repo of 600 test files a 14-file
+  selection at `merge` went from 1.39 CPU s to 0.39 warm and from 2.31 to 1.61 cold, with the same
+  picks.
 - **A run of several commands asks for freed workers between them** (`ledger.ask_again`): a merge
   granted 2 workers kept 2 for half an hour after the others had gone. Only upwards, and whoever is
   waiting is served first.

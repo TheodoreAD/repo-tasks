@@ -162,10 +162,12 @@ class _Graph:
     paths: set[str]
     broken: list[str]
     names: frozenset[str] = frozenset()  # every dotted name a first-party file is imported as
+    asks: dict[str, frozenset[str]] = field(default_factory=dict)  # test file -> fixtures it may ask
+    used: dict[str, helper_names.Uses] = field(default_factory=dict)  # test file -> what it takes
 
 
 def _is_test_file(path: str) -> bool:
-    name = PurePosixPath(path).name
+    name = path.rpartition("/")[2]
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py"))
 
 
@@ -177,7 +179,10 @@ def _walk(root: Path, base: Path) -> list[str]:
         subdirectories[:] = sorted(
             name for name in subdirectories if not name.startswith(".") and name not in _SKIPPED_PARTS
         )
-        found.extend((Path(directory) / name).relative_to(root).as_posix() for name in names if name.endswith(".py"))
+        # One `relative_to` a folder: one a file was a sixth of a warm selection.
+        prefix = Path(directory).relative_to(root).as_posix()
+        prefix = "" if prefix == "." else f"{prefix}/"
+        found.extend(f"{prefix}{name}" for name in names if name.endswith(".py"))
     return sorted(found)
 
 
@@ -260,9 +265,10 @@ def _cache_file(root: Path) -> Path:
 
 
 def _cache_version() -> str:
-    """Changes with this module or the interpreter's grammar, which empties the cache, so what is
-    extracted can change freely."""
-    digest = hashlib.sha1(Path(__file__).read_bytes(), usedforsecurity=False).hexdigest()
+    """Changes with this module, `helper_names.py` or the interpreter's grammar, which empties the
+    cache, so what is extracted can change freely."""
+    sources = Path(__file__).read_bytes() + Path(helper_names.__file__).read_bytes()
+    digest = hashlib.sha1(sources, usedforsecurity=False).hexdigest()
     return f"{sys.version_info.major}.{sys.version_info.minor}-{digest}"
 
 
@@ -287,26 +293,37 @@ def _write_cache(path: Path, version: str, files: Mapping[str, list[object]]) ->
             partial.unlink()
 
 
-def _parse_imports(content: bytes, package: str, is_init: bool) -> list[list[str] | None]:
-    """[every dotted name the file imports, and for a package's `__init__` those it imports outside
-    a function]; both None where the file does not parse."""
+def _parse_file(content: bytes, path: str, package: str) -> list[object]:
+    """What the cache keeps of one file: [every dotted name it imports, for a package's `__init__`
+    those it imports outside a function, for a test file the names it may ask fixtures by, and its
+    `helper_names.Uses`]. All None where the file does not parse."""
     try:
         tree = ast.parse(content.decode("utf-8"))
     except (SyntaxError, UnicodeDecodeError, ValueError):
-        return [None, None]
+        return [None, None, None, None]
+    nodes = list(ast.walk(tree))
+    is_init = PurePosixPath(path).name == "__init__.py"
     eager = sorted(_imported(_at_import(tree), package)) if is_init else None
-    return [sorted(_imported(ast.walk(tree), package)), eager]
+    is_test = _is_test_file(path)
+    asks = sorted(helper_names.requested_in(nodes)) if is_test else None
+    used = helper_names.uses(nodes, package) if is_test else None
+    return [sorted(_imported(nodes, package)), eager, asks, used]
 
 
-def _all_imports(root: Path, packages: Mapping[str, str], eager_inits: bool) -> dict[str, list[str] | None]:
-    """path -> the dotted names it imports, None where it does not parse; from the cache where the
-    content is the cached one's. With `eager_inits`, an `__init__.py`'s imports made inside a
-    function are left out."""
+_Facts = tuple[dict[str, list[str] | None], dict[str, frozenset[str]], dict[str, helper_names.Uses]]
+
+
+def _all_imports(root: Path, packages: Mapping[str, str], eager_inits: bool) -> _Facts:
+    """(path -> the dotted names it imports, None where it does not parse; test file -> the fixture
+    names it may ask; test file -> its `Uses`), from the cache where the content is the cached one's.
+    With `eager_inits`, an `__init__.py`'s imports made inside a function are left out."""
     cache = _cache_file(root)
     version = _cache_version()
     old = _read_cache(cache, version)
     new: dict[str, list[object]] = {}
     found: dict[str, list[str] | None] = {}
+    asked: dict[str, frozenset[str]] = {}
+    taking: dict[str, helper_names.Uses] = {}
     for path, package in packages.items():
         try:
             content = (root / path).read_bytes()
@@ -316,14 +333,16 @@ def _all_imports(root: Path, packages: Mapping[str, str], eager_inits: bool) -> 
         digest = hashlib.sha1(content, usedforsecurity=False).hexdigest()
         entry: list[object] = old.get(path) or []
         if not entry or entry[0] != digest:
-            is_init = PurePosixPath(path).name == "__init__.py"
-            entry = [digest, *_parse_imports(content, package, is_init)]
-        names, eager = cast("list[list[str] | None]", entry[1:])
+            entry = [digest, *_parse_file(content, path, package)]
+        names, eager, asks = cast("list[list[str] | None]", entry[1:4])
         found[path] = eager if eager_inits and eager is not None else names
+        if asks is not None:
+            asked[path] = frozenset(asks)
+            taking[path] = cast(helper_names.Uses, entry[4])
         new[path] = entry
     if new != old:
         _write_cache(cache, version, new)
-    return found
+    return found, asked, taking
 
 
 def _build_graph(root: Path, gone: Sequence[str] = (), *, eager_inits: bool = False) -> _Graph:
@@ -340,7 +359,7 @@ def _build_graph(root: Path, gone: Sequence[str] = (), *, eager_inits: bool = Fa
     importers: dict[str, set[str]] = {path: set() for path in files}
     broken: list[str] = []
     packages = {path: package_of[path] for path in files if path not in gone}
-    parsed = _all_imports(root, packages, eager_inits)
+    parsed, asks, used = _all_imports(root, packages, eager_inits)
     for path, imported in parsed.items():
         if imported is None:
             # Only a hole in the graph of src/ and tests/ is a reason to run everything: Python
@@ -353,7 +372,8 @@ def _build_graph(root: Path, gone: Sequence[str] = (), *, eager_inits: bool = Fa
                 for target in index.get(prefix, ()):
                     if target != path:
                         importers[target].add(path)
-    return _Graph(importers=importers, paths=set(files), broken=broken, names=frozenset(index))
+    names = frozenset(index)
+    return _Graph(importers=importers, paths=set(files), broken=broken, names=names, asks=asks, used=used)
 
 
 def _reached_from(graph: _Graph, start: str) -> dict[str, tuple[int, str]]:
@@ -384,18 +404,19 @@ class _Fixtures:
 
     With `known`, the tree's module names, a fixture brings only the modules it names."""
 
-    def __init__(self, root: Path, tier: Sequence[str], known: frozenset[str] | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        tier: Sequence[str],
+        asks: Mapping[str, frozenset[str]],
+        known: frozenset[str] | None = None,
+    ) -> None:
         self._root = root
         self._tier = tier
+        self._asks = asks
         self._known = known
         self._named: dict[str, dict[str, frozenset[str]]] = {}
-        self._requests: dict[str, frozenset[str]] = {}
         self._users: dict[str, list[str]] = {}
-
-    def _asks(self, test: str) -> frozenset[str]:
-        if test not in self._requests:
-            self._requests[test] = helper_names.requested(_read(self._root / test))
-        return self._requests[test]
 
     def _modules(self, conftest: str) -> dict[str, frozenset[str]]:
         if conftest not in self._named:
@@ -407,7 +428,8 @@ class _Fixtures:
     def _taking(self, conftest: str, names: frozenset[str]) -> list[str]:
         parent = PurePosixPath(conftest).parent.as_posix()
         below = "" if parent == "." else f"{parent}/"
-        return [test for test in self._tier if names and test.startswith(below) and names & self._asks(test)]
+        asking = (test for test in self._tier if test.startswith(below))
+        return [test for test in asking if names & self._asks.get(test, frozenset())]
 
     def users(self, conftest: str, changed: str) -> list[str]:
         """The tests taking a fixture of `conftest`, which imports `changed`, that brings it."""
@@ -606,7 +628,10 @@ def _id_mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
         patterns.append(rf"(?<![\w-]){re.escape(path.parent.name)}/{word}(?![\w.-])")
     case = re.NOFLAG if path.suffix.lower() in _DOCUMENTS else re.IGNORECASE
     named = re.compile("|".join(patterns), case)
-    return {test: f"text mention of {stem}, the id of {changed}" for test, text in texts.items() if named.search(text)}
+    # The plain search first: a regex over every test file is most of what a data file costs.
+    wanted = stem.lower()
+    note = f"text mention of {stem}, the id of {changed}"
+    return {test: note for test, text in texts.items() if wanted in text.lower() and named.search(text)}
 
 
 def _mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
@@ -892,7 +917,8 @@ def _helper_users(tree: _Tree, path: str) -> frozenset[str] | None:
         for importer in sorted(tree.graph.importers.get(path, ()))
     }
     modules = frozenset(module_names(path)[0])
-    found = helper_names.users(modules, before, _read(tree.root / path), importers, tree.texts)
+    after = _read(tree.root / path)
+    found = helper_names.users(modules, before, after, importers, tree.texts, tree.graph.asks, tree.graph.used)
     if found is None:
         return None
     # A test that imports one of those tests runs what it defines.
@@ -1060,7 +1086,7 @@ class Selector:
             depth=depth,
             scope=scope,
             rules=rules,
-            fixtures=_Fixtures(root, self.tier, None if scope == "safe" else graph.names),
+            fixtures=_Fixtures(root, self.tier, graph.asks, None if scope == "safe" else graph.names),
             hubs=_Hubs(graph, rules.hub) if scope == "merge" and rules.hub else None,
             before=before or {},
         )

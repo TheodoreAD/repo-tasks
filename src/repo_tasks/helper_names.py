@@ -10,8 +10,9 @@ a use cannot be read (the module passed around, another helper passing a name on
 statement that defines nothing) the answer is None, which means every user."""
 
 import ast
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
+from typing import TypedDict
 
 _CONFTEST = "conftest.py"
 
@@ -127,11 +128,16 @@ def _arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
 
 
 def requested(source: str) -> frozenset[str]:
-    """Every name a test module may ask a fixture by: the arguments of its functions, its local
-    fixtures' included, and the strings given to `usefixtures`."""
+    """`requested_in` a whole module."""
     tree = _parsed(source)
+    return requested_in(ast.walk(tree)) if tree else frozenset()
+
+
+def requested_in(nodes: Iterable[ast.AST]) -> frozenset[str]:
+    """Every name a test module's nodes may ask a fixture by: the arguments of its functions, its
+    local fixtures' included, and the strings given to `usefixtures`."""
     found: set[str] = set()
-    for node in ast.walk(tree) if tree else ():
+    for node in nodes:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             found.update(_arguments(node))
         elif isinstance(node, ast.expr) and (call := _decorator_call(node, "usefixtures")):
@@ -198,49 +204,80 @@ def changed_names(before: str, after: str) -> frozenset[str] | None:
     return frozenset(changed)
 
 
-def _imports_of(tree: ast.Module, modules: frozenset[str], package: str) -> tuple[set[str], set[str]] | None:
-    """(names imported from the module, names the module itself is bound to); None where it may
-    take any of them: a star, or `import a.b.c`."""
+class Uses(TypedDict):
+    """What one file imports and how it uses what it binds: enough to tell the names it takes from
+    any module without parsing it again, so `related.py` keeps one per test file in its cache."""
+
+    plain: list[list[str | None]]  # [name, as] of each `import name`
+    froms: list[tuple[str, list[list[str | None]]]]  # (module, [name, as]) of each `from`
+    attrs: dict[str, list[str]]  # bound name -> the attributes read from it
+    whole: list[str]  # bound names used as a value of their own
+
+
+_Named = list[list[str | None]]  # [name, as] pairs
+
+
+def _import_statements(nodes: Iterable[ast.AST], package: str) -> tuple[_Named, list[tuple[str, _Named]]]:
+    plain: _Named = []
+    froms: list[tuple[str, _Named]] = []
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            plain.extend([alias.name, alias.asname] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and (base := absolute_import(node, package)) is not None:
+            froms.append((base, [[alias.name, alias.asname] for alias in node.names]))
+    return plain, froms
+
+
+def uses(nodes: Sequence[ast.AST], package: str) -> Uses:
+    """The `Uses` of a module's nodes (`ast.walk` of its tree)."""
+    plain, froms = _import_statements(nodes, package)
+    pairs = [*plain, *(pair for _, names in froms for pair in names)]
+    bound = {as_ or name for name, as_ in pairs}
+    attrs: dict[str, set[str]] = {}
+    read: set[int] = set()  # the bound name, where an attribute is taken from it
+    for node in nodes:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in bound:
+            attrs.setdefault(node.value.id, set()).add(node.attr)
+            read.add(id(node.value))
+    whole = {node.id for node in nodes if isinstance(node, ast.Name) and node.id in bound and id(node) not in read}
+    return Uses(
+        plain=plain,
+        froms=froms,
+        attrs={name: sorted(found) for name, found in sorted(attrs.items())},
+        whole=sorted(whole),
+    )
+
+
+def taken_from(used: Uses, modules: frozenset[str]) -> frozenset[str] | None:
+    """The names a file takes from the module known by any of `modules`, by `from module import x`
+    or `alias.x`; None when it may take any of them: a star, `import a.b.c`, or the module used as
+    a value."""
     taken: set[str] = set()
     aliases: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name in modules:
-                    if "." in alias.name and alias.asname is None:
-                        return None
-                    aliases.add(alias.asname or alias.name)
-        elif isinstance(node, ast.ImportFrom) and (base := absolute_import(node, package)) is not None:
-            if base in modules:
-                if any(alias.name == "*" for alias in node.names):
-                    return None
-                taken.update(alias.name for alias in node.names)
-            else:
-                aliases.update(
-                    alias.asname or alias.name
-                    for alias in node.names
-                    if (f"{base}.{alias.name}" if base else alias.name) in modules
-                )
-    return taken, aliases
+    for name, as_ in used["plain"]:
+        if name in modules:
+            if name is None or ("." in name and as_ is None):
+                return None
+            aliases.add(as_ or name)
+    for base, names in used["froms"]:
+        if base in modules:
+            if any(name == "*" for name, _ in names):
+                return None
+            taken.update(name for name, _ in names if name)
+        else:
+            aliases.update(
+                as_ or name for name, as_ in names if name and (f"{base}.{name}" if base else name) in modules
+            )
+    if aliases & set(used["whole"]):
+        return None
+    taken.update(attr for alias in aliases for attr in used["attrs"].get(alias, ()))
+    return frozenset(taken)
 
 
 def names_taken(source: str, modules: frozenset[str], package: str = "") -> frozenset[str] | None:
-    """The names `source` takes from the module known by any of `modules`, by `from module import x`
-    or `alias.x`; None when it may take any of them (a star, the module used as a value)."""
+    """`taken_from` a module's source; None also where it does not parse."""
     tree = _parsed(source)
-    found = _imports_of(tree, modules, package) if tree else None
-    if tree is None or found is None:
-        return None
-    taken, aliases = found
-    read: set[int] = set()  # the alias, where an attribute is taken from it
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
-            taken.add(node.attr)
-            read.add(id(node.value))
-    used_whole = any(
-        isinstance(node, ast.Name) and node.id in aliases and id(node) not in read for node in ast.walk(tree)
-    )
-    return None if used_whole else frozenset(taken)
+    return taken_from(uses(list(ast.walk(tree)), package), modules) if tree else None
 
 
 def _fixtures_reaching(conftest: str, changed: frozenset[str]) -> frozenset[str] | None:
@@ -281,21 +318,24 @@ def users(
     after: str,
     importers: Mapping[str, tuple[str, str]],
     tests: Mapping[str, str],
+    asks: Mapping[str, frozenset[str]],
+    used: Mapping[str, Uses],
 ) -> frozenset[str] | None:
     """The tests a change from `before` to `after` in a helper can reach: of `importers` (path ->
     its source and package), the ones taking a changed name, and under an importing conftest the
-    tests asking for a fixture that uses one. None: it cannot be told, so every user."""
+    tests asking for a fixture that uses one (`asks`: each test's `requested`; `used`: the `uses` of
+    the files already read). None: it cannot be told, so every user."""
     changed = changed_names(before, after)
     if changed is None:
         return None
     found: set[str] = set()
     for path, (source, package) in importers.items():
-        taken = names_taken(source, modules, package)
+        taken = taken_from(used[path], modules) if path in used else names_taken(source, modules, package)
         if PurePosixPath(path).name == _CONFTEST:
             fixtures = None if taken is None else _fixtures_reaching(source, changed)
             if fixtures is None:
                 return None
-            found.update(_under(path, tests, fixtures))
+            found.update(_under(path, tests, asks, fixtures))
         elif taken is None or taken & changed:
             if path not in tests:
                 return None  # another helper passes it on, under names of its own
@@ -303,9 +343,11 @@ def users(
     return frozenset(found)
 
 
-def _under(conftest: str, tests: Mapping[str, str], fixtures: Iterable[str]) -> list[str]:
+def _under(
+    conftest: str, tests: Iterable[str], asks: Mapping[str, frozenset[str]], fixtures: Iterable[str]
+) -> list[str]:
     """The tests at or below a conftest's directory that ask for one of these fixtures."""
     parent = PurePosixPath(conftest).parent.as_posix()
     below = "" if parent == "." else f"{parent}/"
     wanted = frozenset(fixtures)
-    return [test for test, source in tests.items() if test.startswith(below) and wanted & requested(source)]
+    return [test for test in tests if test.startswith(below) and wanted & asks.get(test, frozenset())]
