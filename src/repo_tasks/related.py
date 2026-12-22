@@ -528,6 +528,26 @@ def _is_import_reason(reason: str) -> bool:
     return reason.startswith(_IMPORT_KINDS)
 
 
+# Stems too common to be an id: every repo has a README, and most data folders an index.
+_PLAIN_STEMS = frozenset({"readme", "index", "default", "config", "__init__"})
+_SHORTEST_ID = 4
+
+
+def _id_mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
+    """The tests that name a data file as content without its extension: the id in quotes, or
+    `folder/id`. Never the bare word, which prose and identifiers are full of."""
+    path = PurePosixPath(changed)
+    stem = path.stem
+    if path.suffix == ".py" or len(stem) < _SHORTEST_ID or stem.lower() in _PLAIN_STEMS:
+        return {}
+    word = re.escape(stem)
+    patterns = [rf"""(["']){word}\1"""]
+    if path.parent.name:
+        patterns.append(rf"(?<![\w-]){re.escape(path.parent.name)}/{word}(?![\w.-])")
+    named = re.compile("|".join(patterns))
+    return {test: f"text mention of {stem}, the id of {changed}" for test, text in texts.items() if named.search(text)}
+
+
 def _mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
     """The tests whose text names `changed`, by path or by file name — a test that reads
     `dprint.json` or `README.md` is the test for it. Substring on purpose: a file name that turns up
@@ -573,6 +593,39 @@ def _hops_note(start: str, importer: str, reached: dict[str, tuple[int, str]]) -
     return f"transitive import of {start} via {' -> '.join(via)} ({hops} hops)"
 
 
+class _Hubs:
+    """The merge scope's rule for a much-imported module, where `[test] hub` is declared. A hub is a
+    module more than `hub` files outside `tests/` import. A change **to** one is followed to its
+    direct importers alone, and no chain of three imports is followed **through** one: a hub two
+    imports from a test is reached, and what it imports is not."""
+
+    def __init__(self, graph: _Graph, limit: int) -> None:
+        self.found = frozenset(
+            path
+            for path, importers in graph.importers.items()
+            if limit and sum(1 for importer in importers if not importer.startswith(f"{_TESTS}/")) > limit
+        )
+        self._imports: dict[str, list[str]] = {}
+        for target, importers in graph.importers.items():
+            for importer in importers:
+                self._imports.setdefault(importer, []).append(target)
+        self._reach: dict[str, set[str]] = {}
+
+    def reach(self, test: str) -> set[str]:
+        """What `test` reaches by imports without going through a hub two or more imports away."""
+        if test not in self._reach:
+            seen = {test}
+            frontier = [test]
+            hop = 0
+            while frontier:
+                hop += 1
+                expand = (name for name in frontier if hop <= 2 or name not in self.found)
+                frontier = [target for name in expand for target in self._imports.get(name, ()) if target not in seen]
+                seen.update(frontier)
+            self._reach[test] = seen
+        return self._reach[test]
+
+
 @dataclass(frozen=True)
 class _Tree:
     """What `select` knows about the checkout, read once."""
@@ -587,6 +640,7 @@ class _Tree:
     scope: str
     rules: Rules
     fixtures: _Fixtures
+    hubs: _Hubs | None = None
     before: Mapping[str, str] = field(default_factory=dict)
 
     @property
@@ -679,6 +733,17 @@ def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | N
     return f"left to the merge: {note}" if tree.branch else f"beyond depth {bound}: {note}"
 
 
+def _beyond_a_hub(tree: _Tree, path: str, test: str, hops: int, note: str) -> str | None:
+    """Why the merge's hub rule leaves this importer for the full gate, or None."""
+    if tree.hubs is None or hops == 1:
+        return None
+    if path in tree.hubs.found:
+        return f"left to the full gate, {path} is a hub and only its direct importers are followed: {note}"
+    if path not in tree.hubs.reach(test):
+        return f"left to the full gate, three imports or more through a hub: {note}"
+    return None
+
+
 def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
     reached = _reached_from(tree.graph, path)
     through: dict[str, str] = {}
@@ -694,7 +759,7 @@ def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
         if importer not in tree.tier:
             continue
         note = _hops_note(path, importer, reached)
-        if left := _left_out(tree, importer, hops, note, picks.hub):
+        if left := _left_out(tree, importer, hops, note, picks.hub) or _beyond_a_hub(tree, path, importer, hops, note):
             picks.cut.setdefault(importer, left)
         else:
             picks.why.setdefault(importer, note)
@@ -755,6 +820,10 @@ def _follow_helper(tree: _Tree, path: str, users: frozenset[str], picks: _Picks)
 
 def _follow_mentions(tree: _Tree, path: str, picks: _Picks) -> None:
     mentions = _mentions(tree.texts, path)
+    # A narrowed scope also reads a data file's id. Not `safe`, where it would turn "every test" into
+    # a selection.
+    if tree.narrowed:
+        mentions = {**_id_mentions(tree.texts, path), **mentions}
     for test, note in mentions.items():
         if tree.branch:
             picks.cut.setdefault(test, f"left to the merge: {note}")
@@ -885,6 +954,7 @@ class Selector:
             scope=scope,
             rules=rules,
             fixtures=_Fixtures(root, self.tier),
+            hubs=_Hubs(graph, rules.hub) if scope == "merge" and rules.hub else None,
             before=before or {},
         )
         self._held_back = frozenset[str]() if include_heavy else heavy
@@ -970,7 +1040,8 @@ def select(
     file. Couplings and smoke tests count in every scope.
 
     In a narrowed scope, `before` (path -> the file as it was) lets a changed test helper reach only
-    the tests that take a name the change touched.
+    the tests that take a name the change touched; a data file's id counts as a mention; and with
+    `rules.hub` declared, `merge` follows no chain of three imports through a hub.
 
     `depth` bounds how many import hops count. None, the default, is no bound; a bounded run
     reports the tests it left out in `Selection.indirect` instead of dropping them.
@@ -1103,8 +1174,8 @@ def _outside_title(selection: Selection) -> str:
 
 _MISSES = {
     "merge": (
-        "scope merge: imports only as deep as [test.depth] says, "
-        "a test helper only to the tests taking a changed name, and no change runs every test; "
+        "scope merge: imports only as deep as [test.depth] says, none of three or more through a [test] hub "
+        "module, a test helper only to the tests taking a changed name, and no change runs every test; "
         "`inv quality.check` covers the rest before a push"
     ),
     "branch": (

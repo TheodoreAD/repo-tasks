@@ -908,6 +908,51 @@ def test_a_damaged_cache_only_costs_the_parsing(tmp_path, monkeypatch):
     assert select(repo, ["src/pkg/a.py"]).tests == first.tests
 
 
+@pytest.mark.parametrize("scope", ["merge", "safe"])
+def test_an_id_in_quotes_is_a_mention_in_a_narrowed_scope_and_the_bare_word_never_is(tmp_path, scope):
+    _write(
+        tmp_path,
+        {
+            "data/towns/harrow.yaml": "x: 1\n",
+            "tests/unit/test_quoted.py": 'NAME = "harrow"\n',
+            "tests/unit/test_folder.py": "# towns/harrow\n",
+            "tests/unit/test_word.py": "# a harrow is a farm tool\n",
+        },
+    )
+    picked = select(tmp_path, ["data/towns/harrow.yaml"], scope=scope)
+    if scope == "safe":
+        assert picked.everything
+    else:
+        assert picked.tests == ("tests/unit/test_folder.py", "tests/unit/test_quoted.py")
+
+
+_HUB_TREE = {
+    "src/pkg/leaf.py": "L = 1\n",
+    "src/pkg/hub.py": "from pkg import leaf\n",
+    "src/pkg/mid.py": "from pkg import hub\n",
+    "src/pkg/one.py": "from pkg import hub\n",
+    "src/pkg/two.py": "from pkg import hub\n",
+    "tests/unit/test_chain.py": "from pkg import mid\n",
+    "tests/unit/test_near.py": "from pkg import hub\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("changed", "rules", "expected"),
+    [
+        ("src/pkg/leaf.py", Rules(), ("tests/unit/test_chain.py", "tests/unit/test_near.py")),
+        ("src/pkg/leaf.py", Rules(hub=2), ("tests/unit/test_near.py",)),
+        ("src/pkg/hub.py", Rules(hub=2), ("tests/unit/test_near.py",)),
+    ],
+    ids=["no-hub-declared", "no-long-chain-through-it", "the-hub-itself-direct-only"],
+)
+def test_merge_follows_no_long_chain_through_a_declared_hub(tmp_path, changed, rules, expected):
+    _write(tmp_path, _HUB_TREE)
+    picked = select(tmp_path, [changed], scope="merge", rules=rules)
+    assert picked.tests == expected
+    assert select(tmp_path, [changed], rules=rules).tests == ("tests/unit/test_chain.py", "tests/unit/test_near.py")
+
+
 @pytest.mark.parametrize("scope", ["safe", "merge"])
 def test_a_changed_helper_reaches_the_takers_of_what_changed_in_a_narrowed_scope(tmp_path, scope):
     before = "def room():\n    return 1\n\n\ndef yard():\n    return 1\n"
