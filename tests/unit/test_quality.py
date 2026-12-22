@@ -340,6 +340,7 @@ def test_a_file_gated_step_says_when_it_had_nothing_to_check(
 # The gate as it was before `related` existed, by name. Spelled out rather than derived from
 # `_CHECKS`, so a refactor that quietly changed what the full gate runs fails here.
 _FULL_GATE = [
+    "reserve_capacity",
     "lint_check",
     "format_check",
     "type_check",

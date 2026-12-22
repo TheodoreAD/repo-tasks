@@ -26,7 +26,7 @@ from pathlib import Path
 from invoke import Context, Exit, task
 
 from .configs import require_tool
-from .ledger import Grant, default_ledger, hold
+from .ledger import Grant, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, locked_dev_packages, selection_rules, trunk_branch
@@ -185,11 +185,23 @@ def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
         yield None
         return
     wished, shared = _wished_workers(args), default_ledger()
+    if held := held_workers():
+        # A gate above this run holds the slot: start no more than it was granted.
+        yield Grant(shared.directory, held)
+        return
     with hold(label, ledger=shared, want=wished) as grant:
         wanted = wished or shared.worker_cap()
         if grant is not None and grant.workers < wanted:
             print(f"[ledger] {label}: {grant.workers} of the {wanted} workers it wanted, the rest are in use")
+        if grant is not None:
+            lower_priority()
         yield grant
+
+
+def reserve_for_gate(label: str) -> None:
+    """Take the slot a whole gate runs under, sized for its test step, and keep it to the end."""
+    if ledger_enabled():
+        hold_for_the_run(label, _wished_workers(_xdist_args()))
 
 
 @task

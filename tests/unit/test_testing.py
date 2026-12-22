@@ -738,6 +738,8 @@ def shared_ledger(tmp_cwd, monkeypatch) -> Ledger:
     (a budget of eight workers), switched on the way a machine switches it on: in the environment."""
     monkeypatch.setattr(testing, "require_tool", lambda tool: None)
     monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    # The test process must not lower its own priority.
+    monkeypatch.setattr(testing, "lower_priority", lambda: None)
     shared = Ledger(tmp_cwd / "ledger-dir", machine=Machine(cores=10, memory=64 << 30), env={})
     monkeypatch.setattr(testing, "default_ledger", lambda: shared)
     (tmp_cwd / "uv.lock").write_text(_XDIST_LOCK, encoding="utf-8")
@@ -823,6 +825,24 @@ def test_related_and_its_verify_run_hold_one_slot_for_both_halves(related_tree, 
     testing.related.body(inner, verify=True)
     assert seen == [[4], [4]]
     assert shared_ledger.holders() == []
+
+
+def test_a_run_under_a_gate_starts_no_more_than_the_gate_holds(c, shared_ledger, monkeypatch):
+    monkeypatch.setenv("REPO_TASKS_LEDGER_HELD", "1")
+    monkeypatch.setenv("REPO_TASKS_LEDGER_WORKERS", "3")
+    monkeypatch.setattr(testing, "_xdist_args", lambda: "-n auto --dist worksteal")
+    testing.unit.body(c)
+    c.run.assert_called_once_with("pytest -n 3 --dist worksteal", echo=True, warn=True)
+
+
+@pytest.mark.parametrize(("args", "want"), [("-n auto --dist worksteal", None), ("", 1)], ids=["xdist", "serial"])
+def test_a_gate_takes_a_slot_sized_for_its_test_step(monkeypatch, args, want):
+    taken: list[tuple[str, int | None]] = []
+    monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    monkeypatch.setattr(testing, "_xdist_args", lambda: args)
+    monkeypatch.setattr(testing, "hold_for_the_run", lambda label, wished: taken.append((label, wished)))
+    testing.reserve_for_gate("quality.gate")
+    assert taken == [("quality.gate", want)]
 
 
 def test_a_dry_run_takes_no_slot(related_tree, shared_ledger):
