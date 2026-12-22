@@ -838,3 +838,41 @@ def test_changed_files_under_one_coupling_count_as_one_cause(tree):
 def test_a_deleted_file_a_test_mentions_still_selects_that_test(tree):
     (tree / "README.md").unlink()
     assert select(tree, ["README.md"]).tests == (_TEST_DOCS,)
+
+
+# -- fixtures, one hop ---------------------------------------------------------------------------
+
+
+def _fixture_tree(root: Path) -> None:
+    files = {
+        "src/pkg/__init__.py": "",
+        "src/pkg/world.py": "from pkg import deep\n",
+        "src/pkg/deep.py": "D = 1\n",
+        "tests/conftest.py": (
+            "import pytest\nfrom pkg import world\n\n\n@pytest.fixture\ndef game():\n    return world\n\n\n"
+            '@pytest.fixture(name="other")\ndef _other():\n    return 2\n'
+        ),
+        "tests/unit/test_takes.py": "def test_a(game):\n    pass\n",
+        "tests/unit/test_renamed.py": 'import pytest\n\n\n@pytest.mark.usefixtures("other")\ndef test_b():\n    pass\n',
+        "tests/unit/test_plain.py": "def test_c(tmp_path):\n    pass\n",
+    }
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("scope", ["safe", "merge", "branch"])
+def test_a_test_taking_a_fixture_depends_on_what_the_conftest_imports(tmp_path, scope):
+    _fixture_tree(tmp_path)
+    picked = select(tmp_path, ["src/pkg/world.py"], scope=scope)
+    assert picked.tests == ("tests/unit/test_renamed.py", "tests/unit/test_takes.py")
+    note = picked.reasons["src/pkg/world.py"]["tests/unit/test_takes.py"]
+    assert note == "fixture import of src/pkg/world.py via tests/conftest.py"
+
+
+def test_a_fixture_is_followed_one_hop_and_no_further(tmp_path):
+    _fixture_tree(tmp_path)
+    picked = select(tmp_path, ["src/pkg/deep.py"])
+    assert picked.tests == ()
+    assert picked.unattributed == ("src/pkg/deep.py",)
