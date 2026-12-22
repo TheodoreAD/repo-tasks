@@ -75,26 +75,21 @@ no change; a narrowed run says what it left out and which later step covers it.
 
 ## Reports to the driver
 
-None could be delivered: on 2026-12-22 the driver's session shares its name with this one's own
-conversation, and its ref was refused as unreachable. This is the report as of that day.
+Left here for the driver to read; it asked for no message. As of 2026-12-22, after pieces 6 and 4:
 
-- On main: piece 1 (`9324ad9`), piece 2 (`7004d4c`), piece 3 (`46bd332`), piece 5 (`e3ba370`). Gate:
-  1924 passed. No release, tag or version bump.
-- Added: `test.related --scope`, `quality.related --scope` and the `[test]` keys (`scope`, `tiers`,
-  `couplings`, `smoke`, `full-run-only`, `hub`, `depth`, `wide-cause`); `imports.report [--write]`
-  and `quality.imports-check`; `repo_tasks.ledger.slot(label, want=, first=)`, a gate-long slot,
-  lower priority and the `pytest11` plugin; `contributing/test-loop.md`, `skills/repo-tasks/`.
-- For the user: setting `REPO_TASKS_LEDGER=1` turns the worker limit on; the ledger's `capacity`
-  file on this machine reads 4, not 8.
-- Differs from the game repo's selector: `merge` and `branch` never run everything; couplings and
-  smoke count in `safe` too; `--all-heavy` keeps the scope; there is no "unit tests of changed
-  packages" rule.
-- CI on `e3ba370`: quality, unit on Linux (3.11 to 3.14) and Windows passed; the macOS job was never
-  given a runner.
-- Not verified: the game repo's own diffs (the joint check); installing the skill with the skills
-  CLI; anything on macOS.
+- All six pieces are on main: 6 merge `c99bec4`, 4 merge `9f12a40` (`9ec7219`, `e13b173`, `1d3c6be`,
+  `b5b3ce7`, `29c5642`, `5cf888f`). Gate: 1970 passed. No release, tag or version bump.
+- Added: fixtures followed one hop; `[ledger] on-timeout` and `REPO_TASKS_LEDGER_ON_TIMEOUT` (exit
+  3); the import cache under `~/.cache/repo-tasks/related/`; `helper_names.py`; id mentions and the
+  `hub` chain rule at `merge`; `ledger.ask_again`; `[test] slowest`.
+- Differs from the contract: the slowest list is opt-in; the hub rule needs `[test] hub`; `safe`
+  also gains the fixture hop.
+- Not verified: the game repo's diffs (joint check); freed workers in a live two-command run; the
+  slowest table under xdist; anything on macOS; CI for these merges.
+- For the user: `REPO_TASKS_LEDGER=1` turns the worker limit on; this machine's `capacity` file
+  reads 4, not 8. Both left as they are.
 
-## Seen, not in the contract
+## Left
 
-- The selector follows no fixture: a module only the root `conftest.py` imports reaches no test
-  through the fixtures that use it. The game repo counts one hop. To propose to the driver.
+- The joint check, run by the driver.
+- The skill's pilot and global install (`plans/2026-09-29-ship-a-skill-for-running-repo-tasks.md`).
