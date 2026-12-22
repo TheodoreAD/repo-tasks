@@ -30,16 +30,12 @@ Contract points this repository provides, beyond the pieces below:
    `contributing/release-flow.md`, "What the sync pull request says".
 2. **`--help` and refusals.** Done: `src/repo_tasks/positionals.py`, `src/repo_tasks/refusal.py` and
    `contributing/task-module-conventions.md`. Its own plan is retired.
-3. **`release-finish` with a pr-scribe body and with an open pull request**: `seal F` and `check F`
-   after the candidate suffix is dropped and before the push, when F starts with `<!-- prs:v`; an
-   already open pull request is updated and marked ready. **`release-candidate --open-pr`
-   `[--title] [--body-file]`** opens a draft. **Refreshes** (`pr_scribe.py refresh N`,
-   `herald.py propose --pr N --refresh`) after a candidate's push and in the new
-   **`gitflow.release-push`**; a refresh's 1 or 2 is printed as a next step and never fails the
-   task.
-4. **The printed recoveries of the unhappy paths**, as far as local repositories can test them: a
-   sync that conflicts, a candidate cycle, a hotfix during an open release, an abandoned release
-   branch, a finalize before the merge, a squash-merged release.
+3. **The release pull request**: a sealed and checked `--body-file`, an already open pull request,
+   `release-candidate --open-pr`, the refreshes and `release-push`. Done; the reasoning is in
+   `contributing/release-flow.md`, "The release-candidate cycle".
+4. **The printed recoveries of the unhappy paths.** Done against local repositories: the last
+   section of `tests/integration/test_gitflow_lab.py` runs the commands each refusal prints. What is
+   left is what the driver's rehearsal on GitHub finds.
 5. **Close-out**: retire this plan once its content has a home, and
    `plans/2026-11-08-gitflow-pr-body-is-a-placeholder.md` if what is left of it is answered.
 
@@ -54,15 +50,15 @@ Contract points this repository provides, beyond the pieces below:
   another.]
 - [DECISION: finalize prints `merge N --wait 600`, not a bare `merge N`: right after opening, the
   checks are pending and pr-scribe's merge refuses without a wait.]
+- [DECISION: an abandoned release's candidate tags are kept and the next cycle counts on from them,
+  so no printed recovery deletes a published tag.]
+- [DECISION: after a hotfix goes into an open release, finalize prints one more step between the
+  sync's merge and the release notes: bring the release branch up to date with `release-push`.]
 - [DECISION: without release-herald the last step printed is `inv release.create` with `--draft`,
   the task this package already has for it.]
 
 ## Found on the way
 
-- [PITFALL: in step 4, a sync resolved by hand from the printed recovery keeps "the later version"
-  of the conflicted line, which after a release is the released number and not `develop`'s next
-  development version, and `semver.verify` has no rule for `sync/*`, so nothing says so. Let the
-  re-run finalize settle the version on a sync branch it finds on origin.]
 - [PITFALL: on Windows a lab test takes 20 to 60 seconds, almost all of it process start. The same
   lab runs in 20 seconds in WSL with eight pytest processes over disjoint test ids, so iterate there
   and run the touched tests on Windows.]
