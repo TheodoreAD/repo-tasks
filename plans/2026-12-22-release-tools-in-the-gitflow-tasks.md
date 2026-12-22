@@ -28,10 +28,8 @@ Contract points this repository provides, beyond the pieces below:
 1. **The sync pull request described through pr-scribe.** Done: `src/repo_tasks/skillscripts.py`,
    `_open_sync` and `_after_sync` in `src/repo_tasks/gitflow.py`; the reasoning is in
    `contributing/release-flow.md`, "What the sync pull request says".
-2. **`--help` and refusals**, planned in
-   `plans/2026-12-22-gitflow-tasks-help-runs-the-task-and-guards-end-in-tracebacks.md`. Next. The
-   cause of `--help` is read: invoke's `ParseMachine.handle` gives any token to a missing positional
-   before it looks at core flags, so `release-start --help` ran with `bump="--help"`.
+2. **`--help` and refusals.** Done: `src/repo_tasks/positionals.py`, `src/repo_tasks/refusal.py` and
+   `contributing/task-module-conventions.md`. Its own plan is retired.
 3. **`release-finish` with a pr-scribe body and with an open pull request**: `seal F` and `check F`
    after the candidate suffix is dropped and before the push, when F starts with `<!-- prs:v`; an
    already open pull request is updated and marked ready. **`release-candidate --open-pr`
@@ -42,7 +40,7 @@ Contract points this repository provides, beyond the pieces below:
 4. **The printed recoveries of the unhappy paths**, as far as local repositories can test them: a
    sync that conflicts, a candidate cycle, a hotfix during an open release, an abandoned release
    branch, a finalize before the merge, a squash-merged release.
-5. **Close-out**: retire this plan and the `--help` plan once their content has a home, and
+5. **Close-out**: retire this plan once its content has a home, and
    `plans/2026-11-08-gitflow-pr-body-is-a-placeholder.md` if what is left of it is answered.
 
 ## Decisions

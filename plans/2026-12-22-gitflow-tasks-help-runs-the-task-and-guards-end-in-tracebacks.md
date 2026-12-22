@@ -1,5 +1,5 @@
 ---
-status: idea
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -35,14 +35,17 @@ what it does.
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: Is a precondition a person can fix (the wrong branch, a dirty tree) an
-  `Exit` with the message and a non-zero code across the package, leaving `ValueError` for
-  programmer errors? That would touch the 59 raises, so it is a convention change and not a one-file
-  fix.]
-- [NEEDS CLARIFICATION: What makes `--help` run `release-start`? Reproduce with
-  `inv gitflow.hotfix-start
-  --help` in a throwaway clone first, since `release-start` mutates;
-  then read invoke's parser for a positional that is missing when a core flag is present.]
+- [DECISION: Yes, across the package: `Refusal`, an invoke `Exit` that is also a `ValueError`, so
+  one conversion covers the shared helpers and no caller breaks. (decided 2026-12-22)]
+  - The question as it stood: Is a precondition a person can fix (the wrong branch, a dirty tree) an
+    `Exit` with the message and a non-zero code across the package, leaving `ValueError` for
+    programmer errors? That would touch the 59 raises, so it is a convention change and not a
+    one-file fix.
+- [DECISION: invoke's `ParseMachine.handle` gives any token to a positional that has no value yet
+  before it looks at core flags. (decided 2026-12-22)]
+  - The question as it stood: What makes `--help` run `release-start`? Reproduce with
+    `inv gitflow.hotfix-start --help` in a throwaway clone first, since `release-start` mutates;
+    then read invoke's parser for a positional that is missing when a core flag is present.
 
 ## Recommended direction
 
@@ -52,3 +55,13 @@ what it does.
 2. Fix the cause the test finds; do not special-case the two start tasks.
 3. Decide the exit convention above once, then convert the guards in `gitflow.py` first (they are
    what a person meets), the rest as they are touched.
+
+## Migrated to
+
+- `contributing/task-module-conventions.md`, "A refusal is a `Refusal`" and "`--help` runs nothing":
+  both rules, and why the class is an `Exit` and a `ValueError` at once.
+- `src/repo_tasks/positionals.py` and `src/repo_tasks/refusal.py`: the cause in invoke, and the
+  rejected fixes.
+- `tests/unit/test_positionals.py`: `--help` for every shipped task.
+
+Not migrated: the rehearsal's transcript of the two failures, which the tests reproduce.
