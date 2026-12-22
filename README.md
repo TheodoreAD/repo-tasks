@@ -245,6 +245,7 @@ with a message naming the task.
 | `inv test.smoke`                      | docker          |
 | `inv test.workflows`                  | docker          |
 | `inv trunkflow.cut`                   | network         |
+| `inv trunkflow.finalize`              | gh, network     |
 | `inv venv.create`                     | network         |
 | `inv venv.install-wheel`              | network         |
 | `inv venv.recreate`                   | network         |

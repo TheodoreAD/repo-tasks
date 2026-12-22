@@ -82,3 +82,14 @@ def delete_finished_branch(c: Context, branch: str) -> None:
     c.run(f"git branch -D {branch}", echo=True)
     if c.run(f"git ls-remote --heads origin {branch}", hide=True).stdout.strip():
         c.run(f"git push origin --delete {branch}", echo=True)
+
+
+def merge_commit(c: Context, branch: str) -> str:
+    """The commit a merged pull request left on its base: the squash commit, the merge commit, or
+    the rebased tip. A trunk may have moved on since, so a release is tagged at this commit and not
+    at whatever the trunk's tip is by the time someone gets to it."""
+    result = c.run(f"gh pr view {quote(branch)} --json mergeCommit --jq .mergeCommit.oid", hide=True, warn=True)
+    oid = result.stdout.strip() if result.ok else ""
+    if not oid or oid == "null":
+        raise ValueError(f"gh reports no merge commit for the pull request from {branch} — is it merged?")
+    return oid

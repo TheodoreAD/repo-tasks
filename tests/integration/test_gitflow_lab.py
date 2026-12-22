@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from invoke import Config, Context
 
-from repo_tasks import gitflow, pullrequest, semver, syncback
+from repo_tasks import gitflow, pullrequest, semver, syncback, trunkflow
 from repo_tasks.projects import current_branch
 from repo_tasks.version import set_version
 
@@ -40,7 +40,9 @@ def _write(path: Path, text: str) -> None:
 class Lab:
     """One developer clone, one bare origin, one clone that acts as GitHub."""
 
-    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, main_shape: str = "bare") -> None:
+    def __init__(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, main_shape: str = "bare", trunk_only: bool = False
+    ) -> None:
         self.origin = root / "origin.git"
         self.dev = root / "dev"
         self.hub = root / "hub"
@@ -49,28 +51,39 @@ class Lab:
             _git(root, "clone", "-q", str(self.origin), str(path))
             for key, value in (("user.name", "Lab"), ("user.email", "lab@example.invalid"), ("core.autocrlf", "false")):
                 _git(path, "config", key, value)
+        self.merge_oids: dict[str, str] = {}
         # main's first commit: all of the project, or hekate's shape, a README and nothing else
         _write(self.dev / "README.md", README)
-        if main_shape == "full":
+        if trunk_only:
+            _write(self.dev / "pyproject.toml", self._pyproject("0.1.0"))
+            _write(self.dev / "src" / "app.py", "VALUE = 1\n")
+        elif main_shape == "full":
             _write(self.dev / "pyproject.toml", self._pyproject("0.0.0"))
             _write(self.dev / "src" / "app.py", "VALUE = 0\n")
         _git(self.dev, "add", "-A")
         _git(self.dev, "commit", "-qm", "seed")
         _git(self.dev, "branch", "-M", "main")
         _git(self.dev, "push", "-q", "-u", "origin", "main")
+        if trunk_only:
+            _git(self.dev, "tag", "v0.1.0")
+            _git(self.dev, "push", "-q", "origin", "v0.1.0")
+        else:
+            self._start_develop()
+        monkeypatch.chdir(self.dev)
+        self.c = Context(config=Config(overrides={"run": {"in_stream": False}}))
+        # `gh` is the one thing absent: a PR counts as merged when the test has merged it, opening one is
+        # pushing its branch, and the commit it left is the one the test recorded when it merged.
+        monkeypatch.setattr(pullrequest, "require_merged", lambda c, branch, base: None)
+        monkeypatch.setattr(pullrequest, "open_pr", self._open_pr)
+        monkeypatch.setattr(pullrequest, "merge_commit", lambda c, branch: self.merge_oids[branch])
+
+    def _start_develop(self) -> None:
         _git(self.dev, "checkout", "-qb", "develop")
         _write(self.dev / "pyproject.toml", self._pyproject("0.1.0.dev0"))
         _write(self.dev / "src" / "app.py", "VALUE = 1\n")
         _git(self.dev, "add", "-A")
         _git(self.dev, "commit", "-qm", "the project, on a development version")
         _git(self.dev, "push", "-q", "-u", "origin", "develop")
-
-        monkeypatch.chdir(self.dev)
-        self.c = Context(config=Config(overrides={"run": {"in_stream": False}}))
-        # `gh` is the one thing absent: a PR counts as merged when the test has merged it, and opening one
-        # is pushing its branch.
-        monkeypatch.setattr(pullrequest, "require_merged", lambda c, branch, base: None)
-        monkeypatch.setattr(pullrequest, "open_pr", self._open_pr)
 
     @staticmethod
     def _pyproject(version: str) -> str:
@@ -98,7 +111,17 @@ class Lab:
             _git(self.hub, "reset", "-q", "--hard")
             return False
         _git(self.hub, "push", "-q", "origin", base)
+        self.merge_oids[head] = _git(self.hub, "rev-parse", "HEAD").stdout.strip()
         return True
+
+    def hub_commit(self, branch: str, path: str, text: str) -> None:
+        """Another pull request merged into `branch` while someone was busy elsewhere."""
+        _git(self.hub, "fetch", "-q", "origin")
+        _git(self.hub, "checkout", "-q", "-B", branch, f"origin/{branch}")
+        _write(self.hub / path, text)
+        _git(self.hub, "add", "-A")
+        _git(self.hub, "commit", "-qm", f"change {path}")
+        _git(self.hub, "push", "-q", "origin", branch)
 
     # -- what a developer does ----------------------------------------------------------------
 
@@ -169,8 +192,8 @@ class Lab:
 
 @pytest.fixture
 def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Lab]:
-    def make(main_shape: str = "bare") -> Lab:
-        return Lab(tmp_path, monkeypatch, main_shape)
+    def make(main_shape: str = "bare", trunk_only: bool = False) -> Lab:
+        return Lab(tmp_path, monkeypatch, main_shape, trunk_only)
 
     return make
 
@@ -483,3 +506,61 @@ def test_a_release_is_refused_below_the_impact_the_merged_commits_recorded(lab):
         gitflow.release_start.body(repo.c, bump="patch")
     gitflow.release_start.body(repo.c, bump="minor")
     assert current_branch(repo.c) == "release/0.2.0"
+
+
+# ---------------------------------------------------------------------------
+# Trunk-based, with a protected trunk: cut --pr, then finalize
+# ---------------------------------------------------------------------------
+
+
+def _remote_tags(repo: Lab) -> list[str]:
+    return [line.split("refs/tags/")[1] for line in _git(repo.dev, "ls-remote", "--tags", "origin").stdout.splitlines()]
+
+
+def test_a_protected_trunk_is_released_by_a_pull_request_and_tagged_where_it_landed(lab):
+    repo = lab(trunk_only=True)
+    repo.on("main")
+    trunkflow.cut.body(repo.c, pr=True)
+    assert current_branch(repo.c) == "release/0.2.0"
+    assert repo.version("HEAD") == "0.2.0"
+    assert repo.tags() == ["v0.1.0"]  # the bump rides a branch and nothing is tagged yet
+    assert repo.hub_merge("release/0.2.0", "main", "squash")  # a trunk has nothing to reconverge with
+    trunkflow.finalize.body(repo.c)
+    assert repo.tags() == ["v0.1.0", "v0.2.0"]
+    assert sorted(_remote_tags(repo)) == ["v0.1.0", "v0.2.0"]
+    assert _git(repo.dev, "rev-parse", "v0.2.0^{commit}").stdout == _git(repo.dev, "rev-parse", "origin/main").stdout
+    assert _git(repo.dev, "branch", "--list", "release/0.2.0").stdout.strip() == ""
+    assert repo.version("v0.2.0") == "0.2.0"
+    repo.verify("main")
+
+
+def test_a_release_is_tagged_at_its_own_commit_when_the_trunk_moved_on_before_finalize(lab):
+    """Another pull request merges between the release's and the finalize: the tag must still name the
+    commit that was reviewed, and not the later one that holds work nobody released."""
+    repo = lab(trunk_only=True)
+    repo.on("main")
+    trunkflow.cut.body(repo.c, pr=True)
+    assert repo.hub_merge("release/0.2.0", "main", "squash")
+    repo.hub_commit("main", "src/other.py", "unreleased = True\n")
+    trunkflow.finalize.body(repo.c)
+    tagged = _git(repo.dev, "rev-parse", "v0.2.0^{commit}").stdout.strip()
+    assert tagged == repo.merge_oids["release/0.2.0"]
+    assert tagged != _git(repo.dev, "rev-parse", "origin/main").stdout.strip()
+    assert _git(repo.dev, "show", f"{tagged}:src/other.py", check=False).returncode != 0
+
+
+def test_a_trunk_repository_has_no_development_version_and_its_topic_branches_verify(lab):
+    repo = lab(trunk_only=True)
+    repo.on("main")
+    _git(repo.dev, "checkout", "-qb", "feature/x")
+    semver.verify.body(repo.c)  # holds the released 0.1.0, as every topic branch of a trunk does
+
+
+def test_the_next_trunk_release_follows_the_first(lab):
+    repo = lab(trunk_only=True)
+    for expected in ("v0.2.0", "v0.3.0"):
+        repo.on("main")
+        trunkflow.cut.body(repo.c, pr=True)
+        assert repo.hub_merge(current_branch(repo.c), "main", "squash")
+        trunkflow.finalize.body(repo.c)
+        assert repo.tags()[-1] == expected

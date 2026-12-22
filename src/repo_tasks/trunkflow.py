@@ -12,6 +12,12 @@ green — so `cut` bumps and tags, locally, and stops. Both publishing steps liv
 are deliberate acts of their own: `release.push-tag` sends the tag, `release.create` turns it into a
 GitHub Release. See that module for why they are not here.
 
+**A protected trunk** cannot take the bump commit or the tag from a local `cut`, so `cut --pr`
+branches `release/<version>` off the trunk, bumps there, and opens the pull request; `finalize` tags
+the commit that pull request left on the trunk once someone has merged it. A trunk has no second
+branch to bring the release back into, so unlike gitflow there is no sync, no development version and
+no need for a merge commit: squash is right here, and the version file always names the last release.
+
 No rc cycle here by construction. A release candidate needs somewhere to live while it stabilises,
 and the whole point of this model is that there is no such place — a repo that wants one wants
 gitflow.
@@ -19,9 +25,10 @@ gitflow.
 
 from invoke import Context, task
 
+from . import pullrequest
 from .nextsteps import next_steps
 from .projects import current_branch, trunk_branch
-from .requirements import NETWORK, requires
+from .requirements import GH, NETWORK, requires
 from .version import bump_version, current_version, next_version
 
 
@@ -54,9 +61,21 @@ def _require_in_sync(c: Context, branch: str) -> None:
         "branch": "The trunk to release from (default: this repo's trunk)",
         "group": "Version group to bump (default: the repo's own root project)",
         "push": "Push the branch and tag as well. Off by default -- see the docstring",
+        "pr": "A protected trunk: bump on release/<version> and open a pull request, tag with `finalize`",
+        "title": "(--pr) The pull request's title (default: a placeholder)",
+        "body_file": "(--pr) A file holding the pull request's description (default: a placeholder)",
     }
 )
-def cut(c: Context, bump: str = "minor", branch: str | None = None, group: str | None = None, push: bool = False):
+def cut(
+    c: Context,
+    bump: str = "minor",
+    branch: str | None = None,
+    group: str | None = None,
+    push: bool = False,
+    pr: bool = False,
+    title: str | None = None,
+    body_file: str | None = None,
+):
     """Bump the version on the trunk and tag it, locally.
 
     Straight to a final version — no release candidate, since this model has no branch to stabilise
@@ -71,6 +90,10 @@ def cut(c: Context, bump: str = "minor", branch: str | None = None, group: str |
     Which part to bump follows this repo's surface rule rather than SemVer's breakage rule — minor
     when anything a consumer inherits changed, patch when it did not. See
     contributing/release-flow.md.
+
+    **`--pr` is for a trunk that refuses direct pushes** (a ruleset requiring a pull request): it
+    branches `release/<version>`, bumps on it without tagging, pushes it and opens the pull request
+    into the trunk. Run `trunkflow.finalize` from that branch once it is merged.
     """
     branch = branch or trunk_branch()
     current = current_branch(c)
@@ -81,6 +104,9 @@ def cut(c: Context, bump: str = "minor", branch: str | None = None, group: str |
 
     version = next_version(current_version(c, group), bump, rc=False)
     print(f"[trunkflow.cut] {current_version(c, group)} -> {version}")
+    if pr:
+        _open_release_pr(c, bump, version, branch, group, title, body_file)
+        return
     _ = bump_version(c, bump, group=group, tag=True, rc=False)
 
     if push:
@@ -94,3 +120,53 @@ def cut(c: Context, bump: str = "minor", branch: str | None = None, group: str |
         f"inv release.create --tag v{version}     # then a GitHub Release, if wanted",
         preamble="Nothing pushed.",
     )
+
+
+def _open_release_pr(
+    c: Context, bump: str, version: str, trunk: str, group: str | None, title: str | None, body_file: str | None
+) -> None:
+    pullrequest.require_tag_absent(c, f"v{version}")
+    branch = f"release/{version}"
+    c.run(f"git checkout -b {branch}", echo=True)
+    _ = bump_version(c, bump, group=group, tag=False, rc=False)
+    title, body = pullrequest.pr_text(title, body_file, f"Release {version}", f"Releasing {version} from {trunk}.")
+    url = pullrequest.open_pr(c, branch, trunk, title, body)
+    next_steps(
+        f"PR opened: {url}",
+        f"Once it is merged on GitHub, run: inv trunkflow.finalize (from the {branch} branch). "
+        "Any merge method works: a trunk has nothing to reconverge with",
+    )
+
+
+@requires(GH, NETWORK)
+@task(help={"branch": "The trunk the release was merged into (default: this repo''s trunk)"})
+def finalize(c: Context, branch: str | None = None):
+    """Run once the pull request from `cut --pr` has been merged: tag the commit it left on the trunk
+    and push the tag, then remove the release branch.
+
+    The tag goes on the pull request''s own merge commit, not on the trunk''s tip: other pull requests
+    may have merged since, and a release tagged at a commit that holds more than the one reviewed is
+    the wrong-commit tag, which cannot be undone once a tag-triggered publish has seen it."""
+    trunk = branch or trunk_branch()
+    current = _require_release_branch(c)
+    tag = f"v{current.removeprefix('release/')}"
+    pullrequest.require_merged(c, current, trunk)
+    oid = pullrequest.merge_commit(c, current)
+    pullrequest.require_tag_absent(c, tag)
+    c.run(f"git fetch origin {trunk}", echo=True)
+    c.run(f"git checkout {trunk}", echo=True)
+    c.run(f"git merge --ff-only origin/{trunk}", echo=True)
+    c.run(f"git tag {tag} {oid}", echo=True)
+    c.run(f"git push origin {tag}", echo=True)
+    pullrequest.delete_finished_branch(c, current)
+    next_steps(f"inv release.create --tag {tag}   # a GitHub Release, if wanted")
+
+
+def _require_release_branch(c: Context) -> str:
+    current = current_branch(c)
+    if not current.startswith("release/"):
+        raise ValueError(
+            f"not on a release/* branch (currently on {current!r}) — check out the branch `cut --pr` made, "
+            "whose pull request you just merged, then re-run this"
+        )
+    return current
