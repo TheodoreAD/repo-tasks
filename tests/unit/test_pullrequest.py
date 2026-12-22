@@ -68,6 +68,28 @@ def test_pr_text_prefers_what_it_is_given_and_reads_the_body_from_a_file(tmp_pat
     assert pullrequest.pr_text("Mine", str(body), "Default", "Placeholder") == ("Mine", "From a file.\n")
 
 
+def test_visible_words_do_not_count_a_formats_hidden_comments():
+    text = "<!-- prs:v1 -->\nOne two three.\n<!-- prs:data\n{ a: 1, b: 2 }\n-->\nfour"
+    assert pullrequest.visible_words(text) == 4
+
+
+def test_a_description_over_the_reviewable_length_is_opened_but_says_so(tmp_path, capsys):
+    body = tmp_path / "long.md"
+    body.write_text("word " * (pullrequest.REVIEWABLE_WORDS + 50), encoding="utf-8")
+    title, text = pullrequest.pr_text("Mine", str(body), "Default", "Placeholder")
+    assert (title, len(text.split())) == ("Mine", pullrequest.REVIEWABLE_WORDS + 50)  # the PR still opens
+    out = capsys.readouterr().out
+    assert f"{pullrequest.REVIEWABLE_WORDS + 50} words" in out
+    assert "leave the reasoning to the commits" in out
+
+
+def test_a_description_within_the_reviewable_length_says_nothing(tmp_path, capsys):
+    body = tmp_path / "short.md"
+    body.write_text("word " * pullrequest.REVIEWABLE_WORDS, encoding="utf-8")
+    _ = pullrequest.pr_text(None, str(body), "Default", "Placeholder")
+    assert capsys.readouterr().out == ""
+
+
 def test_pr_text_falls_back_to_the_placeholder():
     assert pullrequest.pr_text(None, None, "Default", "Placeholder") == ("Default", "Placeholder")
 

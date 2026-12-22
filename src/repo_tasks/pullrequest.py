@@ -7,6 +7,7 @@ modules are separate to avoid, so the helpers moved to a module neither owns. No
 branch model: each takes the branch, base and tag it is told about.
 """
 
+import re
 from pathlib import Path
 
 from invoke import Context
@@ -71,11 +72,33 @@ def require_tag_absent(c: Context, tag: str) -> None:
         )
 
 
+# What a reviewer reads before the description stops being read. Measured on 38 descriptions written by
+# the replay of one repository: a short one was 175 words, and the long ones, 1,000 to 2,650, were one
+# summary holding every commit's reasoning. The reasoning belongs in the commits, which `git log` keeps.
+REVIEWABLE_WORDS = 300
+
+_HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def visible_words(text: str) -> int:
+    """The words of a description a person sees: hidden comments (a format's tags and data) are not."""
+    return len(_HIDDEN.sub("", text).split())
+
+
 def pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:
     """The title and body a pull request opens with: the caller's, or the placeholder this module
     always wrote. The body is read from a file rather than taken as an argument because a description
-    is long, and a shell is the wrong place to carry it."""
+    is long, and a shell is the wrong place to carry it.
+
+    A body over `REVIEWABLE_WORDS` is opened all the same and the length is said once: a description is
+    the author's to write, and a refusal would only teach a wrapper to skip the check."""
     body = Path(body_file).read_text(encoding="utf-8") if body_file else default_body
+    words = visible_words(body)
+    if words > REVIEWABLE_WORDS:
+        print(
+            f"[pullrequest] the description is {words} words and a reviewer reads about {REVIEWABLE_WORDS}: keep "
+            "what changed and why here, and leave the reasoning to the commits"
+        )
     return title or default_title, body
 
 
