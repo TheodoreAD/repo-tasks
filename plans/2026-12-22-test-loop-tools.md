@@ -58,16 +58,24 @@ no change; a narrowed run says what it left out and which later step covers it.
 
 ## Reports to the driver
 
-The driver could not be reached by name on 2026-12-22 (its name matches this session's own), so the
-reports are kept here until one gets through.
+None could be delivered: on 2026-12-22 the driver's session shares its name with this one's own
+conversation, and its ref was refused as unreachable. This is the report as of that day.
 
-- **Piece 1, not delivered:** on main, merge `9324ad9` (`67e756a`, `4926470`), gate 1870 passed.
-  Added `test.related --scope safe|merge|branch`, `quality.related --scope`; `[test]` keys `scope`,
-  `tiers`, `[[test.couplings]]` (changed, tests, why), `smoke`, `full-run-only`, `hub`,
-  `[test.depth]`, `wide-cause`. Globs: `*` stays in one directory, `**` crosses. Against the game
-  repo's selector: `merge` and `branch` never run everything; couplings and smoke count in `safe`
-  too; `--all-heavy` keeps the scope; there is no "unit tests of changed packages" rule. Not
-  verified: that repo's diffs.
+- On main: piece 1 (`9324ad9`), piece 2 (`7004d4c`), piece 3 (`46bd332`), piece 5 (`e3ba370`). Gate:
+  1924 passed. No release, tag or version bump.
+- Added: `test.related --scope`, `quality.related --scope` and the `[test]` keys (`scope`, `tiers`,
+  `couplings`, `smoke`, `full-run-only`, `hub`, `depth`, `wide-cause`); `imports.report [--write]`
+  and `quality.imports-check`; `repo_tasks.ledger.slot(label, want=, first=)`, a gate-long slot,
+  lower priority and the `pytest11` plugin; `contributing/test-loop.md`, `skills/repo-tasks/`.
+- For the user: setting `REPO_TASKS_LEDGER=1` turns the worker limit on; the ledger's `capacity`
+  file on this machine reads 4, not 8.
+- Differs from the game repo's selector: `merge` and `branch` never run everything; couplings and
+  smoke count in `safe` too; `--all-heavy` keeps the scope; there is no "unit tests of changed
+  packages" rule.
+- CI on `e3ba370`: quality, unit on Linux (3.11 to 3.14) and Windows passed; the macOS job was never
+  given a runner.
+- Not verified: the game repo's own diffs (the joint check); installing the skill with the skills
+  CLI; anything on macOS.
 
 ## Seen, not in the contract
 
