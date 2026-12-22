@@ -9,8 +9,8 @@ updated: 2026-12-22
 
 A game repo with several agents found its selected test runs growing back into the whole suite, and
 two sessions' runs together stalling the machine. A contract kept outside this repo (version 1,
-2026-12-22) asks for five pieces; the session that wrote it merges nothing here and is told when
-each piece lands. No release, tag or version bump.
+2026-12-22, then version 2) asks for six pieces; the session that wrote it merges nothing here and
+is told when each piece lands. No release, tag or version bump.
 
 What holds for every piece: a documented default does not change; a repo that declares nothing sees
 no change; a narrowed run says what it left out and which later step covers it.
@@ -23,8 +23,13 @@ no change; a narrowed run says what it left out and which later step covers it.
    with import-linter first and settle on one. Built: `inv imports.report [--write]`,
    `inv quality.imports-check` in the gate, `contributing/imports.md`.
 3. **One shared worker limit**: built (decisions below).
-4. **Faster runs**: waits for a message from the driver.
-5. **Docs and skill**: built: `contributing/test-loop.md`, and the skill drafted in
+4. **Faster runs**: cleared to start by the driver (contract version 2), after piece 6. Content-hash
+   cache of the import graph; an asset picks a test only where named as content; a changed test
+   helper picks the takers of what changed; `merge` follows no three-import chain through a hub;
+   workers re-asked between commands; the ten slowest listed after 50 tests or more.
+5. **Gaps**: fixtures one hop, `[ledger] on-timeout = "fail"`, the docs line on lowered priority.
+   Built.
+6. **Docs and skill**: built: `contributing/test-loop.md`, and the skill drafted in
    `skills/repo-tasks/` (its pilot and global install are still open in the 2026-09-29 skill plan).
 
 ## Decisions for piece 1

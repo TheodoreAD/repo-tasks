@@ -37,8 +37,11 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     shared = ledger.default_ledger()
     want = min(asked, shared.worker_cap()) if asked else 1
-    holding = ledger.hold("pytest", ledger=shared, want=want)
-    grant = holding.__enter__()
+    holding = ledger.hold("pytest", ledger=shared, want=want, fail=ledger.fails_on_timeout(os.environ, config.rootpath))
+    try:
+        grant = holding.__enter__()
+    except ledger.SlotTimeoutError as stopped:
+        pytest.exit(str(stopped), returncode=ledger.TIMEOUT_EXIT)
     _holding.append(holding)
     if grant is None:
         return

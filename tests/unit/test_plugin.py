@@ -1,6 +1,7 @@
 """Tests for repo_tasks_pytest.plugin: the slot a directly started pytest takes. The configuration
 object is a stand-in; `tests/integration/test_ledger_integration.py` runs a real one."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, cast
 
@@ -14,6 +15,8 @@ class _Config:
     def __init__(self, workers: int | None = None, *, collect_only: bool = False) -> None:
         self.option = SimpleNamespace(numprocesses=workers, tx=["popen"] * (workers or 0))
         self._collect_only = collect_only
+
+    rootpath = Path()
 
     def getoption(self, name: str) -> bool:
         return self._collect_only
@@ -89,3 +92,13 @@ def test_under_a_holder_it_takes_nothing_and_starts_no_more_than_the_holder_has(
     _configure(config)
     assert config.option.numprocesses == 3
     assert _slots(directory) == []
+
+
+def test_a_run_that_stops_on_a_timeout_ends_pytest_with_the_ledgers_exit_code(directory, monkeypatch):
+    other = ledger.default_ledger()
+    assert other.acquire("other", 4) is not None
+    monkeypatch.setenv("REPO_TASKS_LEDGER_ON_TIMEOUT", "fail")
+    monkeypatch.setenv("REPO_TASKS_LEDGER_TIMEOUT", "1")
+    with pytest.raises(pytest.exit.Exception) as stopped:
+        _configure(_Config(8))
+    assert stopped.value.returncode == 3

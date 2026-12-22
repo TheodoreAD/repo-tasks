@@ -267,6 +267,21 @@ def javascript_versioned(root: Path = _CWD) -> list[str]:
     return _javascript_list("versioned", root)
 
 
+_ON_TIMEOUT = ("run", "fail")
+
+
+def ledger_on_timeout(root: Path = _CWD) -> str:
+    """What a run that never got a slot in the capacity ledger does: `repo-tasks.toml`'s `[ledger]
+    on-timeout`, `"run"` (the default: go ahead and say so) or `"fail"`."""
+    config = root / _REPO_TASKS_TOML
+    data = _load_toml(config) if config.is_file() else dict[str, object]()
+    table = data.get("ledger", dict[str, object]())
+    value = cast(dict[str, object], table).get("on-timeout", "run") if isinstance(table, dict) else table
+    if value not in _ON_TIMEOUT:
+        raise Refusal(f'{_REPO_TASKS_TOML}: [ledger] on-timeout must be "run" or "fail" ({value!r})')
+    return str(value)
+
+
 def heavy_tests(root: Path = _CWD) -> list[str]:
     """Unit-test files this repo declares expensive — `repo-tasks.toml`'s `[test] heavy`, paths or
     globs relative to the repo root, empty when the file or the key is absent.

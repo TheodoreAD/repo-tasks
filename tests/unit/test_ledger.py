@@ -18,6 +18,8 @@ from repo_tasks.ledger import (
     Grant,
     Ledger,
     Machine,
+    SlotTimeoutError,
+    fails_on_timeout,
     grant_for,
     held_workers,
     hold,
@@ -452,3 +454,35 @@ def test_a_repos_own_task_holds_a_slot_for_the_function_it_decorates(monkeypatch
 
     assert body() == ["slot-0.json"]
     assert list(directory.glob("slot-*.json")) == []
+
+
+def test_a_run_that_stops_on_a_timeout_raises_and_leaves_no_ticket(make, clock, tmp_path):
+    assert make(1).acquire("other", 8) is not None
+    with (
+        pytest.raises(SlotTimeoutError) as stopped,
+        _hold(make(2), {}, clock, [], want=2, timeout=5, fail=True),
+    ):
+        pass
+    assert stopped.value.code == 3
+    assert list((tmp_path / "ledger" / "waiting").glob("*.json")) == []
+
+
+@pytest.mark.parametrize(
+    ("env", "toml", "fails"),
+    [
+        ({}, "", False),
+        ({}, '[ledger]\non-timeout = "fail"\n', True),
+        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "run"}, '[ledger]\non-timeout = "fail"\n', False),
+        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "fail"}, "", True),
+    ],
+    ids=["default", "repo", "environment-over-repo", "environment"],
+)
+def test_whether_a_timeout_stops_the_run_is_the_environments_then_the_repos(tmp_path, env, toml, fails):
+    (tmp_path / "repo-tasks.toml").write_text(toml, encoding="utf-8")
+    assert fails_on_timeout(env, tmp_path) is fails
+
+
+def test_an_unknown_on_timeout_value_is_refused(tmp_path):
+    (tmp_path / "repo-tasks.toml").write_text('[ledger]\non-timeout = "stop"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="on-timeout"):
+        fails_on_timeout({}, tmp_path)

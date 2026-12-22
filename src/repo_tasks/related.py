@@ -57,7 +57,7 @@ _COUPLED = "coupling for "
 
 # How `_hops_note` words a reason that comes from the import walk, as opposed to a test that changed,
 # a name that matches or a text that mentions the file.
-_IMPORT_KINDS = ("direct import of", "transitive import of")
+_IMPORT_KINDS = ("direct import of", "transitive import of", "fixture import of")
 
 # Directories, at any depth, that hold Python that is not this project's.
 _SKIPPED_PARTS = frozenset({"__pycache__", "node_modules", ".venv", "venv"})
@@ -283,6 +283,77 @@ def _reached_from(graph: _Graph, start: str) -> dict[str, tuple[int, str]]:
     return seen
 
 
+def _parsed(path: Path) -> ast.Module | None:
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
+        return None
+
+
+def _decorator_call(node: ast.expr, name: str) -> ast.Call | None:
+    """The decorator or expression as a call of something named `name`, else None."""
+    if isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] == name:
+        return node
+    return None
+
+
+def _fixture_names(tree: ast.Module) -> set[str]:
+    """The fixtures a module defines, by the name a test asks for them."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            call = _decorator_call(decorator, "fixture")
+            if call is None and ast.unparse(decorator).rpartition(".")[2] != "fixture":
+                continue
+            renamed = next((kw.value for kw in call.keywords if kw.arg == "name"), None) if call else None
+            found.add(str(renamed.value) if isinstance(renamed, ast.Constant) else node.name)
+    return found
+
+
+def _requested(tree: ast.Module) -> set[str]:
+    """Every name a test module may ask a fixture by: the arguments of its functions, its local
+    fixtures' included, and the strings given to `usefixtures`."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            given = node.args
+            found.update(arg.arg for arg in [*given.posonlyargs, *given.args, *given.kwonlyargs])
+        elif isinstance(node, ast.expr) and (call := _decorator_call(node, "usefixtures")):
+            found.update(str(arg.value) for arg in call.args if isinstance(arg, ast.Constant))
+    return found
+
+
+class _Fixtures:
+    """Which tests take a fixture a `conftest.py` defines. Such a test depends on what that conftest
+    imports, **one hop**: no further, since a fixture that builds the whole program would tie every
+    test to every module. Parsed only when asked, and once."""
+
+    def __init__(self, root: Path, tier: Sequence[str]) -> None:
+        self._root = root
+        self._tier = tier
+        self._requests: dict[str, set[str]] = {}
+        self._users: dict[str, list[str]] = {}
+
+    def _asks(self, test: str) -> set[str]:
+        if test not in self._requests:
+            tree = _parsed(self._root / test)
+            self._requests[test] = _requested(tree) if tree else set()
+        return self._requests[test]
+
+    def users(self, conftest: str) -> list[str]:
+        if conftest not in self._users:
+            tree = _parsed(self._root / conftest)
+            names = _fixture_names(tree) if tree else set[str]()
+            parent = PurePosixPath(conftest).parent.as_posix()
+            below = "" if parent == "." else f"{parent}/"
+            self._users[conftest] = [
+                test for test in self._tier if names and test.startswith(below) and names & self._asks(test)
+            ]
+        return self._users[conftest]
+
+
 def _tier_dir(root: Path) -> str:
     """The directory the unit tier lives in: `tests/unit` where that exists, which is what the
     shipped `pytest.ini`'s `testpaths` names, and otherwise `tests/`, the flat layout `testing.unit`
@@ -491,6 +562,7 @@ class _Tree:
     depth: int | None
     scope: str
     rules: Rules
+    fixtures: _Fixtures
 
     @property
     def narrowed(self) -> bool:
@@ -583,9 +655,14 @@ def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | N
 
 def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
     reached = _reached_from(tree.graph, path)
+    through: dict[str, str] = {}
+    for importer in sorted(tree.graph.importers.get(path, ())):
+        if PurePosixPath(importer).name == _CONFTEST:
+            for test in tree.fixtures.users(importer):
+                through.setdefault(test, importer)
     if tree.branch and tree.rules.hub:
         unit = (test for test in tree.tier if _inside(test, (tree.unit_dir,)))
-        direct = sum(1 for test in unit if reached.get(test, (0, ""))[0] == 1)
+        direct = sum(1 for test in unit if reached.get(test, (0, ""))[0] == 1 or test in through)
         picks.hub = direct if direct > tree.rules.hub else 0
     for importer, (hops, _) in reached.items():
         if importer not in tree.tier:
@@ -595,6 +672,12 @@ def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
             picks.cut.setdefault(importer, left)
         else:
             picks.why.setdefault(importer, note)
+    for test, conftest in through.items():
+        note = f"fixture import of {path} via {conftest}"
+        if left := _left_out(tree, test, 1, note, picks.hub):
+            picks.cut.setdefault(test, left)
+        else:
+            picks.why.setdefault(test, note)
 
 
 def _follow_name(tree: _Tree, path: str, picks: _Picks) -> None:
@@ -729,6 +812,7 @@ class Selector:
             depth=depth,
             scope=scope,
             rules=rules,
+            fixtures=_Fixtures(root, self.tier),
         )
         self._held_back = frozenset[str]() if include_heavy else heavy
 
