@@ -729,3 +729,41 @@ def test_feature_start_branches_off_the_configured_development_branch(c, monkeyp
     monkeypatch.setattr(gitflow, "develop_branch", lambda: "integration")
     gitflow.feature_start.body(c, name="foo")
     assert c.run.call_args_list[0] == (("git checkout -b feature/foo integration",), {"echo": True})
+
+
+# ---------------------------------------------------------------------------
+# --title and --body-file: a description written elsewhere is what the pull request carries
+# ---------------------------------------------------------------------------
+
+
+def test_feature_finish_carries_the_title_and_body_it_is_given(tmp_path):
+    body = tmp_path / "pr.md"
+    body.write_text("## Summary\n\nWhat changed.\n", encoding="utf-8")
+    c = MockContext(
+        run={
+            **_ok("git push -u origin feature/foo"),
+            **_gh_pr("develop", "feature/foo", "feat: foo", "## Summary\n\nWhat changed.\n"),
+        }
+    )
+    gitflow.feature_finish.body(c, name="foo", title="feat: foo", body_file=str(body))
+    # Only the exact command for this title and body is stubbed, so reaching here means it was built.
+    assert c.run.call_args_list[-1][0][0] == _gh_pr_command(
+        "develop", "feature/foo", "feat: foo", "## Summary\n\nWhat changed.\n"
+    )
+
+
+@pytest.mark.parametrize("task", ["release", "hotfix"])
+def test_release_and_hotfix_finish_take_the_same_title_and_body(task, tmp_path):
+    body = tmp_path / "pr.md"
+    body.write_text("Described.\n", encoding="utf-8")
+    branch = f"{task}/0.2.0"
+    c = MockContext(
+        run={
+            **_rev_parse(branch),
+            **_ok(f"git push -u origin {branch}"),
+            **_gh_pr("main", branch, "Ship it", "Described.\n"),
+        }
+    )
+    finish = gitflow.release_finish if task == "release" else gitflow.hotfix_finish
+    finish.body(c, title="Ship it", body_file=str(body))
+    assert c.run.call_args_list[-1][0][0] == _gh_pr_command("main", branch, "Ship it", "Described.\n")

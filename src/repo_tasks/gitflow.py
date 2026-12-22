@@ -26,6 +26,8 @@ reason — a reader on `master` should not have to translate.
 Every command that stops short of "the whole flow is done" — a PR was opened, a guard clause
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
+from pathlib import Path
+
 from invoke import Context, task
 
 from .nextsteps import next_steps
@@ -119,10 +121,13 @@ def feature_start(c: Context, name: str):
 
 @requires(GH, NETWORK)
 @task
-def feature_finish(c: Context, name: str, local: bool = False):
+def feature_finish(c: Context, name: str, local: bool = False, title: str | None = None, body_file: str | None = None):
     """Merge feature/<name> back into develop. PR mode (default): opens a PR instead of merging
     directly — a protected develop branch rejects a direct push. --local keeps the old
-    direct-merge-and-delete behavior, for a single-person repo or fast local testing."""
+    direct-merge-and-delete behavior, for a single-person repo or fast local testing.
+
+    `--title` and `--body-file` are the pull request's own text, so a description written elsewhere
+    (the pr-scribe skill writes one) is what it carries instead of a placeholder."""
     branch = f"feature/{name}"
     quoted = quote(branch)  # same reason as feature_start: `name` is free text
     develop = develop_branch()
@@ -132,11 +137,20 @@ def feature_finish(c: Context, name: str, local: bool = False):
         c.run(f"git branch -d {quoted}", echo=True)
         return
 
-    url = _open_pr(c, branch, develop, f"Feature: {name}", f"Merging {branch} into {develop}.")
+    title, body = _pr_text(title, body_file, f"Feature: {name}", f"Merging {branch} into {develop}.")
+    url = _open_pr(c, branch, develop, title, body)
     next_steps(
         f"PR opened: {url}",
         "Once it's approved and merged on GitHub, there's nothing else to run — this feature is done.",
     )
+
+
+def _pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:
+    """The title and body a pull request opens with: the caller's, or the placeholder this module
+    always wrote. The body is read from a file rather than taken as an argument because a description
+    is long, and a shell is the wrong place to carry it."""
+    body = Path(body_file).read_text(encoding="utf-8") if body_file else default_body
+    return title or default_title, body
 
 
 def _require_base_current(c: Context, base: str, task_name: str) -> None:
@@ -296,13 +310,14 @@ def _local_finish(c: Context, kind: str, push: bool, group: str | None) -> None:
         c.run(f"git push origin {tag}", echo=True)
 
 
-def _pr_finish(c: Context, kind: str, group: str | None) -> None:
+def _pr_finish(c: Context, kind: str, group: str | None, title: str | None, body_file: str | None) -> None:
     prefix = f"{kind}/"
     branch = _require_branch(c, prefix, f"checkout the {prefix}* branch you want to finish first")
     version = branch.removeprefix(prefix)
     _drop_rc(c, group)
     trunk = trunk_branch()
-    url = _open_pr(c, branch, trunk, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}.")
+    title, body = _pr_text(title, body_file, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}.")
+    url = _open_pr(c, branch, trunk, title, body)
     next_steps(
         f"PR opened: {url}",
         f"Once it's approved and merged on GitHub, run: inv gitflow.{kind}-finalize (from the {branch} branch)",
@@ -313,12 +328,21 @@ _FINISH_HELP = {
     "push": "(--local only) also push branches and tag to the remote",
     "local": "Direct merge instead of a PR — a single-person repo or fast local testing",
     "group": "Version group being released (default: the repo's own root project)",
+    "title": "The pull request's title (default: a placeholder)",
+    "body_file": "A file holding the pull request's description (default: a placeholder)",
 }
 
 
 @requires(GH, NETWORK)
 @task(help=_FINISH_HELP)
-def release_finish(c: Context, push: bool = False, local: bool = False, group: str | None = None):
+def release_finish(
+    c: Context,
+    push: bool = False,
+    local: bool = False,
+    group: str | None = None,
+    title: str | None = None,
+    body_file: str | None = None,
+):
     """Finish the release: drop the release candidate (`X.Y.0rcN` → `X.Y.0`, one more commit on the
     branch), then open a PR merging the release branch into the trunk.
 
@@ -328,12 +352,19 @@ def release_finish(c: Context, push: bool = False, local: bool = False, group: s
     if local:
         _local_finish(c, "release", push, group)
         return
-    _pr_finish(c, "release", group)
+    _pr_finish(c, "release", group, title, body_file)
 
 
 @requires(GH, NETWORK)
 @task(help=_FINISH_HELP)
-def hotfix_finish(c: Context, push: bool = False, local: bool = False, group: str | None = None):
+def hotfix_finish(
+    c: Context,
+    push: bool = False,
+    local: bool = False,
+    group: str | None = None,
+    title: str | None = None,
+    body_file: str | None = None,
+):
     """Finish the hotfix: drop its release candidate if it ran one (`--rc`), then open a PR merging
     the hotfix branch into the trunk.
 
@@ -343,7 +374,7 @@ def hotfix_finish(c: Context, push: bool = False, local: bool = False, group: st
     if local:
         _local_finish(c, "hotfix", push, group)
         return
-    _pr_finish(c, "hotfix", group)
+    _pr_finish(c, "hotfix", group, title, body_file)
 
 
 def _delete_finished_branch(c: Context, branch: str) -> None:
@@ -464,7 +495,14 @@ def _support_hotfix_branch_and_tag(c: Context, support: str) -> tuple[str, str]:
 
 @requires(GH, NETWORK)
 @task
-def support_hotfix_finish(c: Context, support: str, push: bool = False, local: bool = False):
+def support_hotfix_finish(
+    c: Context,
+    support: str,
+    push: bool = False,
+    local: bool = False,
+    title: str | None = None,
+    body_file: str | None = None,
+):
     """PR mode (default): opens a PR merging the patch branch into support/<support> and stops —
     run support_hotfix_finalize once it's merged. --local does the old direct merge+tag+delete in
     one step; push (--local only) additionally pushes the support branch + tag."""
@@ -481,7 +519,8 @@ def support_hotfix_finish(c: Context, support: str, push: bool = False, local: b
             c.run(f"git push origin {tag}", echo=True)
         return
 
-    url = _open_pr(c, branch, target, f"Support patch {tag}", f"Merging {branch} into {target}.")
+    title, body = _pr_text(title, body_file, f"Support patch {tag}", f"Merging {branch} into {target}.")
+    url = _open_pr(c, branch, target, title, body)
     next_steps(
         f"PR opened: {url}",
         f"Once it's approved and merged on GitHub, run: inv gitflow.support-hotfix-finalize --support={support} "
