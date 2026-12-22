@@ -123,6 +123,13 @@ The `pytest11` plugin then collects the files with seconds first, longest first,
 long file is not the tail the other workers wait for. A list recording none keeps pytest's order.
 [UNVERIFIED: the time saved under `--dist worksteal`.]
 
+## For a command built on top
+
+A repo's own command, such as one that merges branches, reads what changed the way the task does:
+`repo_tasks.testing.read_changes(c, base, staged)` answers with `Changes` (`files`, `unreadable`,
+`since`), and `text_before(changes, path)` gives a file's text at that commit. `related.select`
+takes both as `changed` and `before`.
+
 ## The rule: unattributable means everything, never ignore
 
 A selector that selects too little is a silent pass: the gate goes green on a change whose breaking

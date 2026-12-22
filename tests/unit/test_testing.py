@@ -960,7 +960,9 @@ def test_a_narrowed_scope_reads_a_changed_helper_as_it_was(monkeypatch):
         return subprocess.CompletedProcess(command, 0, stdout="OLD = 1\n")
 
     monkeypatch.setattr(testing.subprocess, "run", shown)
-    changes = testing._Changes(("tests/unit/builders.py", "tests/unit/test_a.py", "src/pkg/a.py"), since="abc123")
+    changes = testing.Changes(("tests/unit/builders.py", "tests/unit/test_a.py", "src/pkg/a.py"), since="abc123")
     assert testing._before(changes, "safe") == {}
     assert testing._before(changes, "merge") == {"tests/unit/builders.py": "OLD = 1\n"}
     assert asked == [["git", "show", "abc123:./tests/unit/builders.py"]]
+    assert testing.text_before(changes, "src/pkg/a.py") == "OLD = 1\n"
+    assert testing.text_before(testing.Changes(unreadable="no git"), "src/pkg/a.py") is None

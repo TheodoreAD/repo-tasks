@@ -256,8 +256,9 @@ def _detect_base(c: Context) -> str | None:
 
 
 @dataclass(frozen=True)
-class _Changes:
-    """The changed files, or the reason they could not be read — which is an answer to act on, not
+class Changes:
+    """What `read_changes` found, public for a repo's own command built on top of it, with
+    `text_before`. The changed files, or the reason they could not be read — which is an answer to act on, not
     an error: nothing known about what changed means every test."""
 
     files: tuple[str, ...] = ()
@@ -270,7 +271,7 @@ def _lines(output: str | None) -> list[str] | None:
     return None if output is None else [line for line in output.splitlines() if line]
 
 
-def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
+def read_changes(c: Context, base: str | None = None, staged: bool = False) -> Changes:
     """What changed, read through git: with `staged`, the index against HEAD, which is what a commit
     is about to contain. Otherwise the branch against its merge base with `base` (detected when not
     given), plus the working tree and the files git has never tracked, so a file written a moment ago
@@ -280,40 +281,48 @@ def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
     back, and the new one. Detected renames would hide the old path, and with it the one fact that
     says what could no longer be imported."""
     if _git(c, "rev-parse --is-inside-work-tree") != "true":
-        return _Changes(unreadable="not a git checkout, so nothing says what changed")
+        return Changes(unreadable="not a git checkout, so nothing says what changed")
     if staged:
         names = _lines(_git(c, "diff --cached --name-only --no-renames"))
         if names is None:
-            return _Changes(unreadable="git could not list the staged files")
-        return _Changes(tuple(names), since="HEAD")
+            return Changes(unreadable="git could not list the staged files")
+        return Changes(tuple(names), since="HEAD")
     ref = base or _detect_base(c)
     if ref is None:
-        return _Changes(unreadable="no base branch found (origin/HEAD, main, master, an upstream)")
+        return Changes(unreadable="no base branch found (origin/HEAD, main, master, an upstream)")
     merge_base = _git(c, f"merge-base HEAD {ref}")
     if not merge_base:
-        return _Changes(unreadable=f"no merge base with {ref}")
+        return Changes(unreadable=f"no merge base with {ref}")
     tracked = _lines(_git(c, f"diff --name-only --no-renames {merge_base}"))
     untracked = _lines(_git(c, "ls-files --others --exclude-standard"))
     if tracked is None or untracked is None:
-        return _Changes(unreadable=f"git could not list what changed since {ref}")
-    return _Changes(tuple(sorted({*tracked, *untracked})), since=merge_base)
+        return Changes(unreadable=f"git could not list what changed since {ref}")
+    return Changes(tuple(sorted({*tracked, *untracked})), since=merge_base)
 
 
-def _before(changes: _Changes, scope: str) -> dict[str, str]:
-    """Each changed test helper as it was, which a narrowed scope reads to follow names. Through
-    `subprocess`, which decodes the whole file at once."""
-    if scope == "safe" or changes.since is None:
+def text_before(changes: Changes, path: str) -> str | None:
+    """A file's text where `changes` is measured from, or None where it did not exist there or
+    nothing could be read. `path` is relative to the working directory, as `changes.files` are.
+    Through `subprocess`, which decodes the whole file at once."""
+    if changes.since is None:
+        return None
+    shown = subprocess.run(
+        ["git", "show", f"{changes.since}:./{path}"], capture_output=True, encoding="utf-8", check=False
+    )
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def _before(changes: Changes, scope: str) -> dict[str, str]:
+    """Each changed test helper as it was, which a narrowed scope reads to follow names."""
+    if scope == "safe":
         return {}
     found: dict[str, str] = {}
     for path in changes.files:
         name = path.rpartition("/")[2]
         if not path.startswith("tests/") or not name.endswith(".py") or name.startswith(("test_", "conftest")):
             continue
-        shown = subprocess.run(
-            ["git", "show", f"{changes.since}:./{path}"], capture_output=True, encoding="utf-8", check=False
-        )
-        if shown.returncode == 0:
-            found[path] = shown.stdout
+        if (text := text_before(changes, path)) is not None:
+            found[path] = text
     return found
 
 
@@ -501,7 +510,7 @@ def related(
     for CI, or after changing the selector itself.
 
     A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
-    changes = _read_changes(c, base, staged)
+    changes = read_changes(c, base, staged)
     root = Path.cwd()
     rules, heavy = _declared(root)
     chosen = _scope(scope, rules)
