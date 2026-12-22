@@ -27,7 +27,7 @@ from pathlib import Path
 from invoke import Context, Exit, task
 
 from .configs import require_tool
-from .ledger import Grant, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
+from .ledger import Grant, ask_again, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, locked_dev_packages, selection_rules, trunk_branch
@@ -197,6 +197,16 @@ def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
         if grant is not None:
             lower_priority()
         yield grant
+
+
+def _asked_again(grant: Grant | None) -> Grant | None:
+    """The grant for the next command of a run that holds a slot, with the workers that have freed
+    since it was taken."""
+    if grant is None:
+        return None
+    shared = default_ledger()
+    workers = ask_again(_wished_workers(_xdist_args()), ledger=shared)
+    return Grant(grant.path, workers) if workers else grant
 
 
 def reserve_for_gate(label: str) -> None:
@@ -381,6 +391,7 @@ def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -
     failed: list[str] = []
     exited = 0
     for args in _tier_args(rest, selection.tiers, "-rfE"):
+        grant = _asked_again(grant)
         # `hide=False` is the marker that keeps the run streaming under report mode, and the output
         # is still captured on the result, which is where the failing files are read from.
         result = c.run(f"pytest {_clamped(args, grant)}", echo=True, warn=True, hide=False)
@@ -523,10 +534,12 @@ def related(
                 print(f"pytest {args}")
         return
     with _ledger_slot("test.related", _xdist_args()) as grant:
-        for args in commands:
-            _pytest(c, _clamped(args, grant))
+        current = grant
+        for index, args in enumerate(commands):
+            current = _asked_again(current) if index else current
+            _pytest(c, _clamped(args, current))
         if verify:
-            _verify(c, root, selection, grant)
+            _verify(c, root, selection, current)
 
 
 @task

@@ -19,6 +19,7 @@ from repo_tasks.ledger import (
     Ledger,
     Machine,
     SlotTimeoutError,
+    ask_again,
     fails_on_timeout,
     grant_for,
     held_workers,
@@ -486,3 +487,38 @@ def test_an_unknown_on_timeout_value_is_refused(tmp_path):
     (tmp_path / "repo-tasks.toml").write_text('[ledger]\non-timeout = "stop"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="on-timeout"):
         fails_on_timeout({}, tmp_path)
+
+
+# -- asking again between commands ------------------------------------------------------------------
+
+
+def test_a_holder_takes_what_has_freed_since_it_started(make):
+    other, run = make(2), make(1)
+    held = other.acquire("other", 6)
+    assert held is not None
+    grant = run.acquire("merge", 4)
+    assert grant is not None
+    assert grant.workers == 2
+    assert run.top_up(4) == 2
+    other.release(held)
+    assert run.top_up(4) == 4
+    assert run.claimed() == [4]
+
+
+def test_whoever_waits_is_served_before_a_holder_asks_for_more(make, clock):
+    run, waiter = make(1), make(2)
+    assert run.acquire("merge", 2) is not None
+    waiter.enqueue("test.unit")
+    clock.sleep(1)
+    assert run.top_up(4) == 2
+
+
+def test_only_the_holding_process_asks_and_a_child_keeps_its_parents_grant(make):
+    run = make(os.getpid())
+    env = {"REPO_TASKS_LEDGER_HELD": str(os.getpid()), "REPO_TASKS_LEDGER_WORKERS": "2"}
+    assert run.acquire("merge", 2) is not None
+    assert ask_again(4, ledger=run, env=env) == 4
+    assert env["REPO_TASKS_LEDGER_WORKERS"] == "4"
+    child = {"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "2"}
+    assert ask_again(4, ledger=run, env=child) == 2
+    assert ask_again(4, ledger=run, env={}) is None
