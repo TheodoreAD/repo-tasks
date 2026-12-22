@@ -454,9 +454,11 @@ repo. It covers:
 - a reused feature name resolving to its newer open PR;
 - finalize deleting the finished branch locally and on origin, and a hotfix after a finished release
   in the same clone syncing into develop;
-- a start refusing a base that is behind origin.
+- a start refusing a base that is behind origin;
+- a draft opened with a candidate, which GitHub refuses to merge, edited and made ready by
+  `release-finish`.
 
-All eleven green 2026-12-22 against the tasks as they stand now (they were first green 2026-09-28,
+All thirteen green 2026-12-22 against the tasks as they stand now (they were first green 2026-09-28,
 against the model before the sync was cut from the target). Set
 `REPO_TASKS_GITFLOW_TWIN=TheodoreAD/repo-tasks-gitflow-twin` to run it; without that it skips,
 because it needs `gh auth` and leaves PRs and tags in a public repo.

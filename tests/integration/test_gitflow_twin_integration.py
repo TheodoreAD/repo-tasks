@@ -195,6 +195,38 @@ def test_release_with_a_candidate_round_trips_through_prs(c, twin, method):
     _delete_remote_branches(twin, sync)
 
 
+def test_a_draft_opened_with_a_candidate_is_updated_and_made_ready_by_finish(c, twin, tmp_path):
+    """The three calls only GitHub answers: a pull request created as a draft, which it refuses to merge,
+    then edited and taken out of draft by the finish."""
+    _checkout_latest(twin, "develop")
+    gitflow.release_start.body(c, bump="minor")
+    branch = _git(twin, "branch", "--show-current")
+    version = branch.removeprefix("release/")
+    with pytest.raises(ValueError, match="already exists"):  # started once: refused, and nothing is deleted
+        gitflow.release_start.body(c, bump="minor")
+    _ = _git(twin, "checkout", branch)
+
+    gitflow.release_candidate.body(c, open_pr=True)
+
+    def shown() -> str:
+        fields = ("--json", "isDraft,title,body", "--jq", '"\\(.isDraft)|\\(.title)|\\(.body)"')
+        return _run(twin, "gh", "pr", "view", branch, *fields).stdout.strip()
+
+    assert shown() == f"true|Release {version}|Merging {branch} into main."
+    assert _run(twin, "gh", "pr", "merge", branch, "--merge", check=False).returncode != 0
+
+    body = tmp_path / "release.md"
+    _ = body.write_text("What this release ships.\n", encoding="utf-8")
+    gitflow.release_finish.body(c, title=f"Ship {version}", body_file=str(body))
+    assert shown() == f"false|Ship {version}|What this release ships."
+
+    _merge(twin, branch, "merge")
+    gitflow.release_finalize.body(c)
+    _merge(twin, f"sync/v{version}", "merge")
+    _assert_develop_moved_on(twin, version)
+    _delete_remote_branches(twin, f"sync/v{version}")
+
+
 def test_hotfix_round_trips_through_prs(c, twin):
     _checkout_latest(twin, "main")
     gitflow.hotfix_start.body(c, bump="patch")
