@@ -446,6 +446,26 @@ What the runs showed beyond pass or fail:
 - Rebase merge was not driven. Nothing in `gitflow.py` depends on the strategy beyond the PR state,
   which held for squash and merge commits alike.
 
+### The protected trunk, on GitHub
+
+`tests/integration/test_trunkflow_twin_integration.py`, against a throwaway repository whose `main`
+carries a squash-only ruleset with an empty bypass list. Three tests, all green 2026-12-22:
+
+- a direct push to `main` is refused with `GH013`, even for the owner;
+- **the host, not the task, refuses a merge commit**
+  (`Merge commits are not allowed on this
+  repository`), so a protected trunk never reaches
+  `--allow-squash`: there is no other method to be refused. The release was then squashed and
+  finalized;
+- **`finalize` tags the release pull request's own squash commit.** The release was merged first and
+  another PR after it, so the trunk's tip held a file the release never reviewed; the tag was on the
+  release's commit, lacked that file, and `main` still had it. The first version of this check
+  merged the other PR _first_, which made the release's commit the tip and proved nothing: a check
+  on "tag is not the tip" has to arrange for the tip to move.
+
+`semver.verify` passed on `main` after both releases: a trunk has no development version, and its
+file was never below its tag.
+
 [PITFALL: bump-my-version's rc tags are **annotated**, while `_finalize`'s `git tag` is
 **lightweight**. So `git ls-remote origin refs/tags/<tag>` returns a tag object's SHA for one and a
 commit's for the other. The twin test's first run failed on exactly that, comparing an rc tag to

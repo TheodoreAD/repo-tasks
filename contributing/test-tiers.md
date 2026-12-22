@@ -8,7 +8,13 @@ Three tiers, with deliberately different prerequisites. The default one must sta
 | integration  | `inv test.integration`       | Docker daemon                                 | no — opt-in           |
 | clean-OS     | part of the integration tier | Docker daemon                                 | no — opt-in           |
 | gitflow twin | part of the integration tier | `gh auth`, network, `REPO_TASKS_GITFLOW_TWIN` | no — skips unless set |
+| trunk twin   | part of the integration tier | `gh auth`, network, `REPO_TASKS_TRUNK_TWIN`   | no — skips unless set |
 | gitflow lab  | part of the integration tier | `git` and `bump-my-version` only              | no — opt-in, ~10 min  |
+
+The **trunk twin** (`tests/integration/test_trunkflow_twin_integration.py`) is the same idea for a
+protected trunk, against any repository set up as `git-operations.md` describes. It is not one
+permanent repository: a throwaway with a generated name does, and the test reads its starting
+version from it.
 
 The **gitflow lab** (`tests/integration/test_gitflow_lab.py`) is the gitflow twin without GitHub: a
 bare repository is `origin`, a second clone plays GitHub (the only thing that merges a pull
