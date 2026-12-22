@@ -193,6 +193,33 @@ Many GitHub repos auto-delete a branch the moment its first PR merges. Reusing t
 `release/*`/`hotfix/*` branch for the second PR would break silently on exactly those repos, so
 `*_finalize` cuts a fresh `sync/<tag>` branch, from the target branch.
 
+### What the sync pull request says, and the two optional skills
+
+With the `pr-scribe` skill installed, `*_finalize` has it describe the sync
+(`describe --kind back-merge`, then its own `check`) and opens the pull request with that text. The
+merged parents were each reviewed in their own pull requests, so what a reviewer needs to see is the
+**residue**: what the branch changed beyond the merge itself, a settled conflict or the version
+line. Nothing else can say it, and the one-line body never did. The title is
+`Merge v<ver> into <target>` with or without the skill.
+
+[DECISION: **neither `pr-scribe` nor `release-herald` is a requirement.** `skillscripts.py` looks
+for a script (`REPO_TASKS_PR_SCRIBE` / `REPO_TASKS_RELEASE_HERALD` if set, else `.agents/skills/`
+and `.claude/skills/` in the repository, else the same two under the home directory), and a task
+that finds none does what it did before and says in one line what it left out. A variable naming a
+missing file switches the skill off rather than falling through to another copy. A package
+dependency was not an option: a skill is a folder of files an agent's installer copies, with no
+distribution to depend on.]
+
+[DECISION: **a description that cannot be written never stops the sync.** The tag is public by the
+time it is tried, so the pull request opens with the one-line body and the next steps print the two
+commands that repair it. Refusing would leave a published release with no way back into `develop`
+over a piece of prose.]
+
+The last two lines `*_finalize` prints are the sync's merge command and the one that drafts the
+GitHub release. With `release-herald` that is `herald.py publish --tag <tag> --notes-from-pr <N>`,
+where N is the pull request that **shipped** (the notes are proposed there), not the sync's; without
+it, `inv release.create --draft`. No release is created by the task.
+
 ### Every stopping point prints what to run next
 
 Any command that stops short of "the whole flow is done" — because a PR needs a human, or because a

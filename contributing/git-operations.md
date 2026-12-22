@@ -90,6 +90,8 @@ git checkout -b sync/v<ver> origin/develop     # cut from the TARGET, not from m
 git merge --no-ff -m "Merge v<ver> into develop" v<ver>
   # a conflict that is only a version line is settled by the later version; anything else aborts, see below
 bump-my-version ... --new-version <next>.dev0  # only if the file does not already hold it
+pr_scribe.py describe --kind back-merge --base origin/develop --head sync/v<ver> --title "Merge v<ver> into develop"
+pr_scribe.py check <the description>           # both only with the pr-scribe skill; a failure falls back to one line
 git push -u origin sync/v<ver> ; gh pr create --base develop --head sync/v<ver>
 git branch -D release/<ver> ; git push origin --delete release/<ver>
 ```
@@ -344,8 +346,8 @@ empty bypass list so the owner is bound too:
 
 **On `develop` the ruleset cannot tell a feature from a sync**, because it matches the target branch
 and not the head. The choice belongs to whoever merges: a squash for a feature, a merge commit for a
-`sync/*` PR. A tool that merges for you has to pick by the head branch; at the time of writing
-`pr-scribe`'s merge always squashes, so merge a `sync/*` PR on GitHub, or by `gh pr merge --merge`.
+`sync/*` PR. A tool that merges for you has to pick by the head branch, which `pr_scribe.py merge`
+does; by hand it is `gh pr merge --merge`. `*-finalize` prints whichever of the two applies.
 `release-start` refuses to begin from a `develop` that lacks `main`, which is how a squashed sync
 shows itself.
 

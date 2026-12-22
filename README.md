@@ -380,6 +380,12 @@ nothing. Without the setting a repo on `master` could not use `inv gitflow.*` at
 ~20 string literals with no flag to override — and had to pass `--branch master` on every
 `ci.status`, `trunkflow.cut` and `release.push-tag` call.
 
+The gitflow tasks use two agent skills when they are installed and need neither: `pr-scribe` writes
+the description of the pull request that carries a release back into `develop`, and `release-herald`
+drafts the release notes. They are looked for in `.agents/skills/` and `.claude/skills/`, in the
+repository and then in the home directory; `REPO_TASKS_PR_SCRIBE` and `REPO_TASKS_RELEASE_HERALD`
+name a script to use instead. Without them a task prints one line saying what it left out.
+
 Docker images and Helm charts aren't modelled by `uv`, so they live in `repo-tasks.toml` instead
 (`[[docker]]`/`[[helm]]`). An entry's `group` is what ties artifacts into one release unit: a
 service's image, the chart that deploys it, and the python project they're built from share one
