@@ -223,8 +223,8 @@ it, `inv release.create --draft`. No release is created by the task.
 ### Every stopping point prints what to run next
 
 Any command that stops short of "the whole flow is done" — because a PR needs a human, or because a
-guard clause tripped — prints the next command via a private `_next_steps(*lines)` helper, rather
-than leaving the caller to read source. This is a general convention, not a gitflow-local one; see
+guard clause tripped — prints the next command via `nextsteps.next_steps(*lines)`, rather than
+leaving the caller to read source. This is a general convention, not a gitflow-local one; see
 [`task-module-conventions.md`](task-module-conventions.md#stop-loudly-and-say-what-to-run-next).
 
 ## The release-candidate cycle
@@ -240,6 +240,24 @@ cycle lives on the release branch, nvie's canonical shape with one addition — 
    candidate is `release_start`'s own rc1 — tag it by hand if it should be built, or cut rc2.
 3. `release_finish` bumps to the final `X.Y.0` as its first step (one more commit on the branch),
    then proceeds as before. `main` receives the final version and `*_finalize` tags it `vX.Y.0`.
+
+**The pull request can be open for the whole cycle.** `release-candidate --open-pr` opens it as a
+draft, so every candidate is reviewed in one place and none can be merged by accident;
+`release-finish` updates that pull request and marks it ready instead of opening one. While it is
+open, each candidate's push is followed by `pr_scribe.py refresh <N>` and
+`herald.py propose --pr <N> --refresh`, so the description and the proposed release notes describe
+the head that was pushed. `release-push` does the same for a fix pushed between candidates.
+
+[DECISION: **a refresh never fails the task.** Its exit 1 (the words need a person) or 2 (it could
+not run) is printed as a next step with the command, because the push it follows is already public
+and running `release-candidate` again would cut another candidate.]
+
+**A `--body-file` pr-scribe wrote is sealed and checked, and a failed check stops before the push.**
+Dropping the candidate suffix is a commit, so a description written before `release-finish` is
+always one commit behind; `seal` re-derives its computed parts for the head that will be reviewed.
+`release-candidate --open-pr` checks before it cuts the candidate, so a refusal leaves no tag, and
+seals again after. The title is the one the description holds unless `--title` says otherwise. A
+file written any other way is used as it is.
 
 A hotfix goes straight to its final version by default — it ships as soon as it is reviewed — and
 `hotfix_start --rc` opts into the same cycle; `release-candidate` accepts a `hotfix/*` branch for
