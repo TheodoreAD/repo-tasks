@@ -378,6 +378,10 @@ the wrong place regardless: the question is about this machine, not this repo.]
   ignores on Windows (it reads `USERPROFILE`); it sets both now, and clears `XDG_*` and the ledger's
   switches, so a test cannot reach the developer's real state directory.
 
+**Handing over from another limiter is briefly two limits**, since the two cannot see each other.
+Set the `capacity` first, then move every checkout at once: until each one has, a run on the old
+limiter and a run on this one may together pass either limit.
+
 Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
 says to stop; there is no separate count of slots beside the workers; and the type checkers' own
 threads are not counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not
@@ -433,12 +437,17 @@ which unit tests an image feeds, and this selector, with nothing to say so, runs
 - **Inert globs**: a docs-only change in a repo whose tests never name the file runs everything in
   `safe`. A coupling places it.
 - **Fixtures past one hop**: what a conftest's imports import in turn is not tied to the fixture's
-  users, nor is a fixture that another fixture asks for, nor an autouse one.
+  users, nor an autouse fixture nothing asks for by name. In `safe`, nor is what a fixture that
+  another fixture asks for brings from a different conftest.
+- **Every unit test of a changed module's package**, which the game repo's selector picked and then
+  dropped: over twenty merges it added 197 test files, and no later commit fixed a breakage in one
+  of them. History cannot show a failure it caught on a branch before the merge; a coupling adds
+  them back where a repo wants that.
 - **Docker tiers**: not selected unless `[test] tiers` names their folder (see
   [`test-tiers.md`](test-tiers.md)).
 
 The selector was written from a game repo's existing implementation, not from scratch; what was left
 behind there is its project-specific coupling tables and its hardcoded `main`. Its three-hop bound
-and its package-level rule are choices of a 5,000-test game: the first is now `[test.depth]`, the
-second is left to couplings, and the table under "Measured" says where they differ from this
+and its package-level rule were choices of a 5,000-test game: the first is now `[test.depth]`, the
+second is left to couplings (above), and the table under "Measured" says where they differ from this
 selector.
