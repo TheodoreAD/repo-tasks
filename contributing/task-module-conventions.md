@@ -58,11 +58,10 @@ about a named target missing.
 This is what makes it safe to wire a task unconditionally into a future top-level composite without
 a per-repo opt-out.
 
-The one deliberate exception is `version.py`: `bump` and `current_version` raise a clear
-`ValueError` in a repo with no python project, because nothing else can supply a version — a bump
-has nothing to write, and a `docker.build` asking for its default tag has nothing to be told. An
-error that names the cause is the honest answer there; a silent no-op would be a bump that didn't
-bump.
+The one deliberate exception is `version.py`: `bump` and `current_version` raise a clear `Refusal`
+in a repo with no python project, because nothing else can supply a version — a bump has nothing to
+write, and a `docker.build` asking for its default tag has nothing to be told. An error that names
+the cause is the honest answer there; a silent no-op would be a bump that didn't bump.
 
 ## Smart defaults, so zero config is a real option
 
@@ -160,6 +159,31 @@ importing something they legitimately depend on. It is `version.bump_version` no
 genuinely must stay out of a collection, the mechanism is an explicit `Collection(...)` listing what
 it publishes, which is what `quality.py`, `docker.py`, `helm.py`, `dist.py` and `dev_env.py` already
 do for exactly this reason.]
+
+## A refusal is a `Refusal`
+
+A task that will not go on because of something the caller can fix (the wrong branch, a dirty tree,
+a tag that exists, a `--project` that names nothing) raises `Refusal` from
+[`refusal.py`](../src/repo_tasks/refusal.py): invoke prints the message to stderr and exits 1. The
+message says what is wrong and what makes it succeed. Exit codes are 0 for done or nothing to do and
+1 for "somebody has to act"; a command that fails inside a task keeps that command's own code.
+
+[DECISION: a subclass of both invoke's `Exit` and `ValueError`. These were plain `ValueError`s until
+2026-12-22, and invoke prints a full traceback for one, so a correct refusal read as a crash with
+the useful sentence last. `Exit` alone would have changed what a caller catches: `semver`, `doctor`
+and `tags` read these functions and handle `ValueError`, and a consumer may.]
+
+A plain `ValueError` stays for a mistake in code, such as a misspelled `@requires`, where the
+traceback is what the reader needs. `tests/unit/test_source_conventions.py` lists those four.
+
+## `--help` runs nothing
+
+invoke gives an argument without a default the next token, whatever it is, before it looks at the
+core flags, so `inv gitflow.release-start --help` started a release. `positionals.install`, called
+once on this package's namespace, hands the flag back; `tests/unit/test_positionals.py` runs
+`--help` for every shipped task. An option the task does not have is refused by name for the same
+reason. It covers this package's tasks only: a consumer's own task with a required argument needs
+`positionals.install(its_collection)`.
 
 ## A docstring is read in three places, and the first two are short
 
