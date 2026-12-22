@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-09-29
+status: in-progress
+updated: 2026-12-22
 ---
 
 # Ship a skill for running repo-tasks' tasks
@@ -57,23 +57,28 @@ skill that names only the few entry points everything starts from, and sends the
 commands for the rest, cannot go stale against a rename. Same pattern as Backlog.md's
 `backlog instructions` and beads' `bd prime`, the two designs in the research that cannot drift.]
 
+## Where it stands
+
+2026-12-22: the skill is drafted in `skills/repo-tasks/` with `tests/unit/test_shipped_skill.py`
+(steps 1 and 3 below). Left: the pilot (step 2) and the global install (step 4, a change in
+power-user-linux-setup).
+
+- [DECISION: named `repo-tasks`, its description handing task writing to the conventions skill. Easy
+  to rename until it is installed globally.]
+- [DECISION: in `skills/<name>/`, where a repo's own skills are authored now; `.agents/skills/`,
+  named below, became a gitignored install target.]
+- [DECISION: this repo's `AGENTS.md` is left as it is until the pilot shows a duplicate.]
+
 ## Open questions
 
-[NEEDS CLARIFICATION: **Skill name and trigger boundary against `invoke-task-conventions`.** That
-skill owns writing, naming and wiring tasks; this one owns running this package's tasks. The
-description must name repo-tasks explicitly, or "which task should I use" goes to either. Check with
-`skill-fitness` once drafted.]
-
-[NEEDS CLARIFICATION: **Does it duplicate the consumer `AGENTS.md`?** The decoupling plan's own open
-question. Probable split: `AGENTS.md` keeps the two always-needed lines, since a miss there is
-silent and expensive; the skill carries what fires on a trigger. Settle during the pilot.]
+[NEEDS CLARIFICATION: **Does the description trigger apart from the task-writing skill?** Check with
+`skill-fitness` during the pilot.]
 
 [NEEDS CLARIFICATION: **Global install from a release tag or from HEAD?**
 `npx skills add
 TheodoreAD/repo-tasks#vX.Y.Z` pins to a tag (the skills CLI parses `#ref`,
 `source-parser.ts`). Pinning keeps it matched to one version, but a consumer's `uv.lock` may pin
-another, and with a discovery-first skill the difference is small. Whether `npx skills update`
-respects a `#ref` is unverified.]
+another. Whether `npx skills update` respects a `#ref` is unverified.]
 
 ## Recommended direction
 
