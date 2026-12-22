@@ -350,6 +350,7 @@ _FULL_GATE = [
     "js_check",
     "test",
     "lock-check",
+    "imports_check",
     "link_check",
     "generate-check",
     "check",
@@ -388,3 +389,33 @@ def test_related_runs_the_related_tests_in_its_scope_and_ends_with_the_verdict_l
     monkeypatch.setattr(quality, "verdict", seen.append)
     quality.related.body(MockContext(), scope="branch")
     assert seen == ["branch", "quality.related"]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "declared"),
+    [
+        ("pyproject.toml", '[tool.importlinter]\nroot_package = "pkg"\n', True),
+        ("pyproject.toml", '[[tool.importlinter.contracts]]\ntype = "layers"\n', True),
+        ("pyproject.toml", '[project]\nname = "x"\n', False),
+        ("setup.cfg", "[importlinter]\nroot_package = pkg\n", True),
+        (".importlinter", "[importlinter]\nroot_package = pkg\n", True),
+    ],
+    ids=["table", "contracts-only", "none", "setup-cfg", "own-file"],
+)
+def test_imports_check_runs_only_where_contracts_are_declared(tmp_cwd, monkeypatch, capsys, name, text, declared):
+    (tmp_cwd / name).write_text(text, encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: tool)
+    c = MockContext(run=Result())
+    quality.imports_check.body(c)
+    if declared:
+        c.run.assert_called_once_with("lint-imports --no-cache", echo=True)
+    else:
+        c.run.assert_not_called()
+        assert "nothing to check" in capsys.readouterr().out
+
+
+def test_imports_check_says_what_to_add_when_the_linter_is_missing(tmp_cwd, monkeypatch):
+    (tmp_cwd / ".importlinter").write_text("[importlinter]\n", encoding="utf-8")
+    monkeypatch.setattr(quality.shutil, "which", lambda tool: None)
+    with pytest.raises(Exit, match="add import-linter"):
+        quality.imports_check.body(MockContext())

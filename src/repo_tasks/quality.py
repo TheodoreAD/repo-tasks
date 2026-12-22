@@ -11,6 +11,8 @@ Running tests is not this module's job — that lives in testing.py, under its o
 with one task per tier. `check` pulls in only the unit tier from there, since it is the only tier
 with no prerequisites beyond the dev dependency group."""
 
+import re
+import shutil
 from pathlib import Path
 
 from invoke import Collection, Context, Exit, task
@@ -239,6 +241,42 @@ def dockerfile_check(c: Context):
         _nothing_to_check("dockerfile-check", "Dockerfile")
 
 
+# `[tool.importlinter]`, `[[tool.importlinter.contracts]]` or setup.cfg's `[importlinter]`.
+_CONTRACTS_TABLE = re.compile(r"^\[+(tool\.)?importlinter", re.MULTILINE)
+
+
+def _declares_contracts() -> bool:
+    """Whether this repo has written import-linter contracts, in any of the three places it reads."""
+    for name in ("pyproject.toml", "setup.cfg"):
+        config = Path(name)
+        if config.is_file() and _CONTRACTS_TABLE.search(config.read_text(encoding="utf-8")):
+            return True
+    return Path(".importlinter").is_file()
+
+
+@task
+def imports_check(c: Context):
+    """Check the import contracts this repo declares (import-linter): layers, forbidden imports,
+    independence and cycles. No-ops cleanly on a repo that declares none.
+
+    The contracts live where import-linter reads them: `[tool.importlinter]` in pyproject.toml, an
+    `.importlinter` file or `setup.cfg`. What a repo tolerates today goes in a contract's
+    `ignored_imports`, which can only shrink: import-linter fails on an entry that no longer matches
+    anything. import-linter is not in the repo-tasks-quality manifest, so a repo that writes
+    contracts adds it to its dev group. See `contributing/imports.md`."""
+    if not _declares_contracts():
+        _nothing_to_check("imports-check", "import contracts declared")
+        return
+    if shutil.which("lint-imports") is None:
+        raise Exit(
+            "[quality.imports-check] this repo declares import contracts and `lint-imports` is not on PATH: "
+            "add import-linter to dependency-groups.dev, then run `inv deps.lock` and `inv venv.sync`",
+            code=1,
+        )
+    # No cache: the gate writes nothing into the tree.
+    c.run("lint-imports --no-cache", echo=True)
+
+
 @task(pre=[docs_generate, lint_apply, format_apply, shell_format_apply, js_apply])
 def fix(c: Context):
     """Fix everything auto-fixable: generate the docs blocks, then ruff --fix, ruff format,
@@ -273,6 +311,7 @@ _STATIC_CHECKS = (
     # first consumer), so it runs in full in both gates.
     run_tests,
     lock_check,
+    imports_check,
     link_check,
     docs_generate_check,
     deps_check,
@@ -380,6 +419,7 @@ ns: Collection = Collection(
     dockerfile_check,
     js_check,
     js_apply,
+    imports_check,
     fix,
     check,
     related,
