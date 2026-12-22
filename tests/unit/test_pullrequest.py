@@ -114,3 +114,37 @@ def test_delete_finished_branch_removes_it_locally_and_on_origin_only_if_it_is_t
     calls = [call[0][0] for call in c.run.call_args_list]
     assert calls[0] == "git branch -D release/1.0.0"
     assert ("git push origin --delete release/1.0.0" in calls) is still_on_origin
+
+
+def test_pr_text_takes_the_title_a_pr_scribe_description_holds_unless_given_one(tmp_path):
+    body = tmp_path / "pr.md"
+    body.write_text("<!-- prs:v1 -->\n<!-- prs:title Release 0.2.0: sync -->\n\nWhat ships.\n", encoding="utf-8")
+    assert pullrequest.pr_text(None, str(body), "Default", "")[0] == "Release 0.2.0: sync"
+    assert pullrequest.pr_text("Mine", str(body), "Default", "")[0] == "Mine"
+
+
+def test_a_draft_is_opened_as_one():
+    command = "gh pr create --base main --head release/1 --title T --body B --draft"
+    c = MockContext(
+        run={"git push -u origin release/1": Result(exited=0), command: Result(stdout=f"{PR_URL}\n", exited=0)}
+    )
+    assert pullrequest.open_pr(c, "release/1", "main", "T", "B", draft=True) == PR_URL
+
+
+def test_update_pr_changes_only_what_it_is_given(tmp_path):
+    body = tmp_path / "pr.md"
+    body.write_text("Described.\n", encoding="utf-8")
+    with_body = f"gh pr edit {PR_URL} --body-file {body.as_posix()}"
+    with_title = f"gh pr edit {PR_URL} --title New"
+    c = MockContext(run={with_body: Result(exited=0), with_title: Result(exited=0)})
+    pullrequest.update_pr(c, PR_URL, None, None)
+    assert c.run.call_args_list == []
+    pullrequest.update_pr(c, PR_URL, None, str(body))
+    pullrequest.update_pr(c, PR_URL, "New", None)
+    assert [call[0][0] for call in c.run.call_args_list] == [with_body, with_title]
+
+
+def test_mark_ready_takes_the_pull_request_out_of_draft():
+    c = MockContext(run={f"gh pr ready {PR_URL}": Result(exited=0)})
+    pullrequest.mark_ready(c, PR_URL)
+    c.run.assert_called_once()

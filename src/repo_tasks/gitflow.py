@@ -28,7 +28,7 @@ tripped — prints exactly what to run next, so nobody has to read this file to 
 
 from dataclasses import dataclass
 
-from invoke import Context, task
+from invoke import Context, UnexpectedExit, task
 
 from . import pullrequest
 from .nextsteps import next_steps
@@ -36,7 +36,7 @@ from .projects import current_branch, develop_branch, require_clean_tree, trunk_
 from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import quote
-from .skillscripts import PR_SCRIBE, RELEASE_HERALD, command, find, say_skipped
+from .skillscripts import PR_SCRIBE, RELEASE_HERALD, command, find, run, say_skipped
 from .syncback import merge_into, settle_version
 from .tags import floor_part, impact_since, latest_release
 from .version import Version, bump_version, current_version, next_version, set_version
@@ -280,8 +280,8 @@ def _require_branch(c: Context, prefix: str, hint: str) -> str:
     return branch
 
 
-def _release_branch(c: Context) -> str:
-    """The current release/* or hotfix/* branch, or a raise naming what was expected — the
+def _release_branch(c: Context, why: str) -> str:
+    """The current release/* or hotfix/* branch, or a raise naming what was expected and `why` — the
     candidate cycle runs on either, since a hotfix can opt into it.
 
     Not `_require_branch`: two acceptable prefixes rather than one, so the message names a pair.
@@ -289,28 +289,137 @@ def _release_branch(c: Context) -> str:
     from it, which is more machinery than the one call site it would serve."""
     branch = current_branch(c)
     if not branch.startswith(("release/", "hotfix/")):
-        raise Refusal(
-            f"not on a release/* or hotfix/* branch (currently on {branch!r}) — candidates are cut from the branch "
-            "that will ship"
-        )
+        raise Refusal(f"not on a release/* or hotfix/* branch (currently on {branch!r}) — {why}")
     return branch
 
 
-@requires(NETWORK)
-@task(help={"group": "Version group to bump (default: the repo's own root project)"})
-def release_candidate(c: Context, group: str | None = None):
+def _require_description(c: Context, body_file: str, again: str) -> None:
+    """Seal and check a description pr-scribe wrote, and refuse before anything is pushed when its
+    check fails. A description written any other way is the author's, and nothing here judges it."""
+    if not pullrequest.is_scribed(body_file):
+        return
+    scribe = find(PR_SCRIBE)
+    if scribe is None:
+        say_skipped(PR_SCRIBE, f"{body_file} is used as it is, without a check that it still matches the branch")
+    elif not pullrequest.seal(c, scribe, body_file):
+        raise Refusal(
+            f"{body_file} does not pass pr-scribe's check, so nothing was pushed. Fix what it names above in that "
+            f"file, then run: {again}"
+        )
+
+
+def _refresh(c: Context, url: str, described: bool = False) -> list[str]:
+    """Bring what an open pull request says up to the head just pushed: its description, unless the
+    caller has just written it (`described`), and the release notes proposed on it. Returns what is
+    left to do. Never a failure: the push it follows is already public."""
+    number = str(pullrequest.number_in(url))
+    steps: list[str] = []
+    scribe, herald = find(PR_SCRIBE), find(RELEASE_HERALD)
+    if described:
+        pass
+    elif scribe is None:
+        say_skipped(PR_SCRIBE, "the pull request's description was not brought up to the new head")
+    elif not run(c, scribe, "refresh", number).ok:
+        again = command(scribe, "refresh", number)
+        steps.append(f"The pull request's description needs you: fix what is named above, then run: {again}")
+    if herald is None:
+        say_skipped(RELEASE_HERALD, "proposed release notes were not brought up to the new head")
+    elif not run(c, herald, "propose", "--pr", number, "--refresh").ok:
+        again = command(herald, "propose", "--pr", number, "--refresh")
+        steps.append(f"The proposed release notes need you: fix what is named above, then run: {again}")
+    return steps
+
+
+@requires(GH, NETWORK)
+@task
+def release_push(c: Context):
+    """Push the current release/hotfix branch and bring its open pull request up to date.
+
+    For a fix committed on the branch between candidates. With the pr-scribe and release-herald
+    skills it refreshes the description and the proposed release notes; without them it only pushes."""
+    branch = _release_branch(c, "check out the branch that will ship, then re-run this")
+    c.run(f"git push -u origin {branch}", echo=True)
+    url = pullrequest.existing_pr(c, branch)
+    ship = f"When ready to ship: inv gitflow.{branch.split('/', 1)[0]}-finish"
+    if not url:
+        next_steps(f"{branch} pushed; it has no open pull request yet.", ship)
+        return
+    next_steps(f"{branch} pushed: {url}", *_refresh(c, url), ship)
+
+
+def _open_draft(c: Context, branch: str, tag: str, title: str | None, body_file: str | None) -> tuple[str, bool]:
+    """Open the candidate cycle's pull request as a draft. Returns its URL, and whether the description
+    it opened with matches the branch. The tag is public by now, so a failure says how to open it
+    by hand: running the task again would cut another candidate."""
+    trunk = trunk_branch()
+    kind, version = branch.split("/", 1)
+    described = True
+    if body_file and pullrequest.is_scribed(body_file):
+        scribe = find(PR_SCRIBE)
+        described = scribe is None or pullrequest.seal(c, scribe, body_file)  # the candidate moved the head
+    title, body = pullrequest.pr_text(
+        title, body_file, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}."
+    )
+    try:
+        return pullrequest.open_pr(c, branch, trunk, title, body, draft=True), described
+    except UnexpectedExit as failed:
+        text = f'--body-file "{body_file}"' if body_file else '--body ""'
+        raise Refusal(
+            f"{tag} is pushed, but its pull request could not be opened. Do not re-run this, which would cut another "
+            f"candidate. Fix the cause above, then run: gh pr create --draft --base {trunk} --head {branch} "
+            f'--title "{title}" {text}'
+        ) from failed
+
+
+@requires(GH, NETWORK)
+@task(
+    help={
+        "group": "Version group to bump (default: the repo's own root project)",
+        "open_pr": "Also open the branch's pull request, as a draft, so each candidate has one place to be reviewed",
+        "title": "(--open-pr only) the pull request's title (default: a placeholder)",
+        "body_file": "(--open-pr only) a file holding its description (default: a placeholder)",
+    }
+)
+def release_candidate(
+    c: Context,
+    group: str | None = None,
+    open_pr: bool = False,
+    title: str | None = None,
+    body_file: str | None = None,
+):
     """Cut the next release candidate on the current release/hotfix branch.
 
     Bumps `rcN` to `rcN+1`, tags `vX.Y.ZrcN+1` on the branch, and pushes branch and tag — so the
     tag-triggered workflows build and publish staging artifacts. The first candidate is
-    `release-start`'s own rc1; this is every one after it."""
-    branch = _release_branch(c)
+    `release-start`'s own rc1; this is every one after it.
+
+    When the branch has an open pull request, its description and proposed release notes follow the
+    candidate (with the pr-scribe and release-herald skills). `--open-pr` opens that pull request, as
+    a draft: `release-finish` is what makes it ready."""
+    branch = _release_branch(c, "candidates are cut from the branch that will ship")
+    if (title or body_file) and not open_pr:
+        raise Refusal("--title and --body-file belong to the pull request — pass --open-pr with them")
     tag = f"v{next_version(current_version(c, group=group), 'rc')}"
     pullrequest.require_tag_absent(c, tag)
+    if body_file:  # before the bump, so a refusal leaves no candidate behind
+        _require_description(c, body_file, "inv gitflow.release-candidate again, with the same options")
     bump_version(c, "rc", group=group, tag=True)
     c.run(f"git push origin {branch} {tag}", echo=True)
+    url = pullrequest.existing_pr(c, branch)
+    steps: list[str] = []
+    if url:
+        if open_pr:
+            print(f"[gitflow] the pull request is already open: {url}")
+            pullrequest.update_pr(c, url, title, body_file)
+        steps = [f"Pull request: {url}", *_refresh(c, url)]
+    elif open_pr:
+        url, described = _open_draft(c, branch, tag, title, body_file)
+        steps = [f"Draft pull request opened: {url}"]
+        if not described:
+            steps += _refresh(c, url)
     next_steps(
         f"{tag} pushed — the tag-triggered workflows build it; deploy that to staging.",
+        *steps,
         f"Another round: inv gitflow.release-candidate; ready to ship: inv gitflow.{branch.split('/', 1)[0]}-finish",
     )
 
@@ -357,25 +466,38 @@ def _pr_finish(c: Context, kind: str, group: str | None, title: str | None, body
     prefix = f"{kind}/"
     branch = _require_branch(c, prefix, f"checkout the {prefix}* branch you want to finish first")
     version = branch.removeprefix(prefix)
+    if body_file:
+        _ = pullrequest.read_body(body_file)  # a missing file is refused before the version moves
+    existing = pullrequest.existing_pr(c, branch)
     _drop_rc(c, group)
+    if body_file:
+        # After the last commit the branch gets, so the description is sealed for what will be reviewed.
+        _require_description(c, body_file, f"inv gitflow.{kind}-finish with the same options")
     trunk = trunk_branch()
+    merged = (
+        f"Once it's approved and MERGED WITH A MERGE COMMIT on GitHub (a squash leaves develop with a conflict at "
+        f"the next release), run: inv gitflow.{kind}-finalize (from the {branch} branch)"
+    )
+    if existing:
+        c.run(f"git push -u origin {branch}", echo=True)
+        pullrequest.update_pr(c, existing, title, body_file)
+        steps = _refresh(c, existing, described=body_file is not None)
+        pullrequest.mark_ready(c, existing)
+        next_steps(f"PR updated and ready for review: {existing}", *steps, merged)
+        return
     title, body = pullrequest.pr_text(
         title, body_file, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}."
     )
     url = pullrequest.open_pr(c, branch, trunk, title, body)
-    next_steps(
-        f"PR opened: {url}",
-        f"Once it's approved and MERGED WITH A MERGE COMMIT on GitHub (a squash leaves develop with a conflict at "
-        f"the next release), run: inv gitflow.{kind}-finalize (from the {branch} branch)",
-    )
+    next_steps(f"PR opened: {url}", merged)
 
 
 _FINISH_HELP = {
     "push": "(--local only) also push branches and tag to the remote",
     "local": "Direct merge instead of a PR — a single-person repo or fast local testing",
     "group": "Version group being released (default: the repo's own root project)",
-    "title": "The pull request's title (default: a placeholder)",
-    "body_file": "A file holding the pull request's description (default: a placeholder)",
+    "title": "The pull request's title (default: the one a pr-scribe description holds, else a placeholder)",
+    "body_file": "Its description, in a file; one pr-scribe wrote is sealed and checked (default: a placeholder)",
 }
 
 
@@ -390,7 +512,8 @@ def release_finish(
     body_file: str | None = None,
 ):
     """Finish the release: drop the release candidate (`X.Y.0rcN` → `X.Y.0`, one more commit on the
-    branch), then open a PR merging the release branch into the trunk.
+    branch), then open a PR merging the release branch into the trunk. A PR that is already open is
+    updated and marked ready instead.
 
     PR mode (default) stops there; run release_finalize once it's merged. --local does the old
     direct merge+tag+develop-merge+delete in one step; push (--local only) additionally pushes
@@ -412,7 +535,7 @@ def hotfix_finish(
     body_file: str | None = None,
 ):
     """Finish the hotfix: drop its release candidate if it ran one (`--rc`), then open a PR merging
-    the hotfix branch into the trunk.
+    the hotfix branch into the trunk. A PR that is already open is updated and marked ready instead.
 
     PR mode (default) stops there; run hotfix_finalize once it's merged. --local does the old
     direct merge+tag+develop-or-release-merge+delete in one step; push (--local only) additionally

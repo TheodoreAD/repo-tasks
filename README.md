@@ -223,9 +223,10 @@ with a message naming the task.
 | `inv gitflow.hotfix-finalize`           | gh, network     |
 | `inv gitflow.hotfix-finish`             | gh, network     |
 | `inv gitflow.hotfix-start`              | network         |
-| `inv gitflow.release-candidate`         | network         |
+| `inv gitflow.release-candidate`         | gh, network     |
 | `inv gitflow.release-finalize`          | gh, network     |
 | `inv gitflow.release-finish`            | gh, network     |
+| `inv gitflow.release-push`              | gh, network     |
 | `inv gitflow.release-start`             | network         |
 | `inv gitflow.support-hotfix-finalize`   | gh, network     |
 | `inv gitflow.support-hotfix-finish`     | gh, network     |
@@ -397,10 +398,11 @@ docker tag hold SemVer (`1.1.0-rc.2`), and nothing converts one string into anot
 the source of truth. `inv version.bump --part major|minor|patch` lands on `rc1` (`--no-rc` goes
 straight to the final), `--part rc` cuts the next candidate, `--part final` drops it; the gitflow
 tasks drive that cycle on the release branch (`inv gitflow.release-candidate` tags and pushes a
-candidate for staging). A dev build — `inv dist.build --dev`, `inv docker.build --dev`,
-`inv helm.package --dev` — rewrites the working tree's version from git (`1.0.1.dev3+g1a2b3c` /
-`1.0.1-dev.3.g1a2b3c`) without committing, refuses a dirty tree, and never receives `latest` or a
-PyPI upload.
+candidate for staging, and `--open-pr` opens the release's pull request as a draft with the first
+one; `inv gitflow.release-push` publishes a fix between candidates). A dev build —
+`inv dist.build --dev`, `inv docker.build --dev`, `inv helm.package --dev` — rewrites the working
+tree's version from git (`1.0.1.dev3+g1a2b3c` / `1.0.1-dev.3.g1a2b3c`) without committing, refuses a
+dirty tree, and never receives `latest` or a PyPI upload.
 
 `tests/fixtures/sample-service/` is this repo's own worked example of all of it — a stdlib-only HTTP
 service that is simultaneously a workspace member, the `[[docker]]` image built by a multi-stage

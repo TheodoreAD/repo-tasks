@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from invoke import Config, Context
+from invoke import Config, Context, Result, UnexpectedExit
 
 from repo_tasks import gitflow, pullrequest, semver, syncback, trunkflow
 from repo_tasks.projects import current_branch
@@ -55,6 +55,7 @@ class Lab:
                 _git(path, "config", key, value)
         self.merge_oids: dict[str, str] = {}
         self.opened: dict[str, tuple[str, str]] = {}  # head branch -> (title, body)
+        self.drafts: set[str] = set()
         # main's first commit: all of the project, or hekate's shape, a README and nothing else
         _write(self.dev / "README.md", README)
         if trunk_only:
@@ -81,8 +82,10 @@ class Lab:
         monkeypatch.setattr(
             pullrequest,
             "existing_pr",
-            lambda c, branch: self.url(branch) if branch in self.opened else "",
+            lambda c, branch: self.url(branch) if branch in self.opened and branch not in self.merge_oids else "",
         )
+        monkeypatch.setattr(pullrequest, "update_pr", self._update_pr)
+        monkeypatch.setattr(pullrequest, "mark_ready", lambda c, url: self.drafts.discard(self._branch(url)))
         monkeypatch.setattr(pullrequest, "merge_commit", lambda c, branch: self.merge_oids[branch])
         monkeypatch.setattr(pullrequest, "number_of", lambda c, branch: self.number(branch))
 
@@ -98,10 +101,20 @@ class Lab:
     def _pyproject(version: str) -> str:
         return f'[project]\nname = "lab"\nversion = "{version}"\n'
 
-    def _open_pr(self, c: Context, branch: str, base: str, title: str, body: str) -> str:
+    def _open_pr(self, c: Context, branch: str, base: str, title: str, body: str, draft: bool = False) -> str:
         _git(self.dev, "push", "-q", "-u", "origin", branch)
         self.opened[branch] = (title, body)
+        if draft:
+            self.drafts.add(branch)
         return self.url(branch)
+
+    def _update_pr(self, c: Context, url: str, title: str | None, body_file: str | None) -> None:
+        branch = self._branch(url)
+        old_title, old_body = self.opened[branch]
+        self.opened[branch] = pullrequest.pr_text(title, body_file, old_title, old_body)
+
+    def _branch(self, url: str) -> str:
+        return next(branch for branch in self.opened if self.url(branch) == url)
 
     def number(self, branch: str) -> int:
         """Pull requests are numbered in the order they were opened, from 1."""
@@ -223,7 +236,7 @@ class Lab:
 
 @pytest.fixture
 def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_skill) -> Callable[..., Lab]:
-    """ake_skill: the lab runs with neither skill, whatever this machine has, unless a test installs one."""
+    """`fake_skill`: the lab runs with neither skill, whatever this machine has, unless a test installs one."""
 
     def make(main_shape: str = "bare", trunk_only: bool = False) -> Lab:
         return Lab(tmp_path, monkeypatch, main_shape, trunk_only)
@@ -936,3 +949,170 @@ def test_a_support_line_cannot_start_from_something_the_trunk_does_not_contain(l
     _git(repo.dev, "commit", "-qm", "never released")
     with pytest.raises(ValueError, match="not on main"):
         gitflow.support_start.body(repo.c, version="0.0.x", base="feature/unreleased")
+
+
+# ---------------------------------------------------------------------------
+# The release pull request: described by pr-scribe, open during the candidate cycle, kept current
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def started(lab) -> Lab:
+    """On release/0.1.0, at rc1, with nothing pushed."""
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    return repo
+
+
+@pytest.fixture
+def scribed(tmp_path: Path) -> Path:
+    """A description as pr-scribe leaves it, outside the clone."""
+    path = tmp_path / "release.md"
+    _write(path, "<!-- prs:v1 -->\n<!-- prs:title Release 0.1.0: the first one -->\n\nWhat ships.\n")
+    return path
+
+
+def _on_origin(repo: Lab, ref: str) -> bool:
+    return bool(_git(repo.dev, "ls-remote", "origin", ref).stdout.strip())
+
+
+def test_finish_seals_a_pr_scribe_description_after_the_last_commit_and_opens_with_it(started, scribed, fake_skill):
+    scribe = fake_skill(PR_SCRIBE)
+    gitflow.release_finish.body(started.c, body_file=str(scribed))
+    assert scribe.calls == [["seal", scribed.as_posix()], ["check", scribed.as_posix()]]
+    title, body = started.opened["release/0.1.0"]
+    assert title == "Release 0.1.0: the first one"
+    assert body.endswith("What ships.\nsealed\n")
+    assert not started.drafts
+
+
+def test_a_description_that_fails_its_check_stops_finish_before_the_push_and_the_re_run_goes_on(
+    started, scribed, fake_skill
+):
+    scribe = fake_skill(PR_SCRIBE)
+    scribe.exits(check=1)
+    with pytest.raises(ValueError, match=r"nothing was pushed.*inv gitflow\.release-finish"):
+        gitflow.release_finish.body(started.c, body_file=str(scribed))
+    assert not _on_origin(started, "refs/heads/release/0.1.0")
+    # Sealed for the final version, not for the candidate before it.
+    assert started.version("HEAD") == "0.1.0"
+    scribe.exits()
+    gitflow.release_finish.body(started.c, body_file=str(scribed))
+    assert _on_origin(started, "refs/heads/release/0.1.0")
+
+
+def test_a_description_written_another_way_is_not_judged(started, tmp_path, fake_skill):
+    scribe = fake_skill(PR_SCRIBE)
+    _write(tmp_path / "mine.md", "What ships.\n")
+    gitflow.release_finish.body(started.c, body_file=str(tmp_path / "mine.md"))
+    assert scribe.calls == []
+    assert started.opened["release/0.1.0"] == ("Release 0.1.0", "What ships.\n")
+
+
+def test_a_missing_description_is_refused_before_the_version_moves(started, tmp_path):
+    with pytest.raises(ValueError, match="is not a file"):
+        gitflow.release_finish.body(started.c, body_file=str(tmp_path / "none.md"))
+    assert started.version("HEAD") == "0.1.0rc1"
+
+
+def test_a_candidate_cycle_keeps_one_draft_current_until_finish_makes_it_ready(started, scribed, fake_skill):
+    scribe, herald = fake_skill(PR_SCRIBE), fake_skill(RELEASE_HERALD)
+    gitflow.release_candidate.body(started.c, open_pr=True, body_file=str(scribed))
+    assert started.drafts == {"release/0.1.0"}
+    # Checked before the candidate exists, sealed again once it moved the head.
+    assert scribe.commands == ["seal", "check", "seal", "check"]
+    assert herald.calls == []
+
+    gitflow.release_candidate.body(started.c)
+    assert scribe.calls[4:] == [["refresh", "1"]]
+    assert herald.calls == [["propose", "--pr", "1", "--refresh"]]
+
+    gitflow.release_finish.body(started.c)
+    assert scribe.calls[5:] == [["refresh", "1"]]
+    assert len(herald.calls) == 2
+    assert not started.drafts
+    assert list(started.opened) == ["release/0.1.0"]
+    assert started.version("origin/release/0.1.0") == "0.1.0"
+    assert started.tags() == ["v0.1.0rc2", "v0.1.0rc3"]
+
+
+def test_finish_puts_a_new_description_on_the_open_pull_request(started, scribed, fake_skill):
+    scribe, herald = fake_skill(PR_SCRIBE), fake_skill(RELEASE_HERALD)
+    gitflow.release_candidate.body(started.c, open_pr=True)
+    before = len(scribe.calls)
+    gitflow.release_finish.body(started.c, body_file=str(scribed))
+    assert scribe.commands[before:] == ["seal", "check"]  # just written, so there is nothing to refresh
+    assert herald.commands == ["propose"]
+    assert started.opened["release/0.1.0"][0] == "Release 0.1.0: the first one"
+
+
+@pytest.mark.parametrize("code", [1, 2])
+def test_a_refresh_that_needs_a_person_is_a_next_step_and_never_a_failure(started, fake_skill, capsys, code):
+    scribe, herald = fake_skill(PR_SCRIBE), fake_skill(RELEASE_HERALD)
+    gitflow.release_candidate.body(started.c, open_pr=True)
+    scribe.exits(refresh=code)
+    herald.exits(propose=code)
+    capsys.readouterr()
+    gitflow.release_candidate.body(started.c)
+    steps = capsys.readouterr().out.split("Next steps:")[1]
+    assert f"{scribe.path.as_posix()} refresh 1" in steps
+    assert f"{herald.path.as_posix()} propose --pr 1 --refresh" in steps
+    assert _on_origin(started, "refs/tags/v0.1.0rc3")
+
+
+def test_a_candidate_whose_description_fails_its_check_is_not_cut(started, scribed, fake_skill):
+    fake_skill(PR_SCRIBE).exits(check=1)
+    with pytest.raises(ValueError, match="nothing was pushed"):
+        gitflow.release_candidate.body(started.c, open_pr=True, body_file=str(scribed))
+    assert started.tags() == []
+    assert started.version("HEAD") == "0.1.0rc1"
+
+
+def test_a_draft_that_cannot_be_opened_says_not_to_cut_another_candidate(started, monkeypatch):
+    def fails(*args, **kwargs):
+        raise UnexpectedExit(Result(exited=1))
+
+    monkeypatch.setattr(pullrequest, "open_pr", fails)
+    with pytest.raises(ValueError, match=r"Do not re-run this.*gh pr create --draft --base main"):
+        gitflow.release_candidate.body(started.c, open_pr=True)
+    assert _on_origin(started, "refs/tags/v0.1.0rc2")
+
+
+def test_a_title_without_open_pr_is_refused_before_a_candidate_is_cut(started):
+    with pytest.raises(ValueError, match="--open-pr"):
+        gitflow.release_candidate.body(started.c, title="Ship it")
+    assert started.tags() == []
+
+
+def test_release_push_publishes_a_fix_and_refreshes_the_open_pull_request(started, fake_skill, capsys):
+    scribe, herald = fake_skill(PR_SCRIBE), fake_skill(RELEASE_HERALD)
+    gitflow.release_push.body(started.c)
+    assert "no open pull request yet" in capsys.readouterr().out
+    assert scribe.calls == herald.calls == []
+
+    gitflow.release_candidate.body(started.c, open_pr=True)
+    _write(started.dev / "src" / "app.py", "VALUE = 11\n")
+    _git(started.dev, "commit", "-qam", "a fix found in staging")
+    gitflow.release_push.body(started.c)
+    assert started.read("origin/release/0.1.0", "src/app.py") == "VALUE = 11\n"
+    assert scribe.calls[-1] == ["refresh", "1"]
+    assert herald.calls[-1] == ["propose", "--pr", "1", "--refresh"]
+
+
+def test_without_the_skills_the_cycle_works_and_says_what_it_left_out(started, scribed, capsys):
+    gitflow.release_candidate.body(started.c, open_pr=True, body_file=str(scribed))
+    capsys.readouterr()
+    gitflow.release_push.body(started.c)
+    out = capsys.readouterr().out
+    assert out.count("[pr-scribe]") == out.count("[release-herald]") == 1
+    gitflow.release_finish.body(started.c)
+    assert not started.drafts
+    assert started.opened["release/0.1.0"][1].endswith("What ships.\n")
+
+
+def test_release_push_refuses_any_other_branch(lab):
+    repo = lab()
+    repo.on("develop")
+    with pytest.raises(ValueError, match="check out the branch that will ship"):
+        gitflow.release_push.body(repo.c)

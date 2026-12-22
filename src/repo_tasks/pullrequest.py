@@ -18,8 +18,8 @@ from .shell import quote, text_option
 from .skillscripts import command, run
 
 
-def open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
-    """Open the PR, quoting the two arguments that carry prose.
+def open_pr(c: Context, branch: str, base: str, title: str, body: str, draft: bool = False) -> str:
+    """Open the PR, quoting the two arguments that carry prose. A `draft` cannot be merged by accident.
 
     `shell.quote` rather than the `"{title}"` this used to interpolate into: every other argument
     this module builds is a branch name or a version it computed itself, but a title and a body are
@@ -29,9 +29,31 @@ def open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
     this is about a command that does what it says rather than about defence."""
     quoted = quote(branch)
     c.run(f"git push -u origin {quoted}", echo=True)
+    flag = " --draft" if draft else ""
     with text_option("--body", "--body-file", body) as body_option:
-        result = c.run(f"gh pr create --base {base} --head {quoted} --title {quote(title)} {body_option}", echo=True)
+        result = c.run(
+            f"gh pr create --base {base} --head {quoted} --title {quote(title)} {body_option}{flag}", echo=True
+        )
     return result.stdout.strip()
+
+
+def update_pr(c: Context, url: str, title: str | None, body_file: str | None) -> None:
+    """Give an open pull request the title and the description the caller has, and leave what they did
+    not give as it is."""
+    options: list[str] = []
+    if title or body_file:
+        title, _ = pr_text(title, body_file, "", "")
+    if title:
+        options.append(f"--title {quote(title)}")
+    if body_file:
+        options.append(f"--body-file {quote(Path(body_file).as_posix())}")
+    if options:
+        c.run(f"gh pr edit {quote(url)} {' '.join(options)}", echo=True)
+
+
+def mark_ready(c: Context, url: str) -> None:
+    """Take a pull request out of draft; gh says so and exits 0 when it already was."""
+    c.run(f"gh pr ready {quote(url)}", echo=True)
 
 
 def existing_pr(c: Context, branch: str) -> str:
@@ -74,6 +96,31 @@ def describe_back_merge(c: Context, scribe: Path, base: str, head: str, title: s
             return path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             return None
+
+
+# What a description pr-scribe wrote opens with, and where it keeps the title it was written for.
+_SCRIBED = "<!-- prs:v"
+_SCRIBED_TITLE = re.compile(r"<!-- prs:title (.*?) -->")
+
+
+def read_body(body_file: str) -> str:
+    """The description the caller wrote, refused by name when the file is not there."""
+    path = Path(body_file)
+    if not path.is_file():
+        raise Refusal(f"--body-file {body_file} is not a file — write the description first, then re-run this")
+    return path.read_text(encoding="utf-8")
+
+
+def is_scribed(body_file: str) -> bool:
+    """Whether pr-scribe wrote this description, so its computed parts can go stale and be sealed again."""
+    return read_body(body_file).startswith(_SCRIBED)
+
+
+def seal(c: Context, scribe: Path, body_file: str) -> bool:
+    """Bring the computed parts of a pr-scribe description up to the commits its branch holds now, in the
+    file itself, and say whether its own `check` accepts the result."""
+    path = Path(body_file).as_posix()
+    return run(c, scribe, "seal", path).ok and run(c, scribe, "check", path).ok
 
 
 def _back_merge_args(base: str, head: str, title: str, out: Path) -> tuple[str, ...]:
@@ -146,11 +193,14 @@ def visible_words(text: str) -> int:
 def pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:
     """The title and body a pull request opens with: the caller's, or the placeholder this module
     always wrote. The body is read from a file rather than taken as an argument because a description
-    is long, and a shell is the wrong place to carry it.
+    is long, and a shell is the wrong place to carry it. A description pr-scribe wrote holds the title it
+    was written for, which is the default then.
 
     A body over `REVIEWABLE_WORDS` is opened all the same and the length is said once: a description is
     the author's to write, and a refusal would only teach a wrapper to skip the check."""
-    body = Path(body_file).read_text(encoding="utf-8") if body_file else default_body
+    body = read_body(body_file) if body_file else default_body
+    scribed = _SCRIBED_TITLE.search(body) if body.startswith(_SCRIBED) else None
+    default_title = scribed[1].strip() if scribed else default_title
     words = visible_words(body)
     if words > REVIEWABLE_WORDS:
         print(

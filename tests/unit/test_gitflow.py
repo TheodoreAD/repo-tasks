@@ -86,6 +86,11 @@ def _pr_state(branch: str, state: str | None = "MERGED"):
     return {_pr_state_command(branch): Result(stdout=f"{state}\n", exited=0)}
 
 
+def _open_pr_query(branch, url=""):
+    """Whether `branch` has an open pull request; "" is none."""
+    return {f"gh pr list --head {branch} --state open --json url --jq .[0].url": Result(stdout=f"{url}\n", exited=0)}
+
+
 def _tag_list(tag, exists=False):
     return {f"git tag --list {tag}": Result(stdout=f"{tag}\n" if exists else "", exited=0)}
 
@@ -277,6 +282,7 @@ def _candidate_context(branch, current, next_tag):
             **_rev_parse(branch),
             **_tag_list(next_tag),
             **_ok(f"git push origin {branch} {next_tag}"),
+            **_open_pr_query(branch),
         }
     )
 
@@ -295,6 +301,7 @@ def test_release_candidate_bumps_rc_tags_and_pushes(monkeypatch, capsys):
         "git rev-parse --abbrev-ref HEAD",
         "git tag --list v0.2.0rc2",
         "git push origin release/0.2.0 v0.2.0rc2",
+        *_open_pr_query("release/0.2.0"),
     ]
     out = capsys.readouterr().out
     assert "v0.2.0rc2 pushed" in out
@@ -357,12 +364,13 @@ def test_release_finish_pr_mode_opens_a_pr_against_main(capsys):
     c = MockContext(
         run={
             **_rev_parse("release/0.2.0"),
+            **_open_pr_query("release/0.2.0"),
             **_ok("git push -u origin release/0.2.0"),
             **_gh_pr("main", "release/0.2.0", "Release 0.2.0", "Merging release/0.2.0 into main."),
         }
     )
     gitflow.release_finish.body(c)
-    assert c.run.call_args_list[1:] == [
+    assert c.run.call_args_list[2:] == [
         (("git push -u origin release/0.2.0",), {"echo": True}),
         (
             (_gh_pr_command("main", "release/0.2.0", "Release 0.2.0", "Merging release/0.2.0 into main."),),
@@ -377,12 +385,13 @@ def test_hotfix_finish_pr_mode_opens_a_pr_against_main():
     c = MockContext(
         run={
             **_rev_parse("hotfix/0.1.1"),
+            **_open_pr_query("hotfix/0.1.1"),
             **_ok("git push -u origin hotfix/0.1.1"),
             **_gh_pr("main", "hotfix/0.1.1", "Hotfix 0.1.1", "Merging hotfix/0.1.1 into main."),
         }
     )
     gitflow.hotfix_finish.body(c)
-    assert c.run.call_args_list[1:] == [
+    assert c.run.call_args_list[2:] == [
         (("git push -u origin hotfix/0.1.1",), {"echo": True}),
         (
             (_gh_pr_command("main", "hotfix/0.1.1", "Hotfix 0.1.1", "Merging hotfix/0.1.1 into main."),),
@@ -403,6 +412,7 @@ def test_release_finish_drops_the_rc_before_opening_the_pr(monkeypatch):
     c = MockContext(
         run={
             **_rev_parse("release/0.2.0"),
+            **_open_pr_query("release/0.2.0"),
             **_ok("git push -u origin release/0.2.0"),
             **_gh_pr("main", "release/0.2.0", "Release 0.2.0", "Merging release/0.2.0 into main."),
         }
@@ -549,11 +559,6 @@ def test_finish_local_raises_when_not_on_expected_branch_kind():
 # ---------------------------------------------------------------------------
 
 
-def _sync_pr_list(branch, url=""):
-    """`gh pr list` for the sync branch: empty when no pull request is open for it yet."""
-    return {f"gh pr list --head {branch} --state open --json url --jq .[0].url": Result(stdout=f"{url}\n", exited=0)}
-
-
 def _finalize_context(
     current_branch,
     tag,
@@ -583,7 +588,7 @@ def _finalize_context(
             f"git rev-parse -q --verify refs/tags/{tag}": Result(exited=1),
             f"git tag {tag}": Result(exited=0),
             f"git push origin {tag}": Result(exited=0),
-            **_sync_pr_list(sync_branch, open_sync_pr),
+            **_open_pr_query(sync_branch, open_sync_pr),
             f"git checkout {current_branch}": Result(exited=0),
             LS_REMOTE_RELEASES: Result(stdout=_heads(open_release_branch) if open_release_branch else "", exited=0),
             **_ok(f"git push -u origin {sync_branch}"),
@@ -1066,6 +1071,7 @@ def test_release_and_hotfix_finish_take_the_same_title_and_body(task, tmp_path):
     c = MockContext(
         run={
             **_rev_parse(branch),
+            **_open_pr_query(branch),
             **_ok(f"git push -u origin {branch}"),
             **_gh_pr("main", branch, "Ship it", "Described.\n"),
         }
