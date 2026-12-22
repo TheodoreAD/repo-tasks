@@ -578,7 +578,9 @@ def _is_import_reason(reason: str) -> bool:
 _PLAIN_STEMS = frozenset({"readme", "index", "default", "config", "__init__"})
 _SHORTEST_ID = 4
 # Prose, which is named by words every test uses: its id is read as written, and ties no test by name.
-_DOCUMENTS = frozenset({".md", ".rst", ".txt"})
+# Not `.txt`: outside a docs folder it is more often content the code loads, and a test wrongly picked
+# costs seconds where one wrongly skipped costs a bug.
+_DOCUMENTS = frozenset({".md", ".rst"})
 
 
 def _asset_id(changed: str) -> str | None:

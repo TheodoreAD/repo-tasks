@@ -1076,9 +1076,10 @@ def test_a_narrowed_scope_reads_a_document_by_name_only_where_the_repo_says(tmp_
         assert picked.left["docs/canon.md"].startswith("is a document")
 
 
-def test_a_text_file_under_tests_is_data_and_not_a_document(tmp_path):
-    _write(tmp_path, {"tests/unit/golden/out.txt": "x\n", "tests/unit/test_out.py": 'G = "golden/out.txt"\n'})
-    assert select(tmp_path, ["tests/unit/golden/out.txt"], scope="merge").tests == ("tests/unit/test_out.py",)
+@pytest.mark.parametrize("data", ["tests/unit/golden/notes.md", "assets/notes.txt", "notes.txt"])
+def test_a_text_file_and_anything_under_tests_is_data_and_not_a_document(tmp_path, data):
+    _write(tmp_path, {data: "x\n", "tests/unit/test_out.py": 'G = "notes"\n'})
+    assert select(tmp_path, [data], scope="merge").tests == ("tests/unit/test_out.py",)
 
 
 @pytest.mark.parametrize("changed", ["data/a.yaml", "data/b.yaml"])

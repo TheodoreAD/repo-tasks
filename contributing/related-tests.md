@@ -88,13 +88,16 @@ adds tests, and the answer without it was a silent miss.]
   called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why. The
   id is read in any case (`"Plants"` for `plants.yaml`).
 - **A data file is tied to the tests with its id inside their file name** (`doors.ink` to
-  `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`,
-  `.txt`), whose name is an ordinary word.
-- **A document is read by name only where the repo says so.** A changed `.md`, `.rst` or `.txt`
-  outside `tests/` picks no test for being named or mentioned: a docstring citing a doc is not a
-  test of it, and an ordinary word is a document's id (up to 13 files a diff in the game repo). A
-  coupling says which tests a document feeds, or `[test] mentioned` lists path globs read as before;
-  even then a heavy test is held back, since a mention never makes it the change's own area.
+  `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`),
+  whose name is an ordinary word.
+- **A document is read by name only where the repo says so.** A changed `.md` or `.rst` outside
+  `tests/` picks no test for being named or mentioned: a docstring citing a doc is not a test of it,
+  and an ordinary word is a document's id (up to 13 files a diff in the game repo). A coupling says
+  which tests a document feeds, or `[test] mentioned` lists path globs read as before; even then a
+  heavy test is held back, since a mention never makes it the change's own area. `.txt` is read as a
+  data file: a game repo keeps about a hundred content files that way, and as documents they lost
+  tests. A `[test] data` key was weighed instead, and dropped because a repo that did not know of it
+  would skip those tests.
 - **With `[test] hub` declared, `merge` follows no chain of three imports through a hub**, a module
   more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
   alone. Each such test is listed as left to the full gate. Without the key nothing changes.
