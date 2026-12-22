@@ -78,8 +78,19 @@ def test_a_hotfix_is_checked_like_a_release_line():
     assert "named for 1.3.1" in _check("hotfix/1.3.1", "1.3.2")[0]
 
 
-def test_a_sync_branch_has_no_version_rule_of_its_own():
-    assert _check("sync/v1.4.0", "1.5.0.dev0") == []
+@pytest.mark.parametrize(
+    "held", ["1.5.0.dev0", "1.5.0rc1", "1.5.0"], ids=["develop", "open release", "finished release"]
+)
+def test_a_sync_branch_is_above_the_version_it_carries(held):
+    assert _check("sync/v1.4.0", held) == []
+
+
+@pytest.mark.parametrize("held", ["1.4.0", "1.4.0rc2", "1.4.0.dev0"])
+def test_a_sync_branch_resolved_to_the_released_side_is_caught(held):
+    """A person resolving its conflict by hand picks a side of the version line, and this is the wrong one."""
+    (problem,) = _check("sync/v1.4.0", held)
+    assert "must stay above 1.4.0" in problem
+    assert "inv gitflow.release-finalize" in problem
 
 
 def test_a_support_line_holds_shipped_patches_and_never_goes_backwards():

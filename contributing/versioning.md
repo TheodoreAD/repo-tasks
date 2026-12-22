@@ -199,6 +199,7 @@ pull request.
 | **`main`**           | a final version, never below a tag it contains | what shipped                                                  |
 | **`hotfix/X.Y.Z`**   | `X.Y.Z` (or `rcN` with `--rc`)                 | the latest tag on `main`, plus a patch                        |
 | **`support/<line>`** | a final version, never below a tag it contains | shipped patches only, a line that never reconverges           |
+| **`sync/vX.Y.Z`**    | a version above `X.Y.Z`                        | what the branch it goes into holds: a sync never lowers it    |
 | **a topic branch**   | not a number a tag already names               | (not applied in a repository with no `develop`)               |
 
 1. **A final version is tagged once and never reused.** The tag-exists guard stays.

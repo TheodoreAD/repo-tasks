@@ -76,6 +76,20 @@ def _support_line(have: Version, current: str, branch: str, reachable_latest: Ve
     return problems
 
 
+def _sync(have: Version, current: str, branch: str, carried: Version) -> list[str]:
+    """A sync carries a release into a branch that is ahead of it: `develop`, on the development version
+    after it, or an open release, on a candidate of a later one. The branch name does not say which, but
+    either way the version is above the one carried, and a conflict resolved to the released side is not."""
+    if have.key() > carried.key():
+        return []
+    return [
+        f"{branch} holds {current!r}, so merging it would put a released number on the branch it goes into, which "
+        f"must stay above {carried.pep440()}. Check out the finished release/{carried.pep440()} or "
+        f"hotfix/{carried.pep440()} and run its finalize again (`inv gitflow.release-finalize` or "
+        "`inv gitflow.hotfix-finalize`), which settles it"
+    ]
+
+
 def _topic(have: Version, current: str, branch: str, trunk: str, develop: str, tagged: set[str]) -> list[str]:
     """Any other branch (a feature, a topic) is not a release line, so it must not hold a version that
     has been tagged: that is a released number carried by unreleased work."""
@@ -100,7 +114,8 @@ def _by_kind(branch: str, have: Version, current: str, reachable_latest: Version
     if branch.startswith("support/"):
         return _support_line(have, current, branch, reachable_latest)
     if branch.startswith("sync/"):
-        return []
+        carried = _branch_version(branch, "sync/v")
+        return _sync(have, current, branch, carried) if carried is not None else []
     return None
 
 
