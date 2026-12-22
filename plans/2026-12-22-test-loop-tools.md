@@ -24,9 +24,8 @@ no change; a narrowed run says what it left out and which later step covers it.
    `inv quality.imports-check` in the gate, `contributing/imports.md`.
 3. **One shared worker limit**: built (decisions below).
 4. **Faster runs**: waits for a message from the driver.
-5. **Docs and skill**: the three sizes of run and what makes a selection grow, in `contributing/`;
-   carry out `plans/2026-09-29-ship-a-skill-for-running-repo-tasks.md` if it is ready, else say what
-   it waits for.
+5. **Docs and skill**: built: `contributing/test-loop.md`, and the skill drafted in
+   `skills/repo-tasks/` (its pilot and global install are still open in the 2026-09-29 skill plan).
 
 ## Decisions for piece 1
 
