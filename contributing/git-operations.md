@@ -288,6 +288,19 @@ GitHub enforces the merge method **per target branch** with a ruleset, and requi
 branch protection. Verified on a throwaway repository: GitHub refused a merge commit into a branch
 whose ruleset allowed only squash, and a squash into one that allowed only merge commits.
 
+**Do not paste what follows: run it.**
+`inv protect.apply --model gitflow --main-checks check,guard --develop-checks check` sets the
+repository settings and creates or updates the rulesets below (`--model trunk` for a protected
+trunk, `--dry-run` to print what would be sent), and `inv protect.status` reads them back and exits
+non-zero naming each difference, so it can gate a release. It is idempotent, never deletes a ruleset
+it does not know, and puts the required checks in the ruleset (`strict` off) rather than in classic
+branch protection. Applied to a real repository on 2026-12-22 it left two rulesets after two runs,
+GitHub refused a direct push to `develop` (`push declined due to repository
+rule violations`), and a
+feature pull request into `main` was `BLOCKED` by the failing `guard` check while `check` passed.
+The JSON and the `gh api` calls below are what it sends, kept as the reference for a repository that
+cannot run it.
+
 **Repository settings:** allow merge commits and squash merges, disallow rebase, and turn on
 _Automatically delete head branches_.
 
