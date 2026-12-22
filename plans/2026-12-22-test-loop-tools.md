@@ -91,6 +91,26 @@ Left here for the driver to read; it asked for no message. As of 2026-12-22, aft
 - For the user: `REPO_TASKS_LEDGER=1` turns the worker limit on; this machine's `capacity` file
   reads 4, not 8. Both left as they are.
 
+## Piece 7 (contract version 3): what the joint check found missing
+
+Commit and keep local, **do not push**: the driver's correction, 2026-12-22, "The user is away and
+was told that nothing is pushed meanwhile." On `worktree-test-loop-tools` only, not merged into
+local `main`, where another session's push would carry it.
+
+Built, for the driver to compare before the rest: lazy `__init__.py` imports skipped, a fixture
+bringing only what it names, data-file names inside test file names and ids in any case. All `merge`
+and `branch` only.
+
+- [DECISION: no setting for the `__init__` rule; the narrowed scopes are the opt-in.]
+- [DECISION: the name and any-case rules leave documents (`.md`, `.rst`, `.txt`) out, ahead of the
+  document-mention item.]
+
+Still to build, after the driver's comparison: document mentions limited to chosen paths and not own
+area; heavy entries with seconds and a reason; a list of changed paths per coupling; a public call
+for changed files and earlier text; the import report's columns and `--timing`; `py.typed`; holders
+named in the waiting line; two results for `contributing/` (the dropped package rule, moving
+capacity and checkouts together).
+
 ## Left
 
 - The joint check, run by the driver.
