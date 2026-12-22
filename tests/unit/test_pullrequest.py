@@ -123,6 +123,13 @@ def test_pr_text_takes_the_title_a_pr_scribe_description_holds_unless_given_one(
     assert pullrequest.pr_text("Mine", str(body), "Default", "")[0] == "Mine"
 
 
+def test_a_long_pr_scribe_description_is_left_to_its_own_check(tmp_path, capsys):
+    body = tmp_path / "pr.md"
+    body.write_text("<!-- prs:v1 -->\n" + "word " * (pullrequest.REVIEWABLE_WORDS + 1), encoding="utf-8")
+    _ = pullrequest.pr_text(None, str(body), "Default", "")
+    assert capsys.readouterr().out == ""
+
+
 def test_a_draft_is_opened_as_one():
     command = "gh pr create --base main --head release/1 --title T --body B --draft"
     c = MockContext(

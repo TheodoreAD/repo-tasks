@@ -197,12 +197,14 @@ def pr_text(title: str | None, body_file: str | None, default_title: str, defaul
     was written for, which is the default then.
 
     A body over `REVIEWABLE_WORDS` is opened all the same and the length is said once: a description is
-    the author's to write, and a refusal would only teach a wrapper to skip the check."""
+    the author's to write, and a refusal would only teach a wrapper to skip the check. Not for one pr-scribe
+    wrote: its own check counts the words, without the lists it computes, which a release cannot shorten."""
     body = read_body(body_file) if body_file else default_body
-    scribed = _SCRIBED_TITLE.search(body) if body.startswith(_SCRIBED) else None
-    default_title = scribed[1].strip() if scribed else default_title
+    scribed = body.startswith(_SCRIBED)
+    held = _SCRIBED_TITLE.search(body) if scribed else None
+    default_title = held[1].strip() if held else default_title
     words = visible_words(body)
-    if words > REVIEWABLE_WORDS:
+    if words > REVIEWABLE_WORDS and not scribed:
         print(
             f"[pullrequest] the description is {words} words and a reviewer reads about {REVIEWABLE_WORDS}: keep "
             "what changed and why here, and leave the reasoning to the commits"
