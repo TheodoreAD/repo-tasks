@@ -21,6 +21,7 @@ from . import (
     gitflow,
     helm,
     javascript,
+    positionals,
     protect,
     quality,
     release,
@@ -90,6 +91,9 @@ ns.add_collection(Collection.from_module(selfinstall), name="repo_tasks")
 # stock invoke with nothing saying so. See runner.py and contributing/quality-gate.md.
 runner.configure(ns)
 
+# `inv <task> --help` for a task with a required argument, which invoke would run. Installed on the
+# tasks themselves, so a consumer that hand-builds its own root gets it with no call. See positionals.py.
+positionals.install(ns)
 # The same shape, for the same reason: `docs.generate` renders a table of every task and what it
 # needs, and a module inside the collection cannot import the collection. Handed over here, on the
 # first line where it is complete. A consumer hand-building its own root Collection registers that
