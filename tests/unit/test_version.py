@@ -299,7 +299,7 @@ def _dev_context(dirty: str = "") -> MockContext:
 
 
 def _stub_dev(monkeypatch, dirty: str = ""):
-    monkeypatch.setattr(version, "_dev_version", lambda: version.Version.parse("1.0.1.dev3+gabc1234"))
+    monkeypatch.setattr(version, "_dev_version", lambda **_: version.Version.parse("1.0.1.dev3+gabc1234"))
     project = projects.PythonProject(name="sample", path=Path(), version="1.0.0")
     monkeypatch.setattr(version, "discover_python_projects", lambda c: [project])
 

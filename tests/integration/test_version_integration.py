@@ -270,6 +270,25 @@ def test_set_dev_writes_a_git_derived_version_and_uv_accepts_the_lock(c, tmp_pat
         version.set_dev.body(c)
 
 
+def test_a_build_from_a_development_version_is_of_that_base_not_the_next_patch(c, tmp_path, monkeypatch):
+    """develop holds 0.2.0.dev0 after v0.1.0 shipped, so a build three commits on is 0.2.0.dev3 and
+    agrees with the file. dunamai alone says 0.1.1.dev3, a different number for the same tree."""
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "probe"\nversion = "0.1.0"\n', encoding="utf-8")
+    _init_repo(tmp_path)
+    _git(tmp_path, "tag", "v0.1.0")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "probe"\nversion = "0.2.0.dev0"\n', encoding="utf-8")
+    _git(tmp_path, "commit", "-am", "develop moves on")
+    for i in range(2):
+        (tmp_path / f"f{i}").write_text(str(i), encoding="utf-8")
+        _git(tmp_path, "add", "-A")
+        _git(tmp_path, "commit", "-m", f"feature {i}")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(version, "discover_python_projects", lambda c: [_current_project(tmp_path)])
+    monkeypatch.setattr(version, "discover_helm_charts", lambda c: [])
+    sha = _git(tmp_path, "rev-parse", "--short=7", "HEAD")
+    assert version.set_dev.body(c) == f"0.2.0.dev3+g{sha}"
+
+
 def test_set_dev_exactly_at_a_tag_is_that_release(c, tmp_path, monkeypatch):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "probe"\nversion = "1.0.0"\n', encoding="utf-8")
     _init_repo(tmp_path)

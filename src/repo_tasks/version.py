@@ -460,14 +460,22 @@ def bump(c: Context, part: str, group: str | None = None, tag: bool = True, rc: 
     return bump_version(c, part, group=group, tag=tag, rc=rc)
 
 
-def _dev_version(commit_length: int = 7) -> Version:
+def _dev_version(commit_length: int = 7, committed: Version | None = None) -> Version:
     """The version of the working tree's HEAD as a dev build, dunamai's scheme: the next patch of
     the nearest final tag (or the next candidate of a nearest rc tag), then the commit distance
     and short hash. Exactly at a tag it is the tag's own version — a dev build of a release commit
-    is that release."""
+    is that release.
+
+    **When the file holds a development version (`X.Y.0.dev0`) the build is of that base**, not of
+    dunamai's next patch: `develop` promises `X.Y.0`, so an artifact built from it is
+    `X.Y.0.devN+gHASH`, agrees with the file, and sorts above the committed `.dev0` and below every
+    candidate of `X.Y.0`. Without this a build from `develop` said `0.1.1.dev5` while the file said
+    `0.2.0.dev0`, and the two were different numbers for one tree."""
     git = GitVersion.from_git(commit_length=commit_length)
     if git.distance == 0:
         return Version.parse(git.base if git.stage is None else f"{git.base}rc{git.revision}")
+    if committed is not None and committed.is_development:
+        return Version(committed.major, committed.minor, committed.patch, dev=git.distance, commit=git.commit)
     bumped = git.bump()
     rc = bumped.revision if bumped.stage == "rc" else None
     return Version.parse(f"{bumped.base}{f'rc{rc}' if rc is not None else ''}.dev{git.distance}+g{git.commit}")
@@ -494,7 +502,7 @@ def set_dev(c: Context, group: str | None = None) -> str:
     project = _resolve_project(c, group)
     charts = [chart for chart in discover_helm_charts(c) if chart.group == project.name]
     current = Version.parse(project.version)
-    new = _dev_version()
+    new = _dev_version(committed=current)
     entries = _file_entries(project, charts, lock_path=_lock_path())
     for entry in entries:
         search, replace = entry.rendered(current, new)
