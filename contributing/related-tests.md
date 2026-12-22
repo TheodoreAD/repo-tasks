@@ -244,12 +244,25 @@ use at once, so ten agents do not each start `-n auto` at the same moment and st
 game repo measured a one-minute suite taking ten when several started together). It is the game
 repo's heavy-run limiter, cut down: slots and a grant, no more.
 
-**Opt-in, by the environment**: `REPO_TASKS_LEDGER=1` in the shell profile that every session
-inherits. Off, `test.unit` and `test.related` start their workers exactly as before and write
-nothing. [DECISION: off by default. The documented behaviour of `test.unit` is to start its workers
-at once, and a departure from a tool's default is opt-in even when the user asked for the feature
-(the standing rule, and the same one that made xdist itself opt-in). A key in `repo-tasks.toml`
-would be the wrong place regardless: the question is about this machine, not this repo.]
+**Opt-in, by the environment**: `REPO_TASKS_LEDGER=1` in the user's environment, which every session
+inherits from when it starts. It is the one place that turns the limit on for every repo: a user
+environment variable on Windows, the shell profile or `environment.d` on Linux, set by whatever
+configures the machine. Off, every run starts its workers exactly as before and writes nothing.
+[DECISION: off by default. The documented behaviour of `test.unit` is to start its workers at once,
+and a departure from a tool's default is opt-in even when the user asked for the feature (the
+standing rule, and the same one that made xdist itself opt-in). A key in `repo-tasks.toml` would be
+the wrong place regardless: the question is about this machine, not this repo.]
+
+**What takes a slot**, once it is on:
+
+- `test.unit` and `test.related`, around their pytest run.
+- `quality.check`, `precommit` and `related`, from before their first check to the end of the
+  process. The slot is sized for the test step, and the test step starts no more workers than it.
+- A `pytest` started by hand, through the `pytest11` plugin `repo_tasks_pytest`. Without it any
+  session could go around the limit by not using `inv`. `REPO_TASKS_LEDGER=0` in front of one
+  command opts that command out.
+- A repo's own heavy task, through `repo_tasks.ledger.slot(label, want=, first=)`, as a `with` block
+  or a decorator. It yields the workers granted, for a task that starts its own process pool.
 
 - **Where**: `$XDG_STATE_HOME/repo-tasks/ledger`, else `~/.local/state/repo-tasks/ledger`, on every
   OS including Windows, never `%APPDATA%` or a temp directory. `REPO_TASKS_LEDGER_DIR` overrides it.
@@ -259,6 +272,14 @@ would be the wrong place regardless: the question is about this machine, not thi
   the directory, overrides it. A run asks for what its xdist flag says, or half the budget for
   `-n auto` (`REPO_TASKS_MAX_WORKERS`), takes what is left, and waits while under a quarter of its
   wish is free. The grant replaces the `-n` value, never raising it, and one worker is `-n 0`.
+- **First in line**: `slot(..., first=True)` is queued ahead of every other waiter and does not
+  start on less than a quarter of the budget. For the run others wait behind, such as a merge: in
+  the game repo a queued merge was once left with one worker for twelve minutes. Nothing in this
+  package asks for it, since which run that is depends on a repo's workflow.
+- **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
+  +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
+  run takes longer for it: this repo's gate took 280 s for its unit tier in one such run, against 45
+  to 75 s at normal priority.
 - **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
   granted; waiters queue first come, first served. A holder whose process is gone, one older than
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
@@ -275,11 +296,10 @@ would be the wrong place regardless: the question is about this machine, not thi
   ignores on Windows (it reads `USERPROFILE`); it sets both now, and clears `XDG_*` and the ledger's
   switches, so a test cannot reach the developer's real state directory.
 
-Deliberately not ported from the game repo: the labelled `FIRST` priority for the merging session (a
-policy of that repo's workflow, and the label here would be a guess), lowering the process priority
-(it would stay lowered for every later step of a gate that holds a slot only around pytest), and the
-`BASE_BRANCH = "main"` constant, which `test.related` replaced in slice 1 by detecting the base,
-which now reads the declared trunk first.
+Where it differs from the game repo's limiter: a run past its timeout goes ahead instead of failing;
+there is no separate count of slots beside the workers; and the type checkers' own threads are not
+counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not ported either:
+`test.related` detects the base, reading the declared trunk first.
 
 ## Measured
 

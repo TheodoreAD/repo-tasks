@@ -69,6 +69,30 @@ def parent(tmp_path, monkeypatch) -> Ledger:
     return Ledger(tmp_path / "ledger", machine=Machine(cores=2, memory=None))
 
 
+def test_a_pytest_started_by_hand_holds_a_slot_for_as_long_as_it_runs(tmp_path):
+    directory = tmp_path / "ledger"
+    (tmp_path / "test_holds.py").write_text(
+        "from pathlib import Path\n\n\ndef test_holds():\n"
+        f"    assert [p.name for p in Path({str(directory)!r}).glob('slot-*.json')] == ['slot-0.json']\n",
+        encoding="utf-8",
+    )
+    env = {
+        **{name: value for name, value in os.environ.items() if not name.startswith("REPO_TASKS_LEDGER")},
+        "REPO_TASKS_LEDGER": "1",
+        "REPO_TASKS_LEDGER_DIR": str(directory),
+    }
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_holds.py"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert list(directory.glob("slot-*.json")) == []
+
+
 def test_a_holder_that_was_killed_is_seen_as_dead_and_its_slot_is_taken_over(tmp_path, parent):
     child = _start(tmp_path / "ledger", capacity=1)
     try:

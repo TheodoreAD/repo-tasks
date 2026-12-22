@@ -480,8 +480,23 @@ is `quality.check` with `test.unit` swapped for that run, for the inner loop; `q
 `inv test.related --verify` then runs the rest of the unit tier and names any test outside the
 selection that fails, with the changed file that should have selected it. `[test] heavy` in
 `repo-tasks.toml` lists expensive test files that a change only reaches by import (`--all-heavy`
-runs them; none by default). `REPO_TASKS_LEDGER=1` makes `test.unit` and `test.related` share the
-machine's workers through `~/.local/state/repo-tasks/ledger`, for several sessions on one box.
+runs them; none by default).
+
+**One worker limit for the whole machine**, for several sessions on one box. It is off until the
+environment variable `REPO_TASKS_LEDGER=1` is set for the user, which is the one place that turns it
+on for every repo. Then `test.unit`, `test.related`, `quality.check`, `precommit` and `related`, and
+a `pytest` started by hand, share the machine's workers through `~/.local/state/repo-tasks/ledger`,
+and run at lower priority. A number in that folder's `capacity` file sets how many workers there
+are. A repo's own heavy task joins with `repo_tasks.ledger.slot`:
+
+```python
+from repo_tasks.ledger import slot
+
+
+@task
+@slot("maps.lint", want=1)
+def lint_maps(c): ...
+```
 
 `--scope` picks how much `test.related` takes, and `inv quality.related --scope` passes it on.
 `safe` is the default and is everything above. `merge` is for a branch being merged and `branch` for

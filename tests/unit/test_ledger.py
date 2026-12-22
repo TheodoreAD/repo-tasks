@@ -8,12 +8,22 @@ really died) is `tests/integration/test_ledger_integration.py`."""
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from repo_tasks import ledger
-from repo_tasks.ledger import Grant, Ledger, Machine, hold
+from repo_tasks.ledger import (
+    Grant,
+    Ledger,
+    Machine,
+    grant_for,
+    held_workers,
+    hold,
+    hold_for_the_run,
+    slot,
+)
 
 
 class _Clock:
@@ -360,3 +370,85 @@ def test_this_process_is_alive_to_the_probe_and_a_nonsense_pid_is_not():
     assert ledger.pid_alive(os.getpid())
     assert not ledger.pid_alive(0)
     assert not ledger.pid_alive(-5)
+
+
+# -- first in line, a whole gate, a repo's own task -------------------------------------------------
+
+
+def test_a_first_in_line_waiter_is_served_before_one_that_came_earlier(make, clock):
+    early, merge = make(1), make(2)
+    early.enqueue("test.unit")
+    clock.sleep(5)
+    merge.enqueue("merge", first=True)
+    assert [pid for _, pid in early.waiting()] == [2, 1]
+    assert early.acquire("test.unit", 2) is None
+    assert merge.acquire("merge", 2, first=True) is not None
+
+
+@pytest.mark.parametrize(
+    ("claimed", "least", "expected"),
+    [([7], 2, None), ([6], 2, 2), ([7], 1, 1), ([], 2, 4)],
+    ids=["below-its-share", "its-share", "an-ordinary-run", "alone"],
+)
+def test_a_run_first_in_line_does_not_start_on_less_than_its_share(claimed, least, expected):
+    assert grant_for(4, claimed, 8, least) == expected
+
+
+def test_a_nested_run_learns_what_the_holder_was_granted():
+    assert held_workers({"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "3"}) == 3
+    assert held_workers({"REPO_TASKS_LEDGER_WORKERS": "3"}) is None
+    assert held_workers({"REPO_TASKS_LEDGER_HELD": "1"}) is None
+
+
+def _for_the_run(ledger_: Ledger, env: dict[str, str], want: int | None = 3):
+    ends: list[Callable[[], object]] = []
+    lowered: list[bool] = []
+    hold_for_the_run(
+        "quality.gate",
+        want,
+        ledger=ledger_,
+        environ=env,
+        at_exit=ends.append,
+        lower=lambda: lowered.append(True),
+    )
+    return ends, lowered
+
+
+def test_a_slot_for_the_run_is_kept_until_the_process_ends(make):
+    env = {"REPO_TASKS_LEDGER": "1"}
+    ledger_ = make(1)
+    ends, lowered = _for_the_run(ledger_, env)
+    assert ledger_.claimed() == [3]
+    assert held_workers(env) == 3
+    assert lowered == [True]
+    ends[0]()
+    assert ledger_.claimed() == []
+    assert env == {"REPO_TASKS_LEDGER": "1"}
+
+
+@pytest.mark.parametrize("env", [{}, {"REPO_TASKS_LEDGER": "1", "REPO_TASKS_LEDGER_HELD": "9"}], ids=["off", "held"])
+def test_a_slot_for_the_run_is_not_taken_when_off_or_already_held(make, tmp_path, env):
+    ends, lowered = _for_the_run(make(1), dict(env))
+    assert (ends, lowered) == ([], [])
+    assert not (tmp_path / "ledger").exists()
+
+
+def test_a_repos_own_task_takes_nothing_where_the_ledger_is_off(monkeypatch, tmp_path):
+    monkeypatch.setenv("REPO_TASKS_LEDGER_DIR", str(tmp_path / "ledger"))
+    with slot("maps.lint", want=1) as workers:
+        assert workers == 1
+    assert not (tmp_path / "ledger").exists()
+
+
+def test_a_repos_own_task_holds_a_slot_for_the_function_it_decorates(monkeypatch, tmp_path):
+    directory = tmp_path / "ledger"
+    monkeypatch.setenv("REPO_TASKS_LEDGER", "1")
+    monkeypatch.setenv("REPO_TASKS_LEDGER_DIR", str(directory))
+    monkeypatch.setattr(ledger, "lower_priority", lambda: None)
+
+    @slot("balance", want=1)
+    def body() -> list[str]:
+        return sorted(path.name for path in directory.glob("slot-*.json"))
+
+    assert body() == ["slot-0.json"]
+    assert list(directory.glob("slot-*.json")) == []

@@ -33,7 +33,7 @@ from .nextsteps import next_steps
 from .projects import tracked_files
 from .runner import verdict
 from .testing import related as related_tests
-from .testing import unit, untested_modules
+from .testing import reserve_for_gate, unit, untested_modules
 from .typecheck import config_problems, uses_pyrefly
 
 
@@ -321,7 +321,14 @@ _STATIC_CHECKS = (
 _CHECKS = (*_STATIC_CHECKS, unit)
 
 
-@task(pre=[*_CHECKS])
+@task
+def reserve_capacity(c: Context):
+    """The first step of a gate: where this machine has switched the capacity ledger on, take the
+    gate's slot before any step runs and keep it until the process ends. Not a task of its own."""
+    reserve_for_gate("quality.gate")
+
+
+@task(pre=[reserve_capacity, *_CHECKS])
 def check(c: Context):
     """CI-style gate: every check, no changes written. Safe on a read-only checkout and to run
     twice; `precommit` is the one that also fixes.
@@ -353,7 +360,7 @@ def check(c: Context):
     verdict("quality.check")
 
 
-@task(pre=[fix, *_CHECKS, docs_build])
+@task(pre=[fix, reserve_capacity, *_CHECKS, docs_build])
 def precommit(c: Context):
     """Fix what can be fixed, run every check, and build the docs site: the command to run before a
     change is done.
@@ -379,7 +386,7 @@ def precommit(c: Context):
 
 
 @task(
-    pre=[*_STATIC_CHECKS],
+    pre=[reserve_capacity, *_STATIC_CHECKS],
     help={"scope": "How much the test step selects, as test.related --scope; default: safe, or [test] scope"},
 )
 def related(c: Context, scope: str | None = None):
