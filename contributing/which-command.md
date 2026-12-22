@@ -24,6 +24,7 @@ Report mode is `REPO_TASKS_RUN_REPORT=1`: one line per step, and a last line lik
 | ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | I changed one file       | `inv test.related`                    | `[test.related] 6 of 41 test files, for 3 changed files`                                            |
 | Which tests, and why     | `inv test.related --explain`          | each changed file, the tests it selects and the reason                                              |
+| Merging a branch         | `inv quality.related --scope merge`   | the gate with the related tests; see [`test-loop.md`](test-loop.md)                                 |
 | Before I commit          | `inv quality.precommit`               | every commit, markdown-only ones included                                                           |
 | A test fails             | `pytest tests/unit/test_x.py::test_y` | after the full run's last line, `FAIL \| <command> \| exit=1 (output above)`                        |
 | The setup looks wrong    | `inv doctor`                          | the mode, venv, lock, configs behind, each layered tool's base, a fix beside each; exit 1 on `FAIL` |
