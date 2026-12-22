@@ -162,6 +162,31 @@ that squashes features needs a ruleset per target branch, see
 `push` is accepted by `*_finish` but only means anything for `local=True` — PR mode always pushes,
 since that is what makes the PR possible.
 
+#### What the strategy lab measured, and the two syncs it rejected
+
+One release, then a second after `develop` moved on, in local repositories (2026-12-22). `sync-main`
+is the `sync/<tag>` merge this package makes, `sync-ours` merges `main` letting `develop` win every
+conflicting hunk, and `sync-release` merges the release branch as nvie describes.
+
+| **Release entered by** | **Sync**       | **develop idle**            | **develop edits the same lines** | **first release, `main` nearly empty**  |
+| ---------------------- | -------------- | --------------------------- | -------------------------------- | --------------------------------------- |
+| **squash**             | none           | release 2 conflicts         | release 2 conflicts              | release 2 conflicts                     |
+| **squash**             | `sync-main`    | clean                       | **the sync conflicts**           | **the sync conflicts, every file**      |
+| **squash**             | `sync-ours`    | clean                       | clean                            | clean, **and the version bump is lost** |
+| **squash**             | `sync-release` | sync clean, release 2 fails | release 2 conflicts              | release 2 conflicts                     |
+| **merge commit**       | any, or none   | clean                       | clean                            | clean                                   |
+
+A merge commit is what nvie's `--no-ff` already is: the release branch's commits become ancestors of
+`main`, so the merge base of the next release is right. **`sync-ours` is rejected, not merely
+unbuilt**: it hides the conflict by dropping whatever only `main` had, which for a hotfix is the fix
+and for a first release is the version bump. When a sync conflicts on more than the version line it
+stops and prints the recovery (keep `develop`'s content, take the release's version line).
+`sync-release` is rejected because it leaves the squash commit off `develop`'s history, so the next
+release still meets a stale merge base. The same shape was seen on GitHub: a squash-merged release
+0.1.0 left release 0.2.0 `CONFLICTING` with the seed commit as merge base, and a release merged with
+a merge commit left the next one `MERGEABLE`. Strict "require branches to be up to date" on `main`
+shows that next release as `BEHIND`, which is why the protection leaves it off.
+
 ### Why `sync/<tag>` instead of reusing the release branch
 
 Many GitHub repos auto-delete a branch the moment its first PR merges. Reusing the original
