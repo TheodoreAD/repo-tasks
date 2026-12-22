@@ -15,7 +15,7 @@ def test_a_small_run_prints_nothing():
 
 def test_the_slowest_are_listed_and_the_slow_marked():
     seconds = {**_times(60), "tests/unit/test_slow.py::test_it": 12.0, "tests/integration/test_big.py::test_it": 30.0}
-    lines = slowest.table(seconds, heavy=("tests/integration/test_big.py",))
+    lines = slowest.table(seconds, listed_heavy=("tests/integration/test_big.py",))
     assert "  >   12.0  tests/unit/test_slow.py::test_it" in lines
     assert "  >   12.0  tests/unit/test_slow.py" in lines
     # A heavy file is expected to be slow, and only a unit test is marked on its own.

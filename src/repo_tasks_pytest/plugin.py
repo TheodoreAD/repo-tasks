@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from . import slowest
+from . import heavy, slowest
 
 _holding: list[contextlib.AbstractContextManager[object]] = []
 
@@ -29,6 +29,7 @@ def _limit(config: pytest.Config, asked: int, workers: int) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
+    heavy.register(config)  # in every process: an xdist worker collects for itself
     if hasattr(config, "workerinput"):
         return
     slowest.register(config)

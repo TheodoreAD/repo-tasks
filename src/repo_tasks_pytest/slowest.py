@@ -3,16 +3,16 @@ with `repo-tasks.toml`'s `[test] slowest = true`. So a test that grows slow is s
 it. It informs and never fails a run: wall times stretch several-fold on a busy machine.
 
 A `>` marks a unit test over a second, or a file over ten in all; a file on `[test] heavy` is
-expected to be slow and is never marked. Reads `repo-tasks.toml` itself, to import nothing of
+expected to be slow and is never marked. `heavy.py` reads the file, importing nothing of
 `repo_tasks`."""
 
-import tomllib
 from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
-from typing import cast
 
 import pytest
+
+from . import heavy
 
 SHOWN = 10
 # A run of a few tests is someone looking at them: their times are in `--durations`.
@@ -21,7 +21,7 @@ UNIT_TEST_SECONDS = 1.0
 FILE_SECONDS = 10.0
 
 
-def table(seconds: Mapping[str, float], heavy: tuple[str, ...] = ()) -> list[str]:
+def table(seconds: Mapping[str, float], listed_heavy: tuple[str, ...] = ()) -> list[str]:
     """The lines to print for `seconds` (test node id -> its setup, call and teardown together); none
     for a run under `FEWEST` tests."""
     if len(seconds) < FEWEST:
@@ -35,7 +35,7 @@ def table(seconds: Mapping[str, float], heavy: tuple[str, ...] = ()) -> list[str
         lines.append(f"  {'>' if over else ' '} {took:6.1f}  {node}")
     lines.append("slowest files:")
     for path, took in sorted(files.items(), key=lambda item: -item[1])[:SHOWN]:
-        listed = any(PurePosixPath(path).match(pattern) for pattern in heavy)
+        listed = any(PurePosixPath(path).match(pattern) for pattern in listed_heavy)
         lines.append(f"  {'>' if took > FILE_SECONDS and not listed else ' '} {took:6.1f}  {path}")
     return lines
 
@@ -56,23 +56,13 @@ class Slowest:
 
 
 def declared(root: Path) -> tuple[str, ...] | None:
-    """The repo's heavy list where it asks for the table, else None. A file that cannot be read asks
-    for nothing: the tasks that read it say what is wrong with it."""
-    try:
-        data = tomllib.loads((root / "repo-tasks.toml").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    """The repo's heavy list where it asks for the table, else None."""
+    if heavy.table(root).get("slowest") is not True:
         return None
-    test = data.get("test")
-    if not isinstance(test, dict):
-        return None
-    table_ = cast(dict[str, object], test)
-    heavy = table_.get("heavy")
-    if table_.get("slowest") is not True:
-        return None
-    return tuple(str(entry) for entry in cast(list[object], heavy)) if isinstance(heavy, list) else ()
+    return tuple(path for path, _ in heavy.declared(root))
 
 
 def register(config: pytest.Config) -> None:
-    heavy = declared(config.rootpath)
-    if heavy is not None:
-        config.pluginmanager.register(Slowest(heavy), "repo_tasks_slowest")
+    listed = declared(config.rootpath)
+    if listed is not None:
+        config.pluginmanager.register(Slowest(listed), "repo_tasks_slowest")

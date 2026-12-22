@@ -282,9 +282,14 @@ def ledger_on_timeout(root: Path = _CWD) -> str:
     return str(value)
 
 
+_HEAVY_KEYS = frozenset({"path", "seconds", "reason"})
+
+
 def heavy_tests(root: Path = _CWD) -> list[str]:
     """Unit-test files this repo declares expensive — `repo-tasks.toml`'s `[test] heavy`, paths or
-    globs relative to the repo root, empty when the file or the key is absent.
+    globs relative to the repo root, empty when the file or the key is absent. An entry is a string,
+    or a table with `path` and optionally `seconds` and `reason`; the pytest plugin runs the files
+    with seconds first, longest first (`repo_tasks_pytest.heavy`).
 
     **Declared, and none by default**, which is the safe direction: a repo with no list skips
     nothing, so `test.related` selects exactly what it would without the feature. A listed test is
@@ -300,10 +305,23 @@ def heavy_tests(root: Path = _CWD) -> list[str]:
     data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
     test = cast(dict[str, object], data.get("test", {}))
     entries = test.get("heavy", [])
-    names = cast(list[object], entries) if isinstance(entries, list) else []
-    if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
-        raise Refusal(f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs ({entries!r})")
-    return [str(entry) for entry in cast(list[object], entries)]
+    paths = [_heavy_path(entry) for entry in cast(list[object], entries)] if isinstance(entries, list) else [None]
+    if None in paths:
+        raise Refusal(
+            f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs, or tables of `path`, "
+            f"`seconds` and `reason` ({entries!r})"
+        )
+    return [path for path in paths if path is not None]
+
+
+def _heavy_path(entry: object) -> str | None:
+    """One heavy entry's path glob, or None where the entry is malformed."""
+    table = cast(dict[str, object], entry) if isinstance(entry, dict) else {"path": entry}
+    path, seconds, reason = table.get("path"), table.get("seconds", 0), table.get("reason", "")
+    timed = isinstance(seconds, int | float) and not isinstance(seconds, bool) and seconds >= 0
+    if isinstance(path, str) and path and timed and isinstance(reason, str) and not set(table) - _HEAVY_KEYS:
+        return path
+    return None
 
 
 def _test_table(root: Path) -> dict[str, object]:

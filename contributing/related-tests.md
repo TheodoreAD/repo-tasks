@@ -115,6 +115,11 @@ In the game repo these, with the cache, took one merge of 46 files from 357 test
   never fails a run. [DECISION: asked for, not on by default: it would print in every consumer's
   every run.]
 
+A heavy entry may be a table, `{path = "...", seconds = 90, reason = "..."}`, in place of a string.
+The `pytest11` plugin then collects the files with seconds first, longest first, in every run, so a
+long file is not the tail the other workers wait for. A list recording none keeps pytest's order.
+[UNVERIFIED: the time saved under `--dist worksteal`.]
+
 ## The rule: unattributable means everything, never ignore
 
 A selector that selects too little is a silent pass: the gate goes green on a change whose breaking
