@@ -6,9 +6,9 @@ value test_version.py and test_gitflow.py rely on — bump-my-version is never a
 import re
 
 import pytest
-from invoke import MockContext, Result
+from invoke import Collection, MockContext, Result
 
-from repo_tasks import shell, trunkflow
+from repo_tasks import gitflow, shell, trunkflow
 
 BRANCH = "git rev-parse --abbrev-ref HEAD"
 STATUS = "git status --porcelain"
@@ -240,3 +240,11 @@ def test_finalize_refuses_a_pull_request_that_is_not_merged(state):
 def test_finalize_refuses_a_tag_that_already_exists():
     with pytest.raises(ValueError, match=r"v0\.2\.0 already exists"):
         trunkflow.finalize.body(_finalize_ctx(tag_exists=True))
+
+
+def test_a_trunk_repository_can_patch_an_old_release_without_listing_gitflow():
+    """The support tasks are gitflow's own public tasks under the same names, so a trunk repository
+    finds them in its own namespace."""
+    names = Collection.from_module(trunkflow).task_names
+    assert {"support-start", "support-hotfix-start", "support-hotfix-finish", "support-hotfix-finalize"} <= set(names)
+    assert trunkflow.support_start is gitflow.support_start

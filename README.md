@@ -202,54 +202,57 @@ with a message naming the task.
 
 <!-- BEGIN GENERATED: task-requirements — run `inv docs.generate` -->
 
-| task                                  | needs           |
-| ------------------------------------- | --------------- |
-| `inv ci.check-actions`                | gh, network     |
-| `inv ci.status`                       | gh, network     |
-| `inv configure`                       | network         |
-| `inv deps.audit`                      | network         |
-| `inv deps.check-currency`             | network         |
-| `inv deps.lock`                       | network         |
-| `inv dev-env.setup`                   | network         |
-| `inv dist.check-isolated`             | network         |
-| `inv dist.list-versions`              | network         |
-| `inv dist.publish`                    | network         |
-| `inv docker.build`                    | docker          |
-| `inv docker.check`                    | docker          |
-| `inv docker.login`                    | docker, network |
-| `inv docker.push`                     | docker          |
-| `inv docker.release`                  | docker          |
-| `inv gitflow.feature-finish`          | gh, network     |
-| `inv gitflow.hotfix-finalize`         | gh, network     |
-| `inv gitflow.hotfix-finish`           | gh, network     |
-| `inv gitflow.hotfix-start`            | network         |
-| `inv gitflow.release-candidate`       | network         |
-| `inv gitflow.release-finalize`        | gh, network     |
-| `inv gitflow.release-finish`          | gh, network     |
-| `inv gitflow.release-start`           | network         |
-| `inv gitflow.support-hotfix-finalize` | gh, network     |
-| `inv gitflow.support-hotfix-finish`   | gh, network     |
-| `inv gitflow.support-hotfix-start`    | network         |
-| `inv helm.login`                      | network         |
-| `inv helm.push`                       | network         |
-| `inv javascript.audit`                | network         |
-| `inv javascript.install`              | network         |
-| `inv release.create`                  | gh, network     |
-| `inv release.push-tag`                | network         |
-| `inv repo-tasks.stamp`                | network         |
-| `inv repo-tasks.status`               | network         |
-| `inv repo-tasks.update`               | network         |
-| `inv test.all`                        | docker          |
-| `inv test.integration`                | docker          |
-| `inv test.regression`                 | docker          |
-| `inv test.smoke`                      | docker          |
-| `inv test.workflows`                  | docker          |
-| `inv trunkflow.cut`                   | network         |
-| `inv trunkflow.finalize`              | gh, network     |
-| `inv venv.create`                     | network         |
-| `inv venv.install-wheel`              | network         |
-| `inv venv.recreate`                   | network         |
-| `inv venv.sync`                       | network         |
+| task                                    | needs           |
+| --------------------------------------- | --------------- |
+| `inv ci.check-actions`                  | gh, network     |
+| `inv ci.status`                         | gh, network     |
+| `inv configure`                         | network         |
+| `inv deps.audit`                        | network         |
+| `inv deps.check-currency`               | network         |
+| `inv deps.lock`                         | network         |
+| `inv dev-env.setup`                     | network         |
+| `inv dist.check-isolated`               | network         |
+| `inv dist.list-versions`                | network         |
+| `inv dist.publish`                      | network         |
+| `inv docker.build`                      | docker          |
+| `inv docker.check`                      | docker          |
+| `inv docker.login`                      | docker, network |
+| `inv docker.push`                       | docker          |
+| `inv docker.release`                    | docker          |
+| `inv gitflow.feature-finish`            | gh, network     |
+| `inv gitflow.hotfix-finalize`           | gh, network     |
+| `inv gitflow.hotfix-finish`             | gh, network     |
+| `inv gitflow.hotfix-start`              | network         |
+| `inv gitflow.release-candidate`         | network         |
+| `inv gitflow.release-finalize`          | gh, network     |
+| `inv gitflow.release-finish`            | gh, network     |
+| `inv gitflow.release-start`             | network         |
+| `inv gitflow.support-hotfix-finalize`   | gh, network     |
+| `inv gitflow.support-hotfix-finish`     | gh, network     |
+| `inv gitflow.support-hotfix-start`      | network         |
+| `inv helm.login`                        | network         |
+| `inv helm.push`                         | network         |
+| `inv javascript.audit`                  | network         |
+| `inv javascript.install`                | network         |
+| `inv release.create`                    | gh, network     |
+| `inv release.push-tag`                  | network         |
+| `inv repo-tasks.stamp`                  | network         |
+| `inv repo-tasks.status`                 | network         |
+| `inv repo-tasks.update`                 | network         |
+| `inv test.all`                          | docker          |
+| `inv test.integration`                  | docker          |
+| `inv test.regression`                   | docker          |
+| `inv test.smoke`                        | docker          |
+| `inv test.workflows`                    | docker          |
+| `inv trunkflow.cut`                     | network         |
+| `inv trunkflow.finalize`                | gh, network     |
+| `inv trunkflow.support-hotfix-finalize` | gh, network     |
+| `inv trunkflow.support-hotfix-finish`   | gh, network     |
+| `inv trunkflow.support-hotfix-start`    | network         |
+| `inv venv.create`                       | network         |
+| `inv venv.install-wheel`                | network         |
+| `inv venv.recreate`                     | network         |
+| `inv venv.sync`                         | network         |
 
 <!-- END GENERATED: task-requirements -->
 

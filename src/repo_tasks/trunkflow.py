@@ -26,6 +26,12 @@ gitflow.
 from invoke import Context, task
 
 from . import pullrequest
+
+# Patching an old release is the one part of gitflow a trunk repository needs as well, and it needs
+# nothing of `develop`: a support line is cut from a tag on the trunk, patched through its own pull
+# requests and never reconverges. These are gitflow's public tasks under the same names in this
+# namespace, so a trunk repository never has to list a gitflow it does not use.
+from .gitflow import support_hotfix_finalize, support_hotfix_finish, support_hotfix_start, support_start
 from .nextsteps import next_steps
 from .projects import current_branch, trunk_branch
 from .requirements import GH, NETWORK, requires
@@ -170,3 +176,13 @@ def _require_release_branch(c: Context) -> str:
             "whose pull request you just merged, then re-run this"
         )
     return current
+
+
+__all__ = [
+    "cut",
+    "finalize",
+    "support_hotfix_finalize",
+    "support_hotfix_finish",
+    "support_hotfix_start",
+    "support_start",
+]
