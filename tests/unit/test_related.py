@@ -707,11 +707,12 @@ def test_a_branch_leaves_a_hub_to_the_merge_and_says_so(tree):
 
 
 def test_a_branch_reads_no_text_and_says_the_mention_waits_for_the_merge(tree):
-    selection = select(tree, ["README.md"], scope="branch")
+    rules = Rules(mentioned=("README.md",))
+    selection = select(tree, ["README.md"], scope="branch", rules=rules)
     assert selection.tests == ()
     assert selection.cut_reasons[_TEST_DOCS] == "left to the merge: text mention of README.md"
     assert selection.left == {}
-    assert select(tree, ["README.md"], scope="merge").tests == (_TEST_DOCS,)
+    assert select(tree, ["README.md"], scope="merge", rules=rules).tests == (_TEST_DOCS,)
 
 
 def test_a_branch_ties_a_data_file_to_the_test_named_for_it(tree):
@@ -1053,6 +1054,30 @@ def test_a_narrowed_scope_ties_a_data_file_to_names_holding_its_id_and_to_any_ca
 def test_a_document_is_tied_to_no_test_by_its_name(tmp_path):
     _write(tmp_path, {"docs/doors.md": "x\n", "tests/unit/test_iso_doors.py": 'N = "Doors"\n'})
     assert select(tmp_path, ["docs/doors.md"], scope="merge").tests == ()
+
+
+@pytest.mark.parametrize(
+    ("scope", "mentioned", "expected"),
+    [
+        ("safe", (), ("tests/unit/test_heavy.py", "tests/unit/test_light.py")),
+        ("merge", (), ()),
+        ("merge", ("docs/**",), ("tests/unit/test_light.py",)),
+    ],
+    ids=["safe", "merge-unread", "merge-mentioned"],
+)
+def test_a_narrowed_scope_reads_a_document_by_name_only_where_the_repo_says(tmp_path, scope, mentioned, expected):
+    cite = '"""See docs/canon.md."""\n'
+    _write(tmp_path, {"docs/canon.md": "x\n", "tests/unit/test_light.py": cite, "tests/unit/test_heavy.py": cite})
+    heavy = frozenset({"tests/unit/test_heavy.py"})
+    picked = select(tmp_path, ["docs/canon.md"], scope=scope, rules=Rules(mentioned=mentioned), heavy=heavy)
+    assert picked.tests == expected
+    if scope == "merge" and not mentioned:
+        assert picked.left["docs/canon.md"].startswith("is a document")
+
+
+def test_a_text_file_under_tests_is_data_and_not_a_document(tmp_path):
+    _write(tmp_path, {"tests/unit/golden/out.txt": "x\n", "tests/unit/test_out.py": 'G = "golden/out.txt"\n'})
+    assert select(tmp_path, ["tests/unit/golden/out.txt"], scope="merge").tests == ("tests/unit/test_out.py",)
 
 
 def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):

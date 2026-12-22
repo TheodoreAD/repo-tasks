@@ -98,6 +98,7 @@ class Rules:
     depth: Mapping[str, int] = field(default_factory=dict)
     wide_cause: int = 0
     unknown: tuple[str, ...] = ()
+    mentioned: tuple[str, ...] = ()
 
 
 # The declaration of a repo that declares nothing, as a constant so it can be a parameter default.
@@ -547,15 +548,16 @@ def heavy_problems(root: Path, patterns: Iterable[str], tiers: Iterable[str] = (
 
 
 def _hold_back_heavy(
-    why: dict[str, str], own: set[str], heavy: frozenset[str]
+    why: dict[str, str], own: set[str], heavy: frozenset[str], weak: set[str]
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Split one file's tests into those to run and the heavy ones held back, with the note saying
     why. A heavy test stays when it is the file's own area or was reached by something other than
-    an import."""
+    an import. `weak` names those reached only by a document's name or a mention of it, which hold
+    back like an import."""
     held = {
         test: f"{note}; heavy, runs in the full gate or with --all-heavy"
         for test, note in why.items()
-        if test in heavy and test not in own and _is_import_reason(note)
+        if test in heavy and test not in own and (test in weak or _is_import_reason(note))
     }
     return {test: note for test, note in why.items() if test not in held}, held
 
@@ -772,6 +774,7 @@ class _Picks:
     own: set[str] = field(default_factory=set)
     hub: int = 0
     by_name: bool = False  # a helper read by name: an empty answer is an answer
+    weak: set[str] = field(default_factory=set)  # tied by a document's name or a mention of it
 
 
 def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | None:
@@ -847,6 +850,26 @@ def _follow_stem(tree: _Tree, path: str, picks: _Picks) -> None:
             picks.own.add(test)
 
 
+def _is_document(tree: _Tree, path: str) -> bool:
+    """Prose a narrowed scope reads by name only where `[test] mentioned` says so. A file under
+    `tests/` is a test's data whatever its suffix."""
+    return tree.narrowed and not path.startswith(f"{_TESTS}/") and PurePosixPath(path).suffix.lower() in _DOCUMENTS
+
+
+def _is_unread(tree: _Tree, path: str) -> bool:
+    return _is_document(tree, path) and not _matching([path], tree.rules.mentioned)
+
+
+def _follow_text(tree: _Tree, path: str, picks: _Picks) -> None:
+    """The tests tied to a changed file by name, then where nothing else was found by a mention."""
+    _follow_name(tree, path, picks)
+    if not picks.why and not picks.by_name:
+        _follow_mentions(tree, path, picks)
+    # After the mentions, so a name match never stands in for them.
+    if tree.narrowed:
+        _follow_stem(tree, path, picks)
+
+
 def _helper_users(tree: _Tree, path: str) -> frozenset[str] | None:
     """The tests a changed test helper reaches by the names they take (`helper_names.py`); None for
     anything else, or where names cannot tell, which leaves it to the imports."""
@@ -908,12 +931,14 @@ def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
         _follow_helper(tree, path, users, picks)
     elif known and follow:
         _follow_imports(tree, path, picks)
-    _follow_name(tree, path, picks)
-    if not picks.why and not picks.by_name:
-        _follow_mentions(tree, path, picks)
-    # After the mentions, so a name match never stands in for them.
-    if tree.narrowed:
-        _follow_stem(tree, path, picks)
+    if not _is_document(tree, path):
+        _follow_text(tree, path, picks)
+    elif not _is_unread(tree, path):
+        # A document is never a heavy test's own area: its words are every test's words.
+        before = set(picks.why)
+        _follow_text(tree, path, picks)
+        picks.weak = set(picks.why) - before
+        picks.own -= picks.weak
     # Added after the rest, so declaring a coupling never takes a test out of a selection.
     for coupling in tree.rules.couplings:
         if _matching([path], [coupling.changed]):
@@ -971,7 +996,7 @@ def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: froze
         held = _hold_for_the_merge({test: note for test, note in picks.why.items() if test in held_back})
         why = {test: note for test, note in picks.why.items() if test not in held}
     else:
-        why, held = _hold_back_heavy(picks.why, picks.own, held_back)
+        why, held = _hold_back_heavy(picks.why, picks.own, held_back, picks.weak)
     found.skipped = {**held, **found.skipped}
     found.held[path] = held
     found.reasons[path] = why
@@ -987,8 +1012,15 @@ def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: froze
         found.outside.append(path)
         return
     found.unattributed.append(path)
-    if unmapped := _unmapped_trigger(path, tree.graph, tree.tier_dirs):
+    if unmapped := _left_over(tree, path):
         found.give_up(tree, path, unmapped)
+
+
+def _left_over(tree: _Tree, path: str) -> str | None:
+    """Why a changed file no test reaches still cannot be left out, or None where it can."""
+    if _is_unread(tree, path):
+        return "is a document, read by name only under [test] mentioned or a coupling"
+    return _unmapped_trigger(path, tree.graph, tree.tier_dirs)
 
 
 class Selector:

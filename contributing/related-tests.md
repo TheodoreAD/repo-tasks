@@ -90,6 +90,11 @@ adds tests, and the answer without it was a silent miss.]
 - **A data file is tied to the tests with its id inside their file name** (`doors.ink` to
   `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`,
   `.txt`), whose name is an ordinary word.
+- **A document is read by name only where the repo says so.** A changed `.md`, `.rst` or `.txt`
+  outside `tests/` picks no test for being named or mentioned: a docstring citing a doc is not a
+  test of it, and an ordinary word is a document's id (up to 13 files a diff in the game repo). A
+  coupling says which tests a document feeds, or `[test] mentioned` lists path globs read as before;
+  even then a heavy test is held back, since a mention never makes it the change's own area.
 - **With `[test] hub` declared, `merge` follows no chain of three imports through a hub**, a module
   more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
   alone. Each such test is listed as left to the full gate. Without the key nothing changes.

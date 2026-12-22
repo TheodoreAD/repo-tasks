@@ -333,7 +333,19 @@ def _coupling(value: object) -> Coupling:
 
 
 _TEST_KEYS = frozenset(
-    {"heavy", "scope", "tiers", "couplings", "smoke", "full-run-only", "hub", "depth", "wide-cause", "slowest"}
+    {
+        "heavy",
+        "scope",
+        "tiers",
+        "couplings",
+        "smoke",
+        "full-run-only",
+        "hub",
+        "depth",
+        "wide-cause",
+        "slowest",
+        "mentioned",
+    }
 )
 
 
@@ -362,6 +374,7 @@ def selection_rules(root: Path = _CWD) -> Rules:
         hub=_count(test.get("hub", 0), "[test] hub"),
         depth={tier: _count(hops, "[test.depth]") for tier, hops in cast(dict[str, object], depth).items()},
         wide_cause=_count(test.get("wide-cause", 0), "[test] wide-cause"),
+        mentioned=_strings(test.get("mentioned", []), "[test] mentioned"),
         unknown=tuple(sorted(set(test) - _TEST_KEYS)),
     )
 
