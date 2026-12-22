@@ -97,19 +97,20 @@ Commit and keep local, **do not push**: the driver's correction, 2026-12-22, "Th
 was told that nothing is pushed meanwhile." On `worktree-test-loop-tools` only, not merged into
 local `main`, where another session's push would carry it.
 
-Built, for the driver to compare before the rest: lazy `__init__.py` imports skipped, a fixture
-bringing only what it names, data-file names inside test file names and ids in any case. All `merge`
-and `branch` only.
+All of piece 7 is built. The first three (lazy `__init__.py` imports skipped, a fixture bringing
+only what it names, data-file names inside test file names and ids in any case) the driver compared
+at `71a7094` and found nothing missed at either scope. Then, in order: documents read by name only
+under `[test] mentioned` or a coupling (`4d89837`); heavy entries with seconds and a reason, longest
+first (`6ddbc23`); a list of paths per coupling (`fb8ff30`); `testing.read_changes` and
+`text_before` (`d31be70`); the import report's columns and `--timing` (`0d5e0b1`); the holders in
+the waiting line (`4bc38a7`); `py.typed` for the plugin, the only one missing (`f125b7d`); the two
+results in `contributing/related-tests.md`.
 
 - [DECISION: no setting for the `__init__` rule; the narrowed scopes are the opt-in.]
-- [DECISION: the name and any-case rules leave documents (`.md`, `.rst`, `.txt`) out, ahead of the
-  document-mention item.]
-
-Still to build, after the driver's comparison: document mentions limited to chosen paths and not own
-area; heavy entries with seconds and a reason; a list of changed paths per coupling; a public call
-for changed files and earlier text; the import report's columns and `--timing`; `py.typed`; holders
-named in the waiting line; two results for `contributing/` (the dropped package rule, moving
-capacity and checkouts together).
+- [DECISION: the name, any-case and unread rules call `.md`, `.rst` and `.txt` documents, except
+  under `tests/`, where such a file is a test's data.]
+- [DECISION: the report's thresholds are the contract's, 250 and 20, not settings.]
+- Not verified: the driver's diffs after `71a7094`; the time longest-first saves under xdist.
 
 ## Left
 
