@@ -217,8 +217,18 @@ and then starts a release from the result.
 **Why.** A squash makes the branch's commits unrelated to the trunk's, so `main` does not contain
 them and the next release meets a merge base from the beginning of history.
 
-**Best:** allow merge commits on `main` ([the ruleset](#protecting-the-branches)) and merge the PR
-again. **If it is already merged and cannot be undone**, carry on knowingly:
+**Best:** allow merge commits on `main` ([the ruleset](#protecting-the-branches)), then undo and
+redo the merge. GitHub cannot merge the same pull request twice, so it takes a new one from the same
+branch:
+
+```shell
+# on main, through a pull request if it is protected: revert the commit the squash put there
+git checkout release/<ver>
+inv gitflow.release-finish              # opens the new pull request; merge it with a MERGE COMMIT
+inv gitflow.release-finalize
+```
+
+**If it is already merged and cannot be undone**, carry on knowingly:
 
 ```shell
 inv gitflow.release-finalize --allow-squash
@@ -239,13 +249,17 @@ merge is in progress, and the release/hotfix branch is **kept**. Only the way ba
 open.
 
 ```shell
-git checkout -b sync/v<tag> origin/develop
-git merge v<tag>                        # resolve each file; for a version line keep the later one
+git checkout -b sync/v<tag> origin/develop   # or origin/release/<ver> when a hotfix goes into a release
+git merge v<tag>                        # resolve each file; for a version line keep either one
 git add <files> && git commit --no-edit
-inv semver.verify
-git push -u origin sync/v<tag>          # PR into develop (or the open release), MERGE COMMIT
-git branch -D release/<ver> ; git push origin --delete release/<ver>
+git checkout release/<ver>
+inv gitflow.release-finalize            # takes the branch from here: version, push, PR, clean-up
 ```
+
+The re-run recognises `sync/v<tag>` because it contains the tag, here or on origin, so it never cuts
+it again and never discards the resolution. It puts the version file on the right line and opens the
+pull request with the same description as any other sync, in which pr-scribe shows how the conflict
+was resolved.
 
 ### `main` was merged into `develop` by hand
 
@@ -271,9 +285,12 @@ instead of by a release that collides with a tag.
 
 ### A branch was abandoned, or a finalize ran too early
 
-- **Abandoned release or hotfix:** nothing reached `develop` or `main`.
-  `git branch -D release/<ver>`, `git push origin --delete release/<ver>`, close the PR. The number
-  was never tagged, so the next start computes it again.
+- **Abandoned release or hotfix:** nothing reached `develop` or `main`, and the next start refuses
+  with _"already exists"_ and both ways on: check the branch out and carry on, or close its pull
+  request, delete it on origin and `git branch -D` it. It deletes nothing itself, since the branch
+  may hold fixes nobody else has. The number was never tagged, so the next start computes it again.
+  Candidate tags stay, because what they published cannot be taken back, and the new cycle's first
+  candidate is the number after the last of them.
 - **`finalize` before the PR merged:** refused by the PR state check, before anything is fetched.
 - **A tag on the wrong commit:** `git tag -d <tag>` · `git push origin :refs/tags/<tag>` · re-tag ·
   push. Clones that fetched it keep the old one. If a tag-triggered publish already ran, the version
