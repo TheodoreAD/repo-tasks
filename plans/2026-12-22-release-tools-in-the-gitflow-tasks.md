@@ -47,6 +47,11 @@ Contract points this repository provides, beyond the pieces below:
 
 - [DECISION: a variable that names a missing file switches the skill off instead of falling through
   to an installed copy, and the skipped line says so.]
+- [DECISION: without `--title`, a pull request opened from a pr-scribe description takes the title
+  that description holds, so the host and the file agree.]
+- [DECISION: `release-candidate --open-pr --body-file F` checks F before it cuts the candidate and
+  seals it again after, because a failure once the tag exists could not be re-run without cutting
+  another.]
 - [DECISION: finalize prints `merge N --wait 600`, not a bare `merge N`: right after opening, the
   checks are pending and pr-scribe's merge refuses without a wait.]
 - [DECISION: without release-herald the last step printed is `inv release.create` with `--draft`,
