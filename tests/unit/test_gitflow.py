@@ -701,12 +701,28 @@ def test_a_finalize_that_fails_after_the_tag_returns_to_its_branch_and_says_to_r
         raise RuntimeError("gh: network is down")
 
     monkeypatch.setattr(gitflow, "merge_into", fails)
+    # the branch the task starts on, then the sync branch the failure left the checkout on
+    asked = iter(["release/0.2.0", "sync/v0.2.0"])
+    monkeypatch.setattr(gitflow, "current_branch", lambda _c: next(asked))
     with pytest.raises(RuntimeError, match="network is down"):
         gitflow.release_finalize.body(c)
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert call_strings[-1] == "git checkout release/0.2.0"  # where the re-run has to start
     assert "git branch -D release/0.2.0" not in call_strings  # the finished branch is kept for the retry
     assert "re-run this" in capsys.readouterr().out
+
+
+def test_a_failure_that_left_the_checkout_elsewhere_does_not_move_it_again(monkeypatch):
+    """A conflict puts the checkout back and says so; moving it to the release branch would contradict that."""
+    c = _finalize_context("release/0.2.0", "v0.2.0")
+
+    def conflicts(c, *args):
+        raise ValueError("merging v0.2.0 into develop conflicts in more than a version line")
+
+    monkeypatch.setattr(gitflow, "merge_into", conflicts)
+    with pytest.raises(ValueError, match="conflicts"):
+        gitflow.release_finalize.body(c)
+    assert "git checkout release/0.2.0" not in [call[0][0] for call in c.run.call_args_list]
 
 
 def test_finalize_raises_when_not_on_expected_branch_kind():

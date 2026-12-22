@@ -509,7 +509,10 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     try:
         url = _open_sync(c, tag, trunk, target, group)
     except Exception:
-        c.run(f"git checkout {branch}", echo=True, warn=True)
+        # Only a failure that stranded the checkout on the sync branch needs moving: a conflict has already put
+        # it back where it was, and says so, and a second move would contradict that message.
+        if current_branch(c) == f"sync/{tag}":
+            c.run(f"git checkout {branch}", echo=True, warn=True)
         print(
             f"[gitflow] {tag} is published but its sync into {target} is not open. Fix the cause above and re-run this"
         )
