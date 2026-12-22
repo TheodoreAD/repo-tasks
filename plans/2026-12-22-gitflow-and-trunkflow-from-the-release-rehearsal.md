@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-22
 source_repo: personal/power-user-linux-setup
 source_session: d08021eb-9bff-4355-9e88-ca29b37a2357.jsonl
@@ -254,11 +254,15 @@ Each of these was a prediction that the lab confirmed or corrected, and each is 
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: Should a squash-merged release be refused outright, or allowed with a flag,
-  for the private repository whose settings allow squash only? Leaning: refuse by default, an
-  explicit `--allow-squash` for those who accept the consequences.]
-- [NEEDS CLARIFICATION: Does a trunk repository ever need a release candidate, or is that always the
-  reason to choose gitflow?]
+- [DECISION: Refused by default, and an explicit --allow-squash for whoever accepts the
+  consequences: item 2 of the approved list (the owner, 2026-12-22, items 1 to 8 approved). Built in
+  release_finalize and hotfix_finalize. (decided 2026-12-22)]
+  - The question as it stood: Should a squash-merged release be refused outright, or allowed with a
+    flag, for the private repository whose settings allow squash only? Leaning: refuse by default,
+    an explicit `--allow-squash` for those who accept the consequences.
+- Whether a trunk repository ever needs a release candidate moved to its own plan,
+  `plans/2026-12-22-trunk-release-candidates.md`, when this one was retired; it gates nothing that
+  shipped.
 
 ## What the protected-trunk trial found (M8)
 
@@ -273,3 +277,22 @@ the `gh` token has no `delete_repo` scope).
    kept it.
 3. `semver.verify` passes on a trunk with no `develop`, before and after.
 4. Not driven: a support line on GitHub (the lab covers it in both models), and a rebase merge.
+
+## Migrated to
+
+- **The release strategies, the lab's table and the rejected `sync-ours` and `sync-release`:**
+  `contributing/release-flow.md`, "What the strategy lab measured, and the two syncs it rejected",
+  and the decision above it (merge commits for releases, hotfixes and syncs; features squash).
+- **Every operation as commands, the failure recoveries and the ruleset and protection recipe:**
+  `contributing/git-operations.md`.
+- **The version rules by branch kind, the table of what a version file may hold, and why a trunk has
+  no committed development version:** `contributing/versioning.md`.
+- **What the real GitHub twin and the protected-trunk trial found:** `contributing/release-flow.md`,
+  "What has and hasn't been exercised for real" and "The protected trunk, on GitHub".
+- **The lab itself:** `tests/integration/test_gitflow_lab.py`, described in
+  `contributing/test-tiers.md`.
+- **The trunk release-candidate question:** `plans/2026-12-22-trunk-release-candidates.md`.
+
+Not migrated, on purpose: the milestone list (the commits carry it), the lab's per-cell predictions
+(each is a test), and the twin's cascade after a failed run (the recovery is in
+`git-operations.md`).
