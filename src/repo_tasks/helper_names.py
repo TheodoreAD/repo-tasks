@@ -1,0 +1,250 @@
+"""Which of a test helper's users a change to it can reach, by name; and the names a test file takes
+from modules and asks fixtures by. Read by `related.py`, with `ast` alone.
+
+A helper such as `tests/unit/builders.py` is imported by most of its tier, and most changes to it add
+one builder. A test is affected only through a name it takes, so the selection follows names: the
+top-level definitions that differ from the merge base, everything in the helper that refers to one,
+and then the files that say one of those names. **Sound only for a helper under `tests/`**, where a
+test has to name what it takes: a production module is reached through objects nobody names. Whenever
+a use cannot be read (the module passed around, another helper passing a name on, a top-level
+statement that defines nothing) the answer is None, which means every user."""
+
+import ast
+from collections.abc import Iterable, Mapping
+from pathlib import PurePosixPath
+
+_CONFTEST = "conftest.py"
+
+
+def absolute_import(node: ast.ImportFrom, package: str) -> str | None:
+    """The module a `from ... import` names, relative imports resolved against `package`. None when
+    a relative import climbs out of the top of the tree, which is not an import of anything here."""
+    if not node.level:
+        return node.module or ""
+    parts = package.split(".") if package else []
+    if node.level - 1 > len(parts):
+        return None
+    parts = parts[: len(parts) - (node.level - 1)]
+    if node.module:
+        parts.extend(node.module.split("."))
+    return ".".join(parts)
+
+
+def _parsed(source: str) -> ast.Module | None:
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _decorator_call(node: ast.expr, name: str) -> ast.Call | None:
+    """The expression as a call of something named `name`, else None."""
+    if isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] == name:
+        return node
+    return None
+
+
+def fixture_names(source: str) -> frozenset[str]:
+    """The fixtures a module defines, by the name a test asks for them."""
+    tree = _parsed(source)
+    found: set[str] = set()
+    for node in ast.walk(tree) if tree else ():
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            call = _decorator_call(decorator, "fixture")
+            if call is None and ast.unparse(decorator).rpartition(".")[2] != "fixture":
+                continue
+            renamed = next((kw.value for kw in call.keywords if kw.arg == "name"), None) if call else None
+            found.add(str(renamed.value) if isinstance(renamed, ast.Constant) else node.name)
+    return frozenset(found)
+
+
+def _arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    given = node.args
+    return [arg.arg for arg in [*given.posonlyargs, *given.args, *given.kwonlyargs]]
+
+
+def requested(source: str) -> frozenset[str]:
+    """Every name a test module may ask a fixture by: the arguments of its functions, its local
+    fixtures' included, and the strings given to `usefixtures`."""
+    tree = _parsed(source)
+    found: set[str] = set()
+    for node in ast.walk(tree) if tree else ():
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            found.update(_arguments(node))
+        elif isinstance(node, ast.expr) and (call := _decorator_call(node, "usefixtures")):
+            found.update(str(arg.value) for arg in call.args if isinstance(arg, ast.Constant))
+    return frozenset(found)
+
+
+def _assigned(node: ast.stmt) -> list[str] | None:
+    """The names a top-level statement defines, or None when it is not one that defines names."""
+    match node:
+        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
+            return [node.name]
+        case ast.Assign(targets=targets) if all(isinstance(target, ast.Name) for target in targets):
+            return [target.id for target in targets if isinstance(target, ast.Name)]
+        case ast.AnnAssign(target=ast.Name(id=name)):
+            return [name]
+        case _:
+            return None
+
+
+def _is_type_checking(node: ast.stmt) -> bool:
+    return isinstance(node, ast.If) and ast.unparse(node.test).endswith("TYPE_CHECKING") and not node.orelse
+
+
+def _bindings(source: str) -> dict[str, str] | None:
+    """name -> what defines it at the top level; None when a statement there defines no name (an
+    `if`, a loop, a call), since what it changes cannot be told by name."""
+    tree = _parsed(source)
+    if tree is None:
+        return None
+    found: dict[str, str] = {}
+    for position, node in enumerate(tree.body):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            module = node.module if isinstance(node, ast.ImportFrom) else None
+            for alias in node.names:
+                bound = alias.asname or alias.name.partition(".")[0]
+                found[bound] = found.get(bound, "") + f"import {module} {alias.name};"
+            continue
+        docstring = position == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        if docstring or _is_type_checking(node):
+            continue
+        names = _assigned(node)
+        if names is None:
+            return None
+        for name in names:
+            found[name] = found.get(name, "") + ast.dump(node)
+    return found
+
+
+def changed_names(before: str, after: str) -> frozenset[str] | None:
+    """The top-level names that differ between two versions of a module, and every name defined in
+    it that refers to one of those; None when that cannot be told."""
+    old, new = _bindings(before), _bindings(after)
+    tree = _parsed(after)
+    if old is None or new is None or tree is None:
+        return None
+    changed = {name for name in old.keys() | new.keys() if old.get(name) != new.get(name)}
+    refers: dict[str, set[str]] = {}
+    for node in tree.body:
+        for name in _assigned(node) or ():
+            refers.setdefault(name, set()).update(n.id for n in ast.walk(node) if isinstance(n, ast.Name))
+    while more := {name for name, said in refers.items() if name not in changed and said & changed}:
+        changed |= more
+    return frozenset(changed)
+
+
+def _imports_of(tree: ast.Module, modules: frozenset[str], package: str) -> tuple[set[str], set[str]] | None:
+    """(names imported from the module, names the module itself is bound to); None where it may
+    take any of them: a star, or `import a.b.c`."""
+    taken: set[str] = set()
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in modules:
+                    if "." in alias.name and alias.asname is None:
+                        return None
+                    aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and (base := absolute_import(node, package)) is not None:
+            if base in modules:
+                if any(alias.name == "*" for alias in node.names):
+                    return None
+                taken.update(alias.name for alias in node.names)
+            else:
+                aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if (f"{base}.{alias.name}" if base else alias.name) in modules
+                )
+    return taken, aliases
+
+
+def names_taken(source: str, modules: frozenset[str], package: str = "") -> frozenset[str] | None:
+    """The names `source` takes from the module known by any of `modules`, by `from module import x`
+    or `alias.x`; None when it may take any of them (a star, the module used as a value)."""
+    tree = _parsed(source)
+    found = _imports_of(tree, modules, package) if tree else None
+    if tree is None or found is None:
+        return None
+    taken, aliases = found
+    read: set[int] = set()  # the alias, where an attribute is taken from it
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
+            taken.add(node.attr)
+            read.add(id(node.value))
+    used_whole = any(
+        isinstance(node, ast.Name) and node.id in aliases and id(node) not in read for node in ast.walk(tree)
+    )
+    return None if used_whole else frozenset(taken)
+
+
+def _fixtures_reaching(conftest: str, changed: frozenset[str]) -> frozenset[str] | None:
+    """The fixtures of a conftest that use a changed name, themselves or through another of its
+    functions; None when the conftest uses one outside a function (every test under it)."""
+    tree = _parsed(conftest)
+    if tree is None:
+        return None
+
+    def says(node: ast.AST) -> set[str]:
+        found: set[str] = set()
+        for part in ast.walk(node):
+            if isinstance(part, ast.Name):
+                found.add(part.id)
+            elif isinstance(part, ast.Attribute):
+                found.add(part.attr)
+        return found
+
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+    for node in tree.body:
+        if isinstance(node, ast.Import | ast.ImportFrom) or node in functions.values() or _is_type_checking(node):
+            continue
+        if says(node) & changed:
+            return None
+    hit: set[str] = set()
+    while more := {
+        name
+        for name, node in functions.items()
+        if name not in hit and (says(node) & (changed | hit) or set(_arguments(node)) & hit)
+    }:
+        hit |= more
+    return frozenset(hit)
+
+
+def users(
+    modules: frozenset[str],
+    before: str,
+    after: str,
+    importers: Mapping[str, tuple[str, str]],
+    tests: Mapping[str, str],
+) -> frozenset[str] | None:
+    """The tests a change from `before` to `after` in a helper can reach: of `importers` (path ->
+    its source and package), the ones taking a changed name, and under an importing conftest the
+    tests asking for a fixture that uses one. None: it cannot be told, so every user."""
+    changed = changed_names(before, after)
+    if changed is None:
+        return None
+    found: set[str] = set()
+    for path, (source, package) in importers.items():
+        taken = names_taken(source, modules, package)
+        if PurePosixPath(path).name == _CONFTEST:
+            fixtures = None if taken is None else _fixtures_reaching(source, changed)
+            if fixtures is None:
+                return None
+            found.update(_under(path, tests, fixtures))
+        elif taken is None or taken & changed:
+            if path not in tests:
+                return None  # another helper passes it on, under names of its own
+            found.add(path)
+    return frozenset(found)
+
+
+def _under(conftest: str, tests: Mapping[str, str], fixtures: Iterable[str]) -> list[str]:
+    """The tests at or below a conftest's directory that ask for one of these fixtures."""
+    parent = PurePosixPath(conftest).parent.as_posix()
+    below = "" if parent == "." else f"{parent}/"
+    wanted = frozenset(fixtures)
+    return [test for test, source in tests.items() if test.startswith(below) and wanted & requested(source)]

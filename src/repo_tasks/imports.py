@@ -21,8 +21,9 @@ from pathlib import Path
 
 from invoke import Context, Exit, task
 
+from .helper_names import absolute_import
 from .projects import heavy_tests, selection_rules
-from .related import Selector, absolute_import, module_names, python_files, resolve_heavy
+from .related import Selector, module_names, python_files, resolve_heavy
 
 _START = "<!-- imports-report:start -->"
 _END = "<!-- imports-report:end -->"

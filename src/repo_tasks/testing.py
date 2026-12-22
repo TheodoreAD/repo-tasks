@@ -19,6 +19,7 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 import ast
 import contextlib
 import re
+import subprocess
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -251,6 +252,8 @@ class _Changes:
 
     files: tuple[str, ...] = ()
     unreadable: str | None = None
+    # The commit the change is measured from, where a file is read as it was.
+    since: str | None = None
 
 
 def _lines(output: str | None) -> list[str] | None:
@@ -272,7 +275,7 @@ def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
         names = _lines(_git(c, "diff --cached --name-only --no-renames"))
         if names is None:
             return _Changes(unreadable="git could not list the staged files")
-        return _Changes(tuple(names))
+        return _Changes(tuple(names), since="HEAD")
     ref = base or _detect_base(c)
     if ref is None:
         return _Changes(unreadable="no base branch found (origin/HEAD, main, master, an upstream)")
@@ -283,7 +286,25 @@ def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
     untracked = _lines(_git(c, "ls-files --others --exclude-standard"))
     if tracked is None or untracked is None:
         return _Changes(unreadable=f"git could not list what changed since {ref}")
-    return _Changes(tuple(sorted({*tracked, *untracked})))
+    return _Changes(tuple(sorted({*tracked, *untracked})), since=merge_base)
+
+
+def _before(changes: _Changes, scope: str) -> dict[str, str]:
+    """Each changed test helper as it was, which a narrowed scope reads to follow names. Through
+    `subprocess`, which decodes the whole file at once."""
+    if scope == "safe" or changes.since is None:
+        return {}
+    found: dict[str, str] = {}
+    for path in changes.files:
+        name = path.rpartition("/")[2]
+        if not path.startswith("tests/") or not name.endswith(".py") or name.startswith(("test_", "conftest")):
+            continue
+        shown = subprocess.run(
+            ["git", "show", f"{changes.since}:./{path}"], capture_output=True, encoding="utf-8", check=False
+        )
+        if shown.returncode == 0:
+            found[path] = shown.stdout
+    return found
 
 
 def _quote(path: str) -> str:
@@ -476,7 +497,15 @@ def related(
     selection = (
         select_everything(root, changes.unreadable, rules=rules)
         if changes.unreadable
-        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy, scope=chosen, rules=rules)
+        else select(
+            root,
+            changes.files,
+            heavy=heavy,
+            include_heavy=all_heavy,
+            scope=chosen,
+            rules=rules,
+            before=_before(changes, chosen),
+        )
     )
     commands = _related_args(selection)
     if explain:

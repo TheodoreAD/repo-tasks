@@ -906,3 +906,36 @@ def test_a_damaged_cache_only_costs_the_parsing(tmp_path, monkeypatch):
     first = select(repo, ["src/pkg/a.py"])
     next((tmp_path / "cache" / "repo-tasks" / "related").glob("*.json")).write_text("{", encoding="utf-8")
     assert select(repo, ["src/pkg/a.py"]).tests == first.tests
+
+
+@pytest.mark.parametrize("scope", ["safe", "merge"])
+def test_a_changed_helper_reaches_the_takers_of_what_changed_in_a_narrowed_scope(tmp_path, scope):
+    before = "def room():\n    return 1\n\n\ndef yard():\n    return 1\n"
+    _write(
+        tmp_path,
+        {
+            "tests/unit/builders.py": before.replace("yard():\n    return 1", "yard():\n    return 2"),
+            "tests/unit/test_room.py": "from builders import room\n",
+            "tests/unit/test_yard.py": "from builders import yard\n",
+        },
+    )
+    picked = select(tmp_path, ["tests/unit/builders.py"], scope=scope, before={"tests/unit/builders.py": before})
+    if scope == "safe":
+        assert picked.tests == ("tests/unit/test_room.py", "tests/unit/test_yard.py")
+    else:
+        assert picked.tests == ("tests/unit/test_yard.py",)
+        note = picked.reasons["tests/unit/builders.py"]["tests/unit/test_yard.py"]
+        assert note == "takes a changed name of tests/unit/builders.py"
+
+
+def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):
+    before = "def room():\n    return 1\n"
+    _write(
+        tmp_path,
+        {
+            "tests/unit/builders.py": before + "\n\ndef shed():\n    return 0\n",
+            "tests/unit/test_room.py": "from builders import room\n",
+        },
+    )
+    picked = select(tmp_path, ["tests/unit/builders.py"], scope="merge", before={"tests/unit/builders.py": before})
+    assert (picked.tests, picked.unattributed, picked.left) == ((), (), {})
