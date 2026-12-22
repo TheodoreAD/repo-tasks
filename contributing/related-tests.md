@@ -53,6 +53,17 @@ the cost being cut. The two are built from one list, `_STATIC_CHECKS`, with `uni
   `(outside the
   unit tier: not run here)`, or `(no test)` for one no rule reaches.
 
+## Fixtures, one hop
+
+A test that takes a fixture a `conftest.py` defines, by argument or `usefixtures`, depends on the
+modules that conftest imports. A change to one of them selects such tests, with the reason
+`fixture import of <file> via <conftest>`. One hop only: a fixture that builds the whole program
+would otherwise tie every test to every module. Before this, a module only the root conftest
+imported selected nothing, in every scope.
+
+[DECISION: every scope follows it, `safe` included, though it changes what `safe` picks: it only
+adds tests, and the answer without it was a silent miss.]
+
 ## The rule: unattributable means everything, never ignore
 
 A selector that selects too little is a silent pass: the gate goes green on a change whose breaking
@@ -278,14 +289,19 @@ the wrong place regardless: the question is about this machine, not this repo.]
   package asks for it, since which run that is depends on a repo's workflow.
 - **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
   +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
-  run takes longer for it: this repo's gate took 280 s for its unit tier in one such run, against 45
-  to 75 s at normal priority.
+  run takes longer for it, which is the choice: the alternative was a machine that stalls under the
+  person using it, and no test result is worth more for arriving while they cannot type. This repo's
+  gate took 280 s for its unit tier in one such run, against 45 to 75 s at normal priority.
 - **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
   granted; waiters queue first come, first served. A holder whose process is gone, one older than
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
   look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
-- **Advisory, and never a reason for a gate to fail.** A run that waits past
+- **A timeout runs anyway, unless the repo asks to stop.** `[ledger] on-timeout = "fail"` in
+  `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`, ends such a run with exit code 3. For a
+  repo where going ahead unslotted is what stalls the machine. An unreadable ledger directory still
+  runs.
+- **Advisory by default, and never a reason for a gate to fail.** A run that waits past
   `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
   read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
   source repo exited 3 on a timeout, which suits a game with an agent to tell; a family gate that
@@ -296,10 +312,10 @@ the wrong place regardless: the question is about this machine, not this repo.]
   ignores on Windows (it reads `USERPROFILE`); it sets both now, and clears `XDG_*` and the ledger's
   switches, so a test cannot reach the developer's real state directory.
 
-Where it differs from the game repo's limiter: a run past its timeout goes ahead instead of failing;
-there is no separate count of slots beside the workers; and the type checkers' own threads are not
-counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not ported either:
-`test.related` detects the base, reading the declared trunk first.
+Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
+says to stop; there is no separate count of slots beside the workers; and the type checkers' own
+threads are not counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not
+ported either: `test.related` detects the base, reading the declared trunk first.
 
 ## Measured
 
@@ -350,8 +366,8 @@ which unit tests an image feeds, and this selector, with nothing to say so, runs
 
 - **Inert globs**: a docs-only change in a repo whose tests never name the file runs everything in
   `safe`. A coupling places it.
-- **Fixtures**: no scope follows one, so a module only the root `conftest.py` imports reaches no
-  test through the fixtures that use it.
+- **Fixtures past one hop**: what a conftest's imports import in turn is not tied to the fixture's
+  users, nor is a fixture that another fixture asks for, nor an autouse one.
 - **Docker tiers**: not selected unless `[test] tiers` names their folder (see
   [`test-tiers.md`](test-tiers.md)).
 
