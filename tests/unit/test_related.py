@@ -876,3 +876,111 @@ def test_a_fixture_is_followed_one_hop_and_no_further(tmp_path):
     picked = select(tmp_path, ["src/pkg/deep.py"])
     assert picked.tests == ()
     assert picked.unattributed == ("src/pkg/deep.py",)
+
+
+# -- the cache, ids, hubs, helpers ----------------------------------------------------------------
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def test_the_graph_is_cached_outside_the_tree_and_follows_a_changed_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    _write(repo, {"src/pkg/a.py": "A = 1\n", "src/pkg/b.py": "B = 1\n", "tests/unit/test_x.py": "from pkg import a\n"})
+    assert select(repo, ["src/pkg/b.py"]).tests == ()
+    assert len(list((tmp_path / "cache" / "repo-tasks" / "related").glob("*.json"))) == 1
+    assert sorted(path.name for path in repo.iterdir()) == ["src", "tests"]
+    (repo / "tests/unit/test_x.py").write_text("from pkg import b\n", encoding="utf-8")
+    assert select(repo, ["src/pkg/b.py"]).tests == ("tests/unit/test_x.py",)
+
+
+def test_a_damaged_cache_only_costs_the_parsing(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    _write(repo, {"src/pkg/a.py": "A = 1\n", "tests/unit/test_x.py": "from pkg import a\n"})
+    first = select(repo, ["src/pkg/a.py"])
+    next((tmp_path / "cache" / "repo-tasks" / "related").glob("*.json")).write_text("{", encoding="utf-8")
+    assert select(repo, ["src/pkg/a.py"]).tests == first.tests
+
+
+@pytest.mark.parametrize("scope", ["merge", "safe"])
+def test_an_id_in_quotes_is_a_mention_in_a_narrowed_scope_and_the_bare_word_never_is(tmp_path, scope):
+    _write(
+        tmp_path,
+        {
+            "data/towns/harrow.yaml": "x: 1\n",
+            "tests/unit/test_quoted.py": 'NAME = "harrow"\n',
+            "tests/unit/test_folder.py": "# towns/harrow\n",
+            "tests/unit/test_word.py": "# a harrow is a farm tool\n",
+        },
+    )
+    picked = select(tmp_path, ["data/towns/harrow.yaml"], scope=scope)
+    if scope == "safe":
+        assert picked.everything
+    else:
+        assert picked.tests == ("tests/unit/test_folder.py", "tests/unit/test_quoted.py")
+
+
+_HUB_TREE = {
+    "src/pkg/leaf.py": "L = 1\n",
+    "src/pkg/hub.py": "from pkg import leaf\n",
+    "src/pkg/mid.py": "from pkg import hub\n",
+    "src/pkg/one.py": "from pkg import hub\n",
+    "src/pkg/two.py": "from pkg import hub\n",
+    "tests/unit/test_chain.py": "from pkg import mid\n",
+    "tests/unit/test_near.py": "from pkg import hub\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("changed", "rules", "expected"),
+    [
+        ("src/pkg/leaf.py", Rules(), ("tests/unit/test_chain.py", "tests/unit/test_near.py")),
+        ("src/pkg/leaf.py", Rules(hub=2), ("tests/unit/test_near.py",)),
+        ("src/pkg/hub.py", Rules(hub=2), ("tests/unit/test_near.py",)),
+    ],
+    ids=["no-hub-declared", "no-long-chain-through-it", "the-hub-itself-direct-only"],
+)
+def test_merge_follows_no_long_chain_through_a_declared_hub(tmp_path, changed, rules, expected):
+    _write(tmp_path, _HUB_TREE)
+    picked = select(tmp_path, [changed], scope="merge", rules=rules)
+    assert picked.tests == expected
+    assert select(tmp_path, [changed], rules=rules).tests == ("tests/unit/test_chain.py", "tests/unit/test_near.py")
+
+
+@pytest.mark.parametrize("scope", ["safe", "merge"])
+def test_a_changed_helper_reaches_the_takers_of_what_changed_in_a_narrowed_scope(tmp_path, scope):
+    before = "def room():\n    return 1\n\n\ndef yard():\n    return 1\n"
+    _write(
+        tmp_path,
+        {
+            "tests/unit/builders.py": before.replace("yard():\n    return 1", "yard():\n    return 2"),
+            "tests/unit/test_room.py": "from builders import room\n",
+            "tests/unit/test_yard.py": "from builders import yard\n",
+        },
+    )
+    picked = select(tmp_path, ["tests/unit/builders.py"], scope=scope, before={"tests/unit/builders.py": before})
+    if scope == "safe":
+        assert picked.tests == ("tests/unit/test_room.py", "tests/unit/test_yard.py")
+    else:
+        assert picked.tests == ("tests/unit/test_yard.py",)
+        note = picked.reasons["tests/unit/builders.py"]["tests/unit/test_yard.py"]
+        assert note == "takes a changed name of tests/unit/builders.py"
+
+
+def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):
+    before = "def room():\n    return 1\n"
+    _write(
+        tmp_path,
+        {
+            "tests/unit/builders.py": before + "\n\ndef shed():\n    return 0\n",
+            "tests/unit/test_room.py": "from builders import room\n",
+        },
+    )
+    picked = select(tmp_path, ["tests/unit/builders.py"], scope="merge", before={"tests/unit/builders.py": before})
+    assert (picked.tests, picked.unattributed, picked.left) == ((), (), {})

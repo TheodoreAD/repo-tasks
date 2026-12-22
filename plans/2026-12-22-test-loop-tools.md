@@ -23,14 +23,26 @@ no change; a narrowed run says what it left out and which later step covers it.
    with import-linter first and settle on one. Built: `inv imports.report [--write]`,
    `inv quality.imports-check` in the gate, `contributing/imports.md`.
 3. **One shared worker limit**: built (decisions below).
-4. **Faster runs**: cleared to start by the driver (contract version 2), after piece 6. Content-hash
-   cache of the import graph; an asset picks a test only where named as content; a changed test
-   helper picks the takers of what changed; `merge` follows no three-import chain through a hub;
-   workers re-asked between commands; the ten slowest listed after 50 tests or more.
-5. **Gaps**: fixtures one hop, `[ledger] on-timeout = "fail"`, the docs line on lowered priority.
-   Built.
-6. **Docs and skill**: built: `contributing/test-loop.md`, and the skill drafted in
+4. **Faster runs**: built, all six items (`contributing/related-tests.md`).
+5. **Docs and skill**: built: `contributing/test-loop.md`, and the skill drafted in
    `skills/repo-tasks/` (its pilot and global install are still open in the 2026-09-29 skill plan).
+6. **Gaps** (contract version 2): fixtures one hop, `[ledger] on-timeout = "fail"`, the docs line on
+   lowered priority. Built, merge `c99bec4`.
+
+## Decisions for pieces 6 and 4
+
+- [DECISION: fixtures are followed one hop in every scope, `safe` included; it only adds tests.]
+- [DECISION: `on-timeout` is a `[ledger]` key in `repo-tasks.toml`, overridden by
+  `REPO_TASKS_LEDGER_ON_TIMEOUT`, since it is the repo that wants to stop.]
+- [DECISION: helper names, id mentions and the hub rule apply to `merge` and `branch` only, and the
+  hub rule only where `[test] hub` is declared, so `safe` and a repo declaring nothing keep their
+  answers.]
+- [DECISION: the hub rule also follows a changed hub to its direct importers only, which the game
+  repo's selector does and the contract did not name.]
+- [DECISION: the slowest list is opt-in (`[test] slowest`), against the contract's every run,
+  because a repo declaring nothing must see no change.]
+- [DECISION: the import cache is under `~/.cache`, not in the tree.]
+- Not taken: longest-first ordering from recorded seconds. Version 2 no longer lists it.
 
 ## Decisions for piece 1
 

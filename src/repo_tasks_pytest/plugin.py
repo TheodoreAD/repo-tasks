@@ -1,4 +1,7 @@
-"""A `pytest` started by hand takes a slot in the capacity ledger, as `inv test.unit` does.
+"""The plugin every pytest run of an environment with repo-tasks loads: the capacity ledger slot,
+and the slowest tests where a repo asks (`slowest.py`).
+
+A `pytest` started by hand takes a slot in the capacity ledger, as `inv test.unit` does.
 
 Without this, the limit holds for `inv` runs alone, and a session that types `pytest -n auto` goes
 around it. Inert unless `REPO_TASKS_LEDGER` is set, and `REPO_TASKS_LEDGER=0` in front of one
@@ -9,6 +12,8 @@ import contextlib
 import os
 
 import pytest
+
+from . import slowest
 
 _holding: list[contextlib.AbstractContextManager[object]] = []
 
@@ -24,7 +29,10 @@ def _limit(config: pytest.Config, asked: int, workers: int) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: pytest.Config) -> None:
-    if not os.environ.get("REPO_TASKS_LEDGER", "").strip() or hasattr(config, "workerinput"):
+    if hasattr(config, "workerinput"):
+        return
+    slowest.register(config)
+    if not os.environ.get("REPO_TASKS_LEDGER", "").strip():
         return
     # Here and not at the top: importing the package builds its task collection.
     from repo_tasks import ledger  # noqa: PLC0415

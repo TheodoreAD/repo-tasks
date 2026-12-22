@@ -19,6 +19,7 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 import ast
 import contextlib
 import re
+import subprocess
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from pathlib import Path
 from invoke import Context, Exit, task
 
 from .configs import require_tool
-from .ledger import Grant, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
+from .ledger import Grant, ask_again, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, locked_dev_packages, selection_rules, trunk_branch
@@ -198,6 +199,16 @@ def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
         yield grant
 
 
+def _asked_again(grant: Grant | None) -> Grant | None:
+    """The grant for the next command of a run that holds a slot, with the workers that have freed
+    since it was taken."""
+    if grant is None:
+        return None
+    shared = default_ledger()
+    workers = ask_again(_wished_workers(_xdist_args()), ledger=shared)
+    return Grant(grant.path, workers) if workers else grant
+
+
 def reserve_for_gate(label: str) -> None:
     """Take the slot a whole gate runs under, sized for its test step, and keep it to the end."""
     if ledger_enabled():
@@ -251,6 +262,8 @@ class _Changes:
 
     files: tuple[str, ...] = ()
     unreadable: str | None = None
+    # The commit the change is measured from, where a file is read as it was.
+    since: str | None = None
 
 
 def _lines(output: str | None) -> list[str] | None:
@@ -272,7 +285,7 @@ def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
         names = _lines(_git(c, "diff --cached --name-only --no-renames"))
         if names is None:
             return _Changes(unreadable="git could not list the staged files")
-        return _Changes(tuple(names))
+        return _Changes(tuple(names), since="HEAD")
     ref = base or _detect_base(c)
     if ref is None:
         return _Changes(unreadable="no base branch found (origin/HEAD, main, master, an upstream)")
@@ -283,7 +296,25 @@ def _read_changes(c: Context, base: str | None, staged: bool) -> _Changes:
     untracked = _lines(_git(c, "ls-files --others --exclude-standard"))
     if tracked is None or untracked is None:
         return _Changes(unreadable=f"git could not list what changed since {ref}")
-    return _Changes(tuple(sorted({*tracked, *untracked})))
+    return _Changes(tuple(sorted({*tracked, *untracked})), since=merge_base)
+
+
+def _before(changes: _Changes, scope: str) -> dict[str, str]:
+    """Each changed test helper as it was, which a narrowed scope reads to follow names. Through
+    `subprocess`, which decodes the whole file at once."""
+    if scope == "safe" or changes.since is None:
+        return {}
+    found: dict[str, str] = {}
+    for path in changes.files:
+        name = path.rpartition("/")[2]
+        if not path.startswith("tests/") or not name.endswith(".py") or name.startswith(("test_", "conftest")):
+            continue
+        shown = subprocess.run(
+            ["git", "show", f"{changes.since}:./{path}"], capture_output=True, encoding="utf-8", check=False
+        )
+        if shown.returncode == 0:
+            found[path] = shown.stdout
+    return found
 
 
 def _quote(path: str) -> str:
@@ -360,6 +391,7 @@ def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -
     failed: list[str] = []
     exited = 0
     for args in _tier_args(rest, selection.tiers, "-rfE"):
+        grant = _asked_again(grant)
         # `hide=False` is the marker that keeps the run streaming under report mode, and the output
         # is still captured on the result, which is where the failing files are read from.
         result = c.run(f"pytest {_clamped(args, grant)}", echo=True, warn=True, hide=False)
@@ -476,7 +508,15 @@ def related(
     selection = (
         select_everything(root, changes.unreadable, rules=rules)
         if changes.unreadable
-        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy, scope=chosen, rules=rules)
+        else select(
+            root,
+            changes.files,
+            heavy=heavy,
+            include_heavy=all_heavy,
+            scope=chosen,
+            rules=rules,
+            before=_before(changes, chosen),
+        )
     )
     commands = _related_args(selection)
     if explain:
@@ -494,10 +534,12 @@ def related(
                 print(f"pytest {args}")
         return
     with _ledger_slot("test.related", _xdist_args()) as grant:
-        for args in commands:
-            _pytest(c, _clamped(args, grant))
+        current = grant
+        for index, args in enumerate(commands):
+            current = _asked_again(current) if index else current
+            _pytest(c, _clamped(args, current))
         if verify:
-            _verify(c, root, selection, grant)
+            _verify(c, root, selection, current)
 
 
 @task

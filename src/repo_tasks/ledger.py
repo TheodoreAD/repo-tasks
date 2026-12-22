@@ -381,7 +381,7 @@ class Ledger:
         offer = grant_for(want, holding, total, math.ceil(total * FIRST_SHARE) if first else 1)
         if offer is None:
             return None
-        record = {"pid": self._pid, "label": label, "since": self._clock(), "workers": offer}
+        record = {"pid": self._pid, "label": label, "since": self._clock(), "workers": offer, "first": first}
         for index in range(total):
             path = self.directory / f"slot-{index}.json"
             try:
@@ -392,6 +392,33 @@ class Ledger:
                 json.dump(record, handle)
             return Grant(path, offer)
         return None
+
+    def top_up(self, want: int | None) -> int | None:
+        """Raise this process's grant to what has freed since it took it, and return it; None when it
+        holds no slot. Only upwards, never past `want` (else the per-run cap) or the budget, and only
+        as the head of the queue: whoever is waiting is served first, unless this run is first in
+        line. Raises OSError when the directory cannot be written."""
+        mine = next((held for held in self.holders() if held.get("pid") == self._pid), None)
+        if mine is None:
+            return None
+        current = _workers(mine)
+        path = self.directory / str(mine.pop("file"))
+        ticket = self.enqueue(str(mine.get("label")), first=mine.get("first") is True)
+        try:
+            self.reap()
+            queue = self.waiting()
+            if queue and queue[0][1] != self._pid:
+                return current
+            left = self.capacity() - (sum(self.claimed()) - current)
+            offer = min(want or self.worker_cap(), left)
+            if offer <= current:
+                return current
+            partial = path.with_name(f"{path.name}.{self._pid}.tmp")
+            partial.write_text(json.dumps({**mine, "workers": offer}), encoding="utf-8")
+            partial.replace(path)
+            return offer
+        finally:
+            _remove(ticket)
 
     def release(self, grant: Grant) -> None:
         _remove(grant.path)
@@ -521,6 +548,22 @@ def held_workers(env: MutableMapping[str, str] | None = None) -> int | None:
     """The workers the run holding a slot above this one was granted, or None outside one."""
     source = os.environ if env is None else env
     return _positive(source.get(WORKERS_ENV)) if source.get(HELD_ENV) else None
+
+
+def ask_again(want: int | None, *, ledger: Ledger, env: MutableMapping[str, str] | None = None) -> int | None:
+    """Between two commands of a run under a slot: the workers the next one may start, taking what
+    has freed since. A run granted 2 while others held the rest would otherwise keep 2 long after
+    they had gone. Only the holding process asks the ledger; a child has what its parent was granted.
+    None outside a slot."""
+    source = os.environ if env is None else env
+    held = held_workers(source)
+    if held is None or source.get(HELD_ENV) != str(os.getpid()):
+        return held
+    with contextlib.suppress(OSError):
+        if offer := ledger.top_up(want):
+            source[WORKERS_ENV] = str(offer)
+            return offer
+    return held
 
 
 def lower_priority() -> None:

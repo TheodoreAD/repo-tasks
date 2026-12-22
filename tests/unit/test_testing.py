@@ -6,6 +6,7 @@ those cases need `MockContext(run=Result(exited=...))`, which is the split that 
 describes."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -949,3 +950,17 @@ def test_related_runs_each_declared_tier_in_its_own_command(related_tree):
     ]
     selection = testing.select(related_tree, ["src/pkg/alpha.py"], rules=testing.selection_rules())
     assert testing._related_args(selection) == ["tests/unit/test_alpha.py", "tests/integration/test_flow.py"]
+
+
+def test_a_narrowed_scope_reads_a_changed_helper_as_it_was(monkeypatch):
+    asked: list[list[str]] = []
+
+    def shown(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        asked.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="OLD = 1\n")
+
+    monkeypatch.setattr(testing.subprocess, "run", shown)
+    changes = testing._Changes(("tests/unit/builders.py", "tests/unit/test_a.py", "src/pkg/a.py"), since="abc123")
+    assert testing._before(changes, "safe") == {}
+    assert testing._before(changes, "merge") == {"tests/unit/builders.py": "OLD = 1\n"}
+    assert asked == [["git", "show", "abc123:./tests/unit/builders.py"]]

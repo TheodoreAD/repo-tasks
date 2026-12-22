@@ -332,7 +332,9 @@ def _coupling(value: object) -> Coupling:
     return Coupling(changed, _strings(entry.get("tests"), "[[test.couplings]] tests"), why)
 
 
-_TEST_KEYS = frozenset({"heavy", "scope", "tiers", "couplings", "smoke", "full-run-only", "hub", "depth", "wide-cause"})
+_TEST_KEYS = frozenset(
+    {"heavy", "scope", "tiers", "couplings", "smoke", "full-run-only", "hub", "depth", "wide-cause", "slowest"}
+)
 
 
 def selection_rules(root: Path = _CWD) -> Rules:

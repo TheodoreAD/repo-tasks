@@ -28,12 +28,20 @@ is unattributable, and a non-Python file in that state falls back to everything.
 """
 
 import ast
+import contextlib
+import hashlib
+import json
 import os
 import re
+import sys
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import cast
+
+from . import helper_names
+from .helper_names import absolute_import
 
 _SRC = "src"
 _TESTS = "tests"
@@ -57,7 +65,7 @@ _COUPLED = "coupling for "
 
 # How `_hops_note` words a reason that comes from the import walk, as opposed to a test that changed,
 # a name that matches or a text that mentions the file.
-_IMPORT_KINDS = ("direct import of", "transitive import of", "fixture import of")
+_IMPORT_KINDS = ("direct import of", "transitive import of", "fixture import of", "takes a changed name of")
 
 # Directories, at any depth, that hold Python that is not this project's.
 _SKIPPED_PARTS = frozenset({"__pycache__", "node_modules", ".venv", "venv"})
@@ -201,20 +209,6 @@ def module_names(path: str) -> tuple[list[str], str]:
     return [".".join(parts[start:]) for start in range(len(parts))], ".".join(package)
 
 
-def absolute_import(node: ast.ImportFrom, package: str) -> str | None:
-    """The module a `from ... import` names, relative imports resolved against `package`. None when
-    a relative import climbs out of the top of the tree, which is not an import of anything here."""
-    if not node.level:
-        return node.module or ""
-    parts = package.split(".") if package else []
-    if node.level - 1 > len(parts):
-        return None
-    parts = parts[: len(parts) - (node.level - 1)]
-    if node.module:
-        parts.extend(node.module.split("."))
-    return ".".join(parts)
-
-
 def _imported(tree: ast.AST, package: str) -> set[str]:
     """Every dotted name a module imports, wherever in it — inside a function or under
     `TYPE_CHECKING` counts too, since either can run. `from a import b` yields both `a` and `a.b`,
@@ -239,6 +233,73 @@ def _prefixes(dotted: str) -> Iterable[str]:
     return (".".join(parts[: end + 1]) for end in range(len(parts)))
 
 
+def _cache_file(root: Path) -> Path:
+    """Where this checkout's parsed imports are kept: `$XDG_CACHE_HOME` or `~/.cache`, one file per
+    checkout, never inside the tree."""
+    base = os.environ.get("XDG_CACHE_HOME")
+    where = Path(base) if base else Path.home() / ".cache"
+    name = hashlib.sha1(str(root.resolve()).encode(), usedforsecurity=False).hexdigest()
+    return where / "repo-tasks" / "related" / f"{name}.json"
+
+
+def _cache_version() -> str:
+    """Changes with this module or the interpreter's grammar, which empties the cache, so what is
+    extracted can change freely."""
+    digest = hashlib.sha1(Path(__file__).read_bytes(), usedforsecurity=False).hexdigest()
+    return f"{sys.version_info.major}.{sys.version_info.minor}-{digest}"
+
+
+def _read_cache(path: Path, version: str) -> dict[str, list[object]]:
+    try:
+        data = cast(dict[str, object], json.loads(path.read_text(encoding="utf-8")))
+        return cast(dict[str, list[object]], data["files"]) if data["version"] == version else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _write_cache(path: Path, version: str, files: Mapping[str, list[object]]) -> None:
+    """Whole or not at all: written beside it, then renamed over it, so two runs at once leave one of
+    their two versions and never a mix. A lost write only costs the next run its parsing."""
+    partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(json.dumps({"version": version, "files": files}), encoding="utf-8")
+        partial.replace(path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+
+
+def _all_imports(root: Path, packages: Mapping[str, str]) -> dict[str, list[str] | None]:
+    """path -> the dotted names it imports, None where it does not parse; from the cache where the
+    content is the cached one's."""
+    cache = _cache_file(root)
+    version = _cache_version()
+    old = _read_cache(cache, version)
+    new: dict[str, list[object]] = {}
+    found: dict[str, list[str] | None] = {}
+    for path, package in packages.items():
+        try:
+            content = (root / path).read_bytes()
+        except OSError:
+            found[path] = None
+            continue
+        digest = hashlib.sha1(content, usedforsecurity=False).hexdigest()
+        entry = old.get(path)
+        if entry and entry[0] == digest:
+            names = cast("list[str] | None", entry[1])
+        else:
+            try:
+                names = sorted(_imported(ast.parse(content.decode("utf-8")), package))
+            except (SyntaxError, UnicodeDecodeError, ValueError):
+                names = None
+        found[path] = names
+        new[path] = [digest, names]
+    if new != old:
+        _write_cache(cache, version, new)
+    return found
+
+
 def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
     """`gone` is deleted Python files to keep as nodes, so whatever still imports one is found: that
     is the import which now fails."""
@@ -252,16 +313,15 @@ def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
             index.setdefault(name, set()).add(path)
     importers: dict[str, set[str]] = {path: set() for path in files}
     broken: list[str] = []
-    for path in (path for path in files if path not in gone):
-        try:
-            tree = ast.parse((root / path).read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
+    parsed = _all_imports(root, {path: package_of[path] for path in files if path not in gone})
+    for path, imported in parsed.items():
+        if imported is None:
             # Only a hole in the graph of src/ and tests/ is a reason to run everything: Python
             # elsewhere (a template with placeholders in it, say) can be unparseable on purpose.
             if path.startswith((f"{_SRC}/", f"{_TESTS}/")):
                 broken.append(path)
             continue
-        for dotted in _imported(tree, package_of[path]):
+        for dotted in imported:
             for prefix in _prefixes(dotted):
                 for target in index.get(prefix, ()):
                     if target != path:
@@ -283,46 +343,11 @@ def _reached_from(graph: _Graph, start: str) -> dict[str, tuple[int, str]]:
     return seen
 
 
-def _parsed(path: Path) -> ast.Module | None:
+def _read(path: Path) -> str:
     try:
-        return ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
-        return None
-
-
-def _decorator_call(node: ast.expr, name: str) -> ast.Call | None:
-    """The decorator or expression as a call of something named `name`, else None."""
-    if isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] == name:
-        return node
-    return None
-
-
-def _fixture_names(tree: ast.Module) -> set[str]:
-    """The fixtures a module defines, by the name a test asks for them."""
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        for decorator in node.decorator_list:
-            call = _decorator_call(decorator, "fixture")
-            if call is None and ast.unparse(decorator).rpartition(".")[2] != "fixture":
-                continue
-            renamed = next((kw.value for kw in call.keywords if kw.arg == "name"), None) if call else None
-            found.add(str(renamed.value) if isinstance(renamed, ast.Constant) else node.name)
-    return found
-
-
-def _requested(tree: ast.Module) -> set[str]:
-    """Every name a test module may ask a fixture by: the arguments of its functions, its local
-    fixtures' included, and the strings given to `usefixtures`."""
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            given = node.args
-            found.update(arg.arg for arg in [*given.posonlyargs, *given.args, *given.kwonlyargs])
-        elif isinstance(node, ast.expr) and (call := _decorator_call(node, "usefixtures")):
-            found.update(str(arg.value) for arg in call.args if isinstance(arg, ast.Constant))
-    return found
+        return path.read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return ""
 
 
 class _Fixtures:
@@ -333,19 +358,17 @@ class _Fixtures:
     def __init__(self, root: Path, tier: Sequence[str]) -> None:
         self._root = root
         self._tier = tier
-        self._requests: dict[str, set[str]] = {}
+        self._requests: dict[str, frozenset[str]] = {}
         self._users: dict[str, list[str]] = {}
 
-    def _asks(self, test: str) -> set[str]:
+    def _asks(self, test: str) -> frozenset[str]:
         if test not in self._requests:
-            tree = _parsed(self._root / test)
-            self._requests[test] = _requested(tree) if tree else set()
+            self._requests[test] = helper_names.requested(_read(self._root / test))
         return self._requests[test]
 
     def users(self, conftest: str) -> list[str]:
         if conftest not in self._users:
-            tree = _parsed(self._root / conftest)
-            names = _fixture_names(tree) if tree else set[str]()
+            names = helper_names.fixture_names(_read(self._root / conftest))
             parent = PurePosixPath(conftest).parent.as_posix()
             below = "" if parent == "." else f"{parent}/"
             self._users[conftest] = [
@@ -505,6 +528,26 @@ def _is_import_reason(reason: str) -> bool:
     return reason.startswith(_IMPORT_KINDS)
 
 
+# Stems too common to be an id: every repo has a README, and most data folders an index.
+_PLAIN_STEMS = frozenset({"readme", "index", "default", "config", "__init__"})
+_SHORTEST_ID = 4
+
+
+def _id_mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
+    """The tests that name a data file as content without its extension: the id in quotes, or
+    `folder/id`. Never the bare word, which prose and identifiers are full of."""
+    path = PurePosixPath(changed)
+    stem = path.stem
+    if path.suffix == ".py" or len(stem) < _SHORTEST_ID or stem.lower() in _PLAIN_STEMS:
+        return {}
+    word = re.escape(stem)
+    patterns = [rf"""(["']){word}\1"""]
+    if path.parent.name:
+        patterns.append(rf"(?<![\w-]){re.escape(path.parent.name)}/{word}(?![\w.-])")
+    named = re.compile("|".join(patterns))
+    return {test: f"text mention of {stem}, the id of {changed}" for test, text in texts.items() if named.search(text)}
+
+
 def _mentions(texts: dict[str, str], changed: str) -> dict[str, str]:
     """The tests whose text names `changed`, by path or by file name — a test that reads
     `dprint.json` or `README.md` is the test for it. Substring on purpose: a file name that turns up
@@ -550,6 +593,39 @@ def _hops_note(start: str, importer: str, reached: dict[str, tuple[int, str]]) -
     return f"transitive import of {start} via {' -> '.join(via)} ({hops} hops)"
 
 
+class _Hubs:
+    """The merge scope's rule for a much-imported module, where `[test] hub` is declared. A hub is a
+    module more than `hub` files outside `tests/` import. A change **to** one is followed to its
+    direct importers alone, and no chain of three imports is followed **through** one: a hub two
+    imports from a test is reached, and what it imports is not."""
+
+    def __init__(self, graph: _Graph, limit: int) -> None:
+        self.found = frozenset(
+            path
+            for path, importers in graph.importers.items()
+            if limit and sum(1 for importer in importers if not importer.startswith(f"{_TESTS}/")) > limit
+        )
+        self._imports: dict[str, list[str]] = {}
+        for target, importers in graph.importers.items():
+            for importer in importers:
+                self._imports.setdefault(importer, []).append(target)
+        self._reach: dict[str, set[str]] = {}
+
+    def reach(self, test: str) -> set[str]:
+        """What `test` reaches by imports without going through a hub two or more imports away."""
+        if test not in self._reach:
+            seen = {test}
+            frontier = [test]
+            hop = 0
+            while frontier:
+                hop += 1
+                expand = (name for name in frontier if hop <= 2 or name not in self.found)
+                frontier = [target for name in expand for target in self._imports.get(name, ()) if target not in seen]
+                seen.update(frontier)
+            self._reach[test] = seen
+        return self._reach[test]
+
+
 @dataclass(frozen=True)
 class _Tree:
     """What `select` knows about the checkout, read once."""
@@ -559,10 +635,13 @@ class _Tree:
     tier_dirs: tuple[str, ...]
     unit_dir: str
     texts: dict[str, str]
+    root: Path
     depth: int | None
     scope: str
     rules: Rules
     fixtures: _Fixtures
+    hubs: _Hubs | None = None
+    before: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def narrowed(self) -> bool:
@@ -641,6 +720,7 @@ class _Picks:
     cut: dict[str, str] = field(default_factory=dict)
     own: set[str] = field(default_factory=set)
     hub: int = 0
+    by_name: bool = False  # a helper read by name: an empty answer is an answer
 
 
 def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | None:
@@ -651,6 +731,17 @@ def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | N
     if bound is None or hops <= bound:
         return None
     return f"left to the merge: {note}" if tree.branch else f"beyond depth {bound}: {note}"
+
+
+def _beyond_a_hub(tree: _Tree, path: str, test: str, hops: int, note: str) -> str | None:
+    """Why the merge's hub rule leaves this importer for the full gate, or None."""
+    if tree.hubs is None or hops == 1:
+        return None
+    if path in tree.hubs.found:
+        return f"left to the full gate, {path} is a hub and only its direct importers are followed: {note}"
+    if path not in tree.hubs.reach(test):
+        return f"left to the full gate, three imports or more through a hub: {note}"
+    return None
 
 
 def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
@@ -668,7 +759,7 @@ def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
         if importer not in tree.tier:
             continue
         note = _hops_note(path, importer, reached)
-        if left := _left_out(tree, importer, hops, note, picks.hub):
+        if left := _left_out(tree, importer, hops, note, picks.hub) or _beyond_a_hub(tree, path, importer, hops, note):
             picks.cut.setdefault(importer, left)
         else:
             picks.why.setdefault(importer, note)
@@ -692,6 +783,54 @@ def _follow_name(tree: _Tree, path: str, picks: _Picks) -> None:
             picks.own.add(test)
 
 
+def _helper_users(tree: _Tree, path: str) -> frozenset[str] | None:
+    """The tests a changed test helper reaches by the names they take (`helper_names.py`); None for
+    anything else, or where names cannot tell, which leaves it to the imports."""
+    name = PurePosixPath(path).name
+    before = tree.before.get(path)
+    if before is None or not path.startswith(f"{_TESTS}/") or name in (_CONFTEST, "__init__.py"):
+        return None
+    if _is_test_file(path):
+        return None
+    importers = {
+        importer: (_read(tree.root / importer), module_names(importer)[1])
+        for importer in sorted(tree.graph.importers.get(path, ()))
+    }
+    modules = frozenset(module_names(path)[0])
+    found = helper_names.users(modules, before, _read(tree.root / path), importers, tree.texts)
+    if found is None:
+        return None
+    # A test that imports one of those tests runs what it defines.
+    also = {test for user in found for test in tree.graph.importers.get(user, ()) if test in tree.texts}
+    return found | also
+
+
+def _follow_helper(tree: _Tree, path: str, users: frozenset[str], picks: _Picks) -> None:
+    if tree.branch and tree.rules.hub:
+        direct = sum(1 for test in users if _inside(test, (tree.unit_dir,)))
+        picks.hub = direct if direct > tree.rules.hub else 0
+    for test in sorted(users):
+        note = f"takes a changed name of {path}"
+        if left := _left_out(tree, test, 1, note, picks.hub):
+            picks.cut.setdefault(test, left)
+        else:
+            picks.why.setdefault(test, note)
+    picks.by_name = True
+
+
+def _follow_mentions(tree: _Tree, path: str, picks: _Picks) -> None:
+    mentions = _mentions(tree.texts, path)
+    # A narrowed scope also reads a data file's id. Not `safe`, where it would turn "every test" into
+    # a selection.
+    if tree.narrowed:
+        mentions = {**_id_mentions(tree.texts, path), **mentions}
+    for test, note in mentions.items():
+        if tree.branch:
+            picks.cut.setdefault(test, f"left to the merge: {note}")
+        else:
+            picks.why[test] = note
+
+
 def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
     """The tests the import closure, the name, a mention and the couplings select for one changed
     file. `follow` is false for a file whose importers wait for the full gate."""
@@ -700,15 +839,14 @@ def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
         picks.why[path] = "test changed"
         picks.own.add(path)
     known = path in tree.graph.paths
-    if known and follow:
+    users = _helper_users(tree, path) if tree.narrowed and follow and exists else None
+    if users is not None:
+        _follow_helper(tree, path, users, picks)
+    elif known and follow:
         _follow_imports(tree, path, picks)
     _follow_name(tree, path, picks)
-    if not picks.why:
-        for test, note in _mentions(tree.texts, path).items():
-            if tree.branch:
-                picks.cut.setdefault(test, f"left to the merge: {note}")
-            else:
-                picks.why[test] = note
+    if not picks.why and not picks.by_name:
+        _follow_mentions(tree, path, picks)
     # Added after the rest, so declaring a coupling never takes a test out of a selection.
     for coupling in tree.rules.couplings:
         if _matching([path], [coupling.changed]):
@@ -761,7 +899,7 @@ def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: froze
     picks = _tests_for(tree, path, exists, follow=not full_only)
     # Judged before the heavy ones are set aside: a file whose only tests are heavy has tests. In a
     # narrowed scope so has one whose tests are all left for a later step.
-    attributed = bool(picks.why) or (tree.narrowed and bool(picks.cut))
+    attributed = bool(picks.why) or picks.by_name or (tree.narrowed and bool(picks.cut))
     if tree.branch:
         held = _hold_for_the_merge({test: note for test, note in picks.why.items() if test in held_back})
         why = {test: note for test, note in picks.why.items() if test not in held}
@@ -800,11 +938,14 @@ class Selector:
         scope: str = "safe",
         rules: Rules = NO_RULES,
         gone: Sequence[str] = (),
+        before: Mapping[str, str] | None = None,
     ) -> None:
         self.root = root
         self.tier = tier_tests(root, rules.tiers)
+        graph = _build_graph(root, gone)
         self._tree = _Tree(
-            graph=_build_graph(root, gone),
+            root=root,
+            graph=graph,
             tier=self.tier,
             tier_dirs=_tier_dirs(root, rules.tiers),
             unit_dir=_tier_dir(root),
@@ -813,6 +954,8 @@ class Selector:
             scope=scope,
             rules=rules,
             fixtures=_Fixtures(root, self.tier),
+            hubs=_Hubs(graph, rules.hub) if scope == "merge" and rules.hub else None,
+            before=before or {},
         )
         self._held_back = frozenset[str]() if include_heavy else heavy
 
@@ -879,6 +1022,7 @@ def select(
     include_heavy: bool = False,
     scope: str = "safe",
     rules: Rules = NO_RULES,
+    before: Mapping[str, str] | None = None,
 ) -> Selection:
     """The tests the `changed` paths (posix, relative to `root`) make relevant.
 
@@ -895,6 +1039,10 @@ def select(
     (none at all for a module more than `rules.hub` unit tests import), no text mention and no heavy
     file. Couplings and smoke tests count in every scope.
 
+    In a narrowed scope, `before` (path -> the file as it was) lets a changed test helper reach only
+    the tests that take a name the change touched; a data file's id counts as a mention; and with
+    `rules.hub` declared, `merge` follows no chain of three imports through a hub.
+
     `depth` bounds how many import hops count. None, the default, is no bound; a bounded run
     reports the tests it left out in `Selection.indirect` instead of dropping them.
 
@@ -906,7 +1054,14 @@ def select(
     never ignored."""
     gone = [path for path in changed if path.endswith(".py") and not (root / path).is_file()] if scope != "safe" else []
     selector = Selector(
-        root, depth=depth, heavy=heavy, include_heavy=include_heavy, scope=scope, rules=rules, gone=gone
+        root,
+        depth=depth,
+        heavy=heavy,
+        include_heavy=include_heavy,
+        scope=scope,
+        rules=rules,
+        gone=gone,
+        before=before,
     )
     return selector.select(changed)
 
@@ -1003,7 +1158,8 @@ def summary_line(selection: Selection) -> str:
     if selection.unattributed:
         line += f"; {len(selection.unattributed)} unattributed (inv test.related --explain)"
     if selection.indirect:
-        beyond = "left to the merge" if selection.scope == "branch" else "beyond the depth bound"
+        narrowed = {"branch": "left to the merge", "merge": "left out of reach"}
+        beyond = narrowed.get(selection.scope, "beyond the depth bound")
         line += f"; {len(selection.indirect)} {beyond}"
     if selection.out_of_tier:
         line += f"; {len(selection.out_of_tier)} {_outside_title(selection)}"
@@ -1018,7 +1174,8 @@ def _outside_title(selection: Selection) -> str:
 
 _MISSES = {
     "merge": (
-        "scope merge: imports only as deep as [test.depth] says, and no change runs every test; "
+        "scope merge: imports only as deep as [test.depth] says, none of three or more through a [test] hub "
+        "module, a test helper only to the tests taking a changed name, and no change runs every test; "
         "`inv quality.check` covers the rest before a push"
     ),
     "branch": (
