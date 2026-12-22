@@ -498,6 +498,9 @@ from repo_tasks.ledger import slot
 def lint_maps(c): ...
 ```
 
+**For agents**, [`skills/repo-tasks/`](skills/repo-tasks/SKILL.md) is a skill for running these
+tasks, and [`contributing/test-loop.md`](contributing/test-loop.md) says when to run how much.
+
 `--scope` picks how much `test.related` takes, and `inv quality.related --scope` passes it on.
 `safe` is the default and is everything above. `merge` is for a branch being merged and `branch` for
 the work on one: both are narrower, never run every test, and print what they leave to a later step.
