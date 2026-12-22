@@ -85,7 +85,9 @@ Left here for the driver to read; it asked for no message. As of 2026-12-22, aft
 - Differs from the contract: the slowest list is opt-in; the hub rule needs `[test] hub`; `safe`
   also gains the fixture hop.
 - Not verified: the game repo's diffs (joint check); freed workers in a live two-command run; the
-  slowest table under xdist; anything on macOS; CI for these merges.
+  slowest table under xdist; anything on macOS.
+- CI on `1c76d60`: quality, unit on Linux (3.11 to 3.14) and Windows passed; the macOS job was still
+  queued.
 - For the user: `REPO_TASKS_LEDGER=1` turns the worker limit on; this machine's `capacity` file
   reads 4, not 8. Both left as they are.
 
