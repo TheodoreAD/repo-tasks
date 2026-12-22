@@ -290,7 +290,10 @@ def test_a_build_from_a_development_version_is_of_that_base_not_the_next_patch(c
 
 
 def test_set_dev_exactly_at_a_tag_is_that_release(c, tmp_path, monkeypatch):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "probe"\nversion = "1.0.0"\n', encoding="utf-8")
+    # newline="\n": the checkout of this family is LF, and a CRLF file would be rewritten as LF, which is a change.
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "probe"\nversion = "1.0.0"\n', encoding="utf-8", newline="\n"
+    )
     _init_repo(tmp_path)
     _git(tmp_path, "tag", "v1.0.0")
     monkeypatch.chdir(tmp_path)
