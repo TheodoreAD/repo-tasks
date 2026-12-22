@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from invoke import Config, Context
 
-from repo_tasks import gitflow, semver, syncback
+from repo_tasks import gitflow, pullrequest, semver, syncback
 from repo_tasks.projects import current_branch
 from repo_tasks.version import set_version
 
@@ -69,8 +69,8 @@ class Lab:
         self.c = Context(config=Config(overrides={"run": {"in_stream": False}}))
         # `gh` is the one thing absent: a PR counts as merged when the test has merged it, and opening one
         # is pushing its branch.
-        monkeypatch.setattr(gitflow, "_require_merged_pr", lambda c, branch, base: None)
-        monkeypatch.setattr(gitflow, "_open_pr", self._open_pr)
+        monkeypatch.setattr(pullrequest, "require_merged", lambda c, branch, base: None)
+        monkeypatch.setattr(pullrequest, "open_pr", self._open_pr)
 
     @staticmethod
     def _pyproject(version: str) -> str:

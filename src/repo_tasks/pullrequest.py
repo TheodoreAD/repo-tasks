@@ -1,0 +1,84 @@
+"""The pull-request plumbing the two branching models share: open one, require that one merged, name
+what its text defaults to, remove the branch that carried it.
+
+It lived in `gitflow.py` as private helpers until `trunkflow.py` needed the same four steps for a
+protected trunk. A model importing another model's underscore names is the coupling the `-flow`
+modules are separate to avoid, so the helpers moved to a module neither owns. Nothing here knows a
+branch model: each takes the branch, base and tag it is told about.
+"""
+
+from pathlib import Path
+
+from invoke import Context
+
+from .shell import quote, text_option
+
+
+def open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
+    """Open the PR, quoting the two arguments that carry prose.
+
+    `shell.quote` rather than the `"{title}"` this used to interpolate into: every other argument
+    this module builds is a branch name or a version it computed itself, but a title and a body are
+    text, and a double-quoted shell string runs what backticks and `$(...)` enclose. A feature named
+    after a ticket is enough to reach it — `--name 'fix $(hostname)'` substituted before git ever
+    saw it. Nothing here is a privilege boundary (the caller could type the command themselves), so
+    this is about a command that does what it says rather than about defence."""
+    quoted = quote(branch)
+    c.run(f"git push -u origin {quoted}", echo=True)
+    with text_option("--body", "--body-file", body) as body_option:
+        result = c.run(f"gh pr create --base {base} --head {quoted} --title {quote(title)} {body_option}", echo=True)
+    return result.stdout.strip()
+
+
+def require_merged(c: Context, branch: str, base: str) -> None:
+    """Refuse to finalize until the PR from `branch` into `base` has actually merged. Without this
+    the finalize sequence fails open: `git merge --ff-only origin/main` succeeds trivially when
+    local and remote main are already equal, so the tag lands on the *old* tip and gets pushed —
+    a wrong-commit tag, which is the one release state that can't be cleanly undone once anything
+    (a consumer, a tag-triggered publish workflow) has seen it. The PR's state is the only signal
+    that survives every merge strategy: a squash or rebase merge leaves no ancestry between the
+    branch and main for `git merge-base` to find."""
+    result = c.run(f"gh pr view {branch} --json state --jq .state", hide=True, warn=True)
+    state = result.stdout.strip() if result.ok else "no PR found"
+    if state != "MERGED":
+        raise ValueError(
+            f"the PR from {branch} into {base} is not merged yet (gh reports: {state}) — merge it on GitHub first, "
+            "then re-run this; if it was never opened, run the matching *-finish task"
+        )
+
+
+def require_tag_absent(c: Context, tag: str) -> None:
+    """A release/hotfix about to be named after a version whose tag already exists means the base
+    branch never received that version — almost always a `sync/<tag>` PR closed without merging,
+    so develop still carries the pre-release version and the arithmetic lands on a number main
+    already shipped. Catching it here, before any branch is cut, beats the alternative: nothing
+    else notices until `git tag` fails inside *_finalize, after the PR has already been reviewed
+    and merged."""
+    existing = c.run(f"git tag --list {tag}", hide=True).stdout.strip()
+    if existing:
+        raise ValueError(
+            f"tag {tag} already exists, so the version this branch would carry has already shipped — the base branch "
+            f"is behind main. Merge (or recreate) the sync/{tag} PR into it first, then re-run this"
+        )
+
+
+def pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:
+    """The title and body a pull request opens with: the caller's, or the placeholder this module
+    always wrote. The body is read from a file rather than taken as an argument because a description
+    is long, and a shell is the wrong place to carry it."""
+    body = Path(body_file).read_text(encoding="utf-8") if body_file else default_body
+    return title or default_title, body
+
+
+def delete_finished_branch(c: Context, branch: str) -> None:
+    """Remove a branch whose PR has merged, locally and on origin — what local mode's
+    `git branch -d` always did and PR mode never did.
+
+    `-D`, not `-d`: after a squash or rebase merge git sees no ancestry between the branch and the
+    trunk and would refuse `-d` on a branch that did merge. `require_merged` has already
+    established that from the PR state, which is the one signal that survives every strategy. The
+    remote half is checked first, because GitHub may already have deleted the head branch itself,
+    and a delete of a missing ref fails. The merged PR keeps its commits either way."""
+    c.run(f"git branch -D {branch}", echo=True)
+    if c.run(f"git ls-remote --heads origin {branch}", hide=True).stdout.strip():
+        c.run(f"git push origin --delete {branch}", echo=True)

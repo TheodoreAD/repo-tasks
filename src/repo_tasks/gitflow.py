@@ -26,14 +26,13 @@ reason — a reader on `master` should not have to translate.
 Every command that stops short of "the whole flow is done" — a PR was opened, a guard clause
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
-from pathlib import Path
-
 from invoke import Context, task
 
+from . import pullrequest
 from .nextsteps import next_steps
 from .projects import current_branch, develop_branch, trunk_branch
 from .requirements import GH, NETWORK, requires
-from .shell import quote, text_option
+from .shell import quote
 from .syncback import merge_into, settle_version
 from .tags import floor_part, impact_since, latest_release
 from .version import Version, bump_version, current_version, next_version, set_version
@@ -62,54 +61,6 @@ def _open_release_branch(c: Context, remote: bool = False) -> str | None:
             f"multiple release/* branches exist ({names!r}) — finish or delete the extra one before retrying"
         )
     return names[0] if names else None
-
-
-def _open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
-    """Open the PR, quoting the two arguments that carry prose.
-
-    `shell.quote` rather than the `"{title}"` this used to interpolate into: every other argument
-    this module builds is a branch name or a version it computed itself, but a title and a body are
-    text, and a double-quoted shell string runs what backticks and `$(...)` enclose. A feature named
-    after a ticket is enough to reach it — `--name 'fix $(hostname)'` substituted before git ever
-    saw it. Nothing here is a privilege boundary (the caller could type the command themselves), so
-    this is about a command that does what it says rather than about defence."""
-    quoted = quote(branch)
-    c.run(f"git push -u origin {quoted}", echo=True)
-    with text_option("--body", "--body-file", body) as body_option:
-        result = c.run(f"gh pr create --base {base} --head {quoted} --title {quote(title)} {body_option}", echo=True)
-    return result.stdout.strip()
-
-
-def _require_merged_pr(c: Context, branch: str, base: str) -> None:
-    """Refuse to finalize until the PR from `branch` into `base` has actually merged. Without this
-    the finalize sequence fails open: `git merge --ff-only origin/main` succeeds trivially when
-    local and remote main are already equal, so the tag lands on the *old* tip and gets pushed —
-    a wrong-commit tag, which is the one release state that can't be cleanly undone once anything
-    (a consumer, a tag-triggered publish workflow) has seen it. The PR's state is the only signal
-    that survives every merge strategy: a squash or rebase merge leaves no ancestry between the
-    branch and main for `git merge-base` to find."""
-    result = c.run(f"gh pr view {branch} --json state --jq .state", hide=True, warn=True)
-    state = result.stdout.strip() if result.ok else "no PR found"
-    if state != "MERGED":
-        raise ValueError(
-            f"the PR from {branch} into {base} is not merged yet (gh reports: {state}) — merge it on GitHub first, "
-            "then re-run this; if it was never opened, run the matching *-finish task"
-        )
-
-
-def _require_tag_absent(c: Context, tag: str) -> None:
-    """A release/hotfix about to be named after a version whose tag already exists means the base
-    branch never received that version — almost always a `sync/<tag>` PR closed without merging,
-    so develop still carries the pre-release version and the arithmetic lands on a number main
-    already shipped. Catching it here, before any branch is cut, beats the alternative: nothing
-    else notices until `git tag` fails inside *_finalize, after the PR has already been reviewed
-    and merged."""
-    existing = c.run(f"git tag --list {tag}", hide=True).stdout.strip()
-    if existing:
-        raise ValueError(
-            f"tag {tag} already exists, so the version this branch would carry has already shipped — the base branch "
-            f"is behind main. Merge (or recreate) the sync/{tag} PR into it first, then re-run this"
-        )
 
 
 @task
@@ -141,20 +92,12 @@ def feature_finish(c: Context, name: str, local: bool = False, title: str | None
         c.run(f"git branch -d {quoted}", echo=True)
         return
 
-    title, body = _pr_text(title, body_file, f"Feature: {name}", f"Merging {branch} into {develop}.")
-    url = _open_pr(c, branch, develop, title, body)
+    title, body = pullrequest.pr_text(title, body_file, f"Feature: {name}", f"Merging {branch} into {develop}.")
+    url = pullrequest.open_pr(c, branch, develop, title, body)
     next_steps(
         f"PR opened: {url}",
         "Once it's approved and merged on GitHub, there's nothing else to run — this feature is done.",
     )
-
-
-def _pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:
-    """The title and body a pull request opens with: the caller's, or the placeholder this module
-    always wrote. The body is read from a file rather than taken as an argument because a description
-    is long, and a shell is the wrong place to carry it."""
-    body = Path(body_file).read_text(encoding="utf-8") if body_file else default_body
-    return title or default_title, body
 
 
 def _require_base_current(c: Context, base: str, task_name: str) -> None:
@@ -265,7 +208,7 @@ def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: b
         version, from_development = _release_version(c, bump, group)
     else:
         version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
-    _require_tag_absent(c, f"v{version}")
+    pullrequest.require_tag_absent(c, f"v{version}")
     branch = f"{kind}/{version}"
     c.run(f"git checkout -b {branch}", echo=True)
     if from_development:
@@ -353,7 +296,7 @@ def release_candidate(c: Context, group: str | None = None):
     `release-start`'s own rc1; this is every one after it."""
     branch = _release_branch(c)
     tag = f"v{next_version(current_version(c, group=group), 'rc')}"
-    _require_tag_absent(c, tag)
+    pullrequest.require_tag_absent(c, tag)
     bump_version(c, "rc", group=group, tag=True)
     c.run(f"git push origin {branch} {tag}", echo=True)
     next_steps(
@@ -406,8 +349,10 @@ def _pr_finish(c: Context, kind: str, group: str | None, title: str | None, body
     version = branch.removeprefix(prefix)
     _drop_rc(c, group)
     trunk = trunk_branch()
-    title, body = _pr_text(title, body_file, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}.")
-    url = _open_pr(c, branch, trunk, title, body)
+    title, body = pullrequest.pr_text(
+        title, body_file, f"{kind.capitalize()} {version}", f"Merging {branch} into {trunk}."
+    )
+    url = pullrequest.open_pr(c, branch, trunk, title, body)
     next_steps(
         f"PR opened: {url}",
         f"Once it's approved and MERGED WITH A MERGE COMMIT on GitHub (a squash leaves develop with a conflict at "
@@ -474,24 +419,10 @@ _FINALIZE_HELP = {
 }
 
 
-def _delete_finished_branch(c: Context, branch: str) -> None:
-    """Remove a branch whose PR has merged, locally and on origin — what local mode's
-    `git branch -d` always did and PR mode never did.
-
-    `-D`, not `-d`: after a squash or rebase merge git sees no ancestry between the branch and the
-    trunk and would refuse `-d` on a branch that did merge. `_require_merged_pr` has already
-    established that from the PR state, which is the one signal that survives every strategy. The
-    remote half is checked first, because GitHub may already have deleted the head branch itself,
-    and a delete of a missing ref fails. The merged PR keeps its commits either way."""
-    c.run(f"git branch -D {branch}", echo=True)
-    if c.run(f"git ls-remote --heads origin {branch}", hide=True).stdout.strip():
-        c.run(f"git push origin --delete {branch}", echo=True)
-
-
 def _require_merge_commit(c: Context, branch: str, trunk: str, allow_squash: bool) -> None:
     """Refuse to go on when the release or hotfix PR was squashed or rebased into the trunk.
 
-    `_require_merged_pr` reads the PR's state, which is right for "is it merged" and blind to how. A
+    `pullrequest.require_merged` reads the PR's state, which is right for "is it merged" and blind to how. A
     squash leaves the branch's commits unrelated to the trunk's, so the next release finds a
     merge base that is the very first commit and conflicts on every line develop changed since the cut
     (measured, contributing/release-flow.md). The branch tip being an ancestor of the trunk's is what
@@ -516,7 +447,7 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     tag = f"v{branch.removeprefix(prefix)}"
     trunk = trunk_branch()
 
-    _require_merged_pr(c, branch, trunk)
+    pullrequest.require_merged(c, branch, trunk)
     c.run(f"git fetch origin {trunk}", echo=True)
     _require_merge_commit(c, branch, trunk, allow_squash)
     c.run(f"git checkout {trunk}", echo=True)
@@ -535,9 +466,9 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     sync_branch = f"sync/{tag}"
     held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
     body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
-    url = _open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
+    url = pullrequest.open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
     # Last, so a failure anywhere above leaves the branch where it was for whoever investigates.
-    _delete_finished_branch(c, branch)
+    pullrequest.delete_finished_branch(c, branch)
     next_steps(
         f"PR opened: {url}",
         f"Once it's approved and merged on GitHub, the {kind} is fully finished — nothing else to run.",
@@ -587,7 +518,7 @@ def _support_hotfix_start(c: Context, support: str, bump: str, group: str | None
     c.run(f"git checkout {target}", echo=True)
     _require_base_current(c, target, "support-hotfix-start")
     version = next_version(current_version(c, group=group), bump, rc=False)
-    _require_tag_absent(c, f"v{version}")
+    pullrequest.require_tag_absent(c, f"v{version}")
     branch = f"support-hotfix/{support}/{version}"
     c.run(f"git checkout -b {branch}", echo=True)
     bump_version(c, bump, group=group, tag=False, rc=False)
@@ -642,8 +573,8 @@ def support_hotfix_finish(
             c.run(f"git push origin {tag}", echo=True)
         return
 
-    title, body = _pr_text(title, body_file, f"Support patch {tag}", f"Merging {branch} into {target}.")
-    url = _open_pr(c, branch, target, title, body)
+    title, body = pullrequest.pr_text(title, body_file, f"Support patch {tag}", f"Merging {branch} into {target}.")
+    url = pullrequest.open_pr(c, branch, target, title, body)
     next_steps(
         f"PR opened: {url}",
         f"Once it's approved and merged on GitHub, run: inv gitflow.support-hotfix-finalize --support={support} "
@@ -661,11 +592,11 @@ def support_hotfix_finalize(c: Context, support: str):
     branch, tag = _support_hotfix_branch_and_tag(c, support)
     target = f"support/{support}"
 
-    _require_merged_pr(c, branch, target)
+    pullrequest.require_merged(c, branch, target)
     c.run(f"git fetch origin {target}", echo=True)
     c.run(f"git checkout {target}", echo=True)
     c.run(f"git merge --ff-only origin/{target}", echo=True)
     c.run(f"git tag {tag}", echo=True)
     c.run(f"git push origin {tag}", echo=True)
-    _delete_finished_branch(c, branch)
+    pullrequest.delete_finished_branch(c, branch)
     next_steps(f"{tag} tagged on {target} — this support patch is fully finished, nothing else to run.")
