@@ -47,17 +47,78 @@ def _decorator_call(node: ast.expr, name: str) -> ast.Call | None:
 def fixture_names(source: str) -> frozenset[str]:
     """The fixtures a module defines, by the name a test asks for them."""
     tree = _parsed(source)
-    found: set[str] = set()
-    for node in ast.walk(tree) if tree else ():
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    nodes = (node for node in (ast.walk(tree) if tree else ()) if isinstance(node, functions))
+    return frozenset(name for node in nodes if (name := _declared_fixture(node)))
+
+
+def _import_bindings(nodes: Iterable[ast.AST], package: str, known: frozenset[str]) -> dict[str, set[str]]:
+    """name -> the modules an import statement among `nodes` binds it to. `from a import b` is the
+    module `a.b` where there is one, else `a`, which `b` is a name in."""
+    found: dict[str, set[str]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.partition(".")[0]
+                found.setdefault(bound, set()).add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and (base := absolute_import(node, package)) is not None:
+            for alias in node.names:
+                full = f"{base}.{alias.name}" if base else alias.name
+                found.setdefault(alias.asname or alias.name, set()).add(full if full in known else base)
+    return found
+
+
+def _declared_fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """The name a test asks for this function by, or None when it is no fixture."""
+    for decorator in node.decorator_list:
+        call = _decorator_call(decorator, "fixture")
+        if call is None and ast.unparse(decorator).rpartition(".")[2] != "fixture":
             continue
-        for decorator in node.decorator_list:
-            call = _decorator_call(decorator, "fixture")
-            if call is None and ast.unparse(decorator).rpartition(".")[2] != "fixture":
-                continue
-            renamed = next((kw.value for kw in call.keywords if kw.arg == "name"), None) if call else None
-            found.add(str(renamed.value) if isinstance(renamed, ast.Constant) else node.name)
-    return frozenset(found)
+        renamed = next((kw.value for kw in call.keywords if kw.arg == "name"), None) if call else None
+        return str(renamed.value) if isinstance(renamed, ast.Constant) else node.name
+    return None
+
+
+def fixture_modules(source: str, package: str, known: frozenset[str]) -> dict[str, frozenset[str]]:
+    """Each fixture of a conftest -> the modules it names: in its body and annotations, and in the
+    conftest's own definitions it refers to or takes as fixtures, however far. Not every import of
+    the file: one a plugin hook uses would tie every test with a fixture to it."""
+    tree = _parsed(source)
+    if tree is None:
+        return {}
+    defined: dict[str, list[ast.stmt]] = {}
+    fixtures: dict[str, str] = {}  # the name a test asks for -> the function's
+    for node in tree.body:
+        for name in _assigned(node) or ():
+            defined.setdefault(name, []).append(node)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (asked := _declared_fixture(node)):
+            fixtures[asked] = node.name
+    top = (node for node in ast.walk(tree) if isinstance(node, ast.Import | ast.ImportFrom))
+    imported = _import_bindings(top, package, known)
+
+    found: dict[str, frozenset[str]] = {}
+    for asked, function in fixtures.items():
+        referred = _closure(function, defined, fixtures)
+        found[asked] = frozenset(module for name in referred for module in imported.get(name, ())) & known
+    return found
+
+
+def _closure(start: str, defined: Mapping[str, list[ast.stmt]], fixtures: Mapping[str, str]) -> set[str]:
+    """Every name `start` refers to, through the definitions of its module. An argument is a fixture
+    taken, asked by its declared name."""
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for part in (part for node in defined.get(name, ()) for part in ast.walk(node)):
+            if isinstance(part, ast.Name):
+                todo.append(part.id)
+            elif isinstance(part, ast.arg):
+                todo.append(fixtures.get(part.arg, part.arg))
+    return seen
 
 
 def _arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:

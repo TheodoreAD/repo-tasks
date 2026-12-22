@@ -79,6 +79,10 @@ adds tests, and the answer without it was a silent miss.]
   modules inside functions then ties every importer of the package to all of them. In the game repo
   one lazy `__init__` added 92 test files to a merge. The accepted miss is a test that calls such a
   function, which the full gate runs.
+- **A conftest fixture brings only what it names**: the modules named in its body and annotations,
+  following the conftest's own definitions and the fixtures it takes, still one hop. `safe` gives a
+  fixture every import of the file, so what a plugin hook imports ties every test with a fixture to
+  it (63 test files against 21 for one module in the game repo).
 - **A data file's id counts as a mention**: the id in quotes or `folder/id`, four characters or
   more, and never the bare word. The file name and the path count in every scope, as before. A file
   called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why.

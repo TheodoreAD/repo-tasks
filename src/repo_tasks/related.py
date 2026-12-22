@@ -155,6 +155,7 @@ class _Graph:
     importers: dict[str, set[str]]
     paths: set[str]
     broken: list[str]
+    names: frozenset[str] = frozenset()  # every dotted name a first-party file is imported as
 
 
 def _is_test_file(path: str) -> bool:
@@ -346,7 +347,7 @@ def _build_graph(root: Path, gone: Sequence[str] = (), *, eager_inits: bool = Fa
                 for target in index.get(prefix, ()):
                     if target != path:
                         importers[target].add(path)
-    return _Graph(importers=importers, paths=set(files), broken=broken)
+    return _Graph(importers=importers, paths=set(files), broken=broken, names=frozenset(index))
 
 
 def _reached_from(graph: _Graph, start: str) -> dict[str, tuple[int, str]]:
@@ -373,11 +374,15 @@ def _read(path: Path) -> str:
 class _Fixtures:
     """Which tests take a fixture a `conftest.py` defines. Such a test depends on what that conftest
     imports, **one hop**: no further, since a fixture that builds the whole program would tie every
-    test to every module. Parsed only when asked, and once."""
+    test to every module. Parsed only when asked, and once.
 
-    def __init__(self, root: Path, tier: Sequence[str]) -> None:
+    With `known`, the tree's module names, a fixture brings only the modules it names."""
+
+    def __init__(self, root: Path, tier: Sequence[str], known: frozenset[str] | None = None) -> None:
         self._root = root
         self._tier = tier
+        self._known = known
+        self._named: dict[str, dict[str, frozenset[str]]] = {}
         self._requests: dict[str, frozenset[str]] = {}
         self._users: dict[str, list[str]] = {}
 
@@ -386,15 +391,28 @@ class _Fixtures:
             self._requests[test] = helper_names.requested(_read(self._root / test))
         return self._requests[test]
 
-    def users(self, conftest: str) -> list[str]:
-        if conftest not in self._users:
-            names = helper_names.fixture_names(_read(self._root / conftest))
-            parent = PurePosixPath(conftest).parent.as_posix()
-            below = "" if parent == "." else f"{parent}/"
-            self._users[conftest] = [
-                test for test in self._tier if names and test.startswith(below) and names & self._asks(test)
-            ]
-        return self._users[conftest]
+    def _modules(self, conftest: str) -> dict[str, frozenset[str]]:
+        if conftest not in self._named:
+            source = _read(self._root / conftest)
+            package = module_names(conftest)[1]
+            self._named[conftest] = helper_names.fixture_modules(source, package, self._known or frozenset())
+        return self._named[conftest]
+
+    def _taking(self, conftest: str, names: frozenset[str]) -> list[str]:
+        parent = PurePosixPath(conftest).parent.as_posix()
+        below = "" if parent == "." else f"{parent}/"
+        return [test for test in self._tier if names and test.startswith(below) and names & self._asks(test)]
+
+    def users(self, conftest: str, changed: str) -> list[str]:
+        """The tests taking a fixture of `conftest`, which imports `changed`, that brings it."""
+        if self._known is None:
+            if conftest not in self._users:
+                self._users[conftest] = self._taking(conftest, helper_names.fixture_names(_read(self._root / conftest)))
+            return self._users[conftest]
+        wanted = frozenset(module_names(changed)[0])
+        return self._taking(
+            conftest, frozenset(name for name, named in self._modules(conftest).items() if named & wanted)
+        )
 
 
 def _tier_dir(root: Path) -> str:
@@ -769,7 +787,7 @@ def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
     through: dict[str, str] = {}
     for importer in sorted(tree.graph.importers.get(path, ())):
         if PurePosixPath(importer).name == _CONFTEST:
-            for test in tree.fixtures.users(importer):
+            for test in tree.fixtures.users(importer, path):
                 through.setdefault(test, importer)
     if tree.branch and tree.rules.hub:
         unit = (test for test in tree.tier if _inside(test, (tree.unit_dir,)))
@@ -973,7 +991,7 @@ class Selector:
             depth=depth,
             scope=scope,
             rules=rules,
-            fixtures=_Fixtures(root, self.tier),
+            fixtures=_Fixtures(root, self.tier, None if scope == "safe" else graph.names),
             hubs=_Hubs(graph, rules.hub) if scope == "merge" and rules.hub else None,
             before=before or {},
         )

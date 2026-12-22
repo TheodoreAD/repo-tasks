@@ -850,7 +850,7 @@ def _fixture_tree(root: Path) -> None:
         "src/pkg/deep.py": "D = 1\n",
         "tests/conftest.py": (
             "import pytest\nfrom pkg import world\n\n\n@pytest.fixture\ndef game():\n    return world\n\n\n"
-            '@pytest.fixture(name="other")\ndef _other():\n    return 2\n'
+            '@pytest.fixture(name="other")\ndef _other():\n    return world.D\n'
         ),
         "tests/unit/test_takes.py": "def test_a(game):\n    pass\n",
         "tests/unit/test_renamed.py": 'import pytest\n\n\n@pytest.mark.usefixtures("other")\ndef test_b():\n    pass\n',
@@ -989,6 +989,42 @@ def test_a_narrowed_scope_skips_what_a_package_init_imports_inside_a_function(tm
         },
     )
     assert select(tmp_path, ["src/pkg/slow.py"], scope=scope).tests == expected
+
+
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [("safe", ("tests/unit/test_game.py", "tests/unit/test_town.py")), ("merge", ("tests/unit/test_town.py",))],
+)
+def test_in_a_narrowed_scope_a_fixture_brings_only_what_it_names(tmp_path, scope, expected):
+    conftest = """import pytest
+from pkg import hooks, town
+
+
+def pytest_configure(config):
+    hooks.install()
+
+
+@pytest.fixture
+def game():
+    return 1
+
+
+@pytest.fixture
+def square():
+    return town.square()
+"""
+    _write(
+        tmp_path,
+        {
+            "src/pkg/hooks.py": "H = 1\n",
+            "src/pkg/town.py": "T = 1\n",
+            "tests/unit/conftest.py": conftest,
+            "tests/unit/test_game.py": "def test_a(game):\n    pass\n",
+            "tests/unit/test_town.py": "def test_a(square):\n    pass\n",
+        },
+    )
+    assert select(tmp_path, ["src/pkg/town.py"], scope=scope).tests == expected
+    assert select(tmp_path, ["src/pkg/hooks.py"], scope=scope).tests == (expected if scope == "safe" else ())
 
 
 def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):

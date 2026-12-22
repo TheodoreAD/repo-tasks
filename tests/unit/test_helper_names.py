@@ -2,7 +2,14 @@
 
 import pytest
 
-from repo_tasks.helper_names import changed_names, fixture_names, names_taken, requested, users
+from repo_tasks.helper_names import (
+    changed_names,
+    fixture_modules,
+    fixture_names,
+    names_taken,
+    requested,
+    users,
+)
 
 _BEFORE = """from pkg import world
 
@@ -83,3 +90,44 @@ def test_another_helper_passing_a_name_on_means_every_user():
     after = _BEFORE.replace("return 1", "return 2")
     importers = {"tests/unit/other.py": ("from builders import yard\n", "tests.unit")}
     assert users(_MODULES, _BEFORE, after, importers, {}) is None
+
+
+def test_a_fixture_brings_only_the_modules_it_names_through_the_conftests_own_definitions():
+    conftest = """import pytest
+from pkg import hooks, state, town, world
+
+if TYPE_CHECKING:
+    from pkg.types import Game
+
+SEED = world.seed()
+
+
+def build():
+    return town.build(SEED)
+
+
+def pytest_configure(config):
+    hooks.install()
+
+
+@pytest.fixture
+def game():
+    return build()
+
+
+@pytest.fixture(name="saved")
+def _saved(game) -> Game:
+    import pkg.save
+
+    return pkg.save.write(game)
+
+
+@pytest.fixture
+def flying():
+    return state.flight()
+"""
+    known = frozenset({"pkg", "pkg.hooks", "pkg.state", "pkg.town", "pkg.world", "pkg.types", "pkg.save"})
+    brought = fixture_modules(conftest, "tests.unit", known)
+    assert brought["game"] == {"pkg.town", "pkg.world"}
+    assert brought["saved"] == {"pkg.town", "pkg.world", "pkg.types", "pkg.save"}
+    assert brought["flying"] == {"pkg.state"}
