@@ -186,6 +186,41 @@ promise: the part of a release is still chosen when it starts.
 not. Every major/minor/patch bump resets a part to its first value, so a `dev` first value appended
 `.dev0` to every ordinary bump and broke the rc cycle. The first value has to be the omitted one.]
 
+### What each branch may hold, and the rules that keep it so
+
+`semver.check` is this table as code; `inv semver.verify` runs it for the branch you are on, reading
+the tags and the version file, and fails naming each violation and its fix. Run it in CI on every
+pull request.
+
+| **Branch**           | **Holds**                                      | **Means**                                                     |
+| -------------------- | ---------------------------------------------- | ------------------------------------------------------------- |
+| **`develop`**        | `X.Y.0.dev0`, above every tag                  | the next release is at least `X.Y.0`; never a released number |
+| **`release/X.Y.0`**  | `X.Y.0rcN`, then `X.Y.0`                       | a candidate of exactly the version the branch is named for    |
+| **`main`**           | a final version, never below a tag it contains | what shipped                                                  |
+| **`hotfix/X.Y.Z`**   | `X.Y.Z` (or `rcN` with `--rc`)                 | the latest tag on `main`, plus a patch                        |
+| **`support/<line>`** | a final version, never below a tag it contains | shipped patches only, a line that never reconverges           |
+| **a topic branch**   | not a number a tag already names               | (not applied in a repository with no `develop`)               |
+
+1. **A final version is tagged once and never reused.** The tag-exists guard stays.
+2. **Order is numeric by base, and for one base `dev < rc < final`**, the same in PEP 440 and
+   SemVer 2. `Version.key()` is that order, checked pair by pair against `packaging`, and
+   `later(a, b)` is how every version conflict is settled.
+3. **After a release, `develop` is `X.(Y+1).0.dev0`**, written in the sync pull request, never below
+   the development base it already held.
+4. **A release is refused below `develop`'s development base**: a patch cannot be cut from a
+   `develop` that promises a minor. Patches ship as hotfixes from the trunk.
+5. **A release is refused below the impact recorded since the last tag**, read from `Impact:`
+   trailers (`none`, `patch`, `minor`, `major`). A repository without them has no floor. Under `0.x`
+   a recorded major needs a minor; from `1.0` it needs a major.
+6. **A sync settles a version conflict by the later version**, mechanically, and stops at any other
+   conflict, putting the checkout back and printing the recovery.
+7. **`semver.verify` checks the table above**, and **`semver.set-next`** repairs `develop`.
+8. **A dev build of a tree holding `X.Y.0.dev0` is `X.Y.0.devN+gHASH`**, so the artifact agrees with
+   the file.
+
+A **trunk-based** repository gets no committed development version: a trunk is always shippable, its
+file names the last release, and `set-dev` stamps whatever is built after it.
+
 ### Dev builds
 
 `version.set-dev` (behind `dist.build --dev`, `docker.build --dev`, `helm.package --dev`) writes a

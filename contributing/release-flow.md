@@ -3,14 +3,16 @@
 How the two branching models are applied — `src/repo_tasks/gitflow.py` and
 `src/repo_tasks/trunkflow.py` — what each flow does, why it is shaped that way, and where it can
 leave you stuck. For what a version _number_ is and how it is written across python/docker/helm, see
-[`versioning.md`](versioning.md).
+[`versioning.md`](versioning.md). For **every operation as the exact git commands, the state each
+leaves, and the way out of each failure**, see [`git-operations.md`](git-operations.md); this page
+is the reasoning behind it.
 
 ## Two models ship, and a repo uses one
 
-| model       | namespace     | for                                                      |
-| ----------- | ------------- | -------------------------------------------------------- |
-| gitflow     | `gitflow.*`   | a repo with `develop`, staged releases, PRs, an rc cycle |
-| trunk-based | `trunkflow.*` | owner-direct-to-`main`, no release branch, no rc         |
+| model       | namespace     | for                                                                                 |
+| ----------- | ------------- | ----------------------------------------------------------------------------------- |
+| gitflow     | `gitflow.*`   | a repo with `develop`, staged releases, PRs, an rc cycle                            |
+| trunk-based | `trunkflow.*` | `main` only, no release branch, no rc; direct, or `cut --pr` for a protected `main` |
 
 They are alternatives, never both. Which one a repo uses follows from whether it has a `develop`
 branch — this repo does not, so it uses `trunkflow`. The `-flow` suffix is the marker for the class;
@@ -30,6 +32,13 @@ inv trunkflow.cut --bump minor   # bump + tag, locally, nothing pushed
 inv release.push-tag             # the release gate
 inv release.create               # a GitHub Release, if one is wanted
 ```
+
+A trunk whose ruleset **requires a pull request** cannot take the bump or the tag from there, so
+`trunkflow.cut --pr` branches `release/<version>`, bumps without tagging and opens the PR, and
+`trunkflow.finalize` tags the commit that PR left on the trunk once it is merged. Any merge method
+works (a trunk has nothing to reconverge with), and the tag names the PR's own merge commit, not the
+trunk's tip, which may have moved. See
+[`git-operations.md`](git-operations.md#protected-trunk-a-ruleset-requires-a-pull-request).
 
 Three commands rather than one, and the split is the design rather than an omission.
 
@@ -125,13 +134,30 @@ A real PR needs human review before it merges, so `*_finish` cannot complete syn
 | `release_finalize()` / `hotfix_finalize()` | run _after_ a human merged that PR, from the same branch.                                                     |
 
 `*_finalize` does: confirm the PR is `MERGED` (`gh pr view`, see "Known bad states") →
-`git fetch origin main` → `git checkout main` → `git merge --ff-only origin/main` → tag the
-now-updated tip → push the tag → branch `sync/<tag>` off that same updated `main` → open a
-**second** PR into `develop` (or, for a hotfix, an open `release/*` — same redirect rule as local
-mode, checked independently here).
+`git fetch origin main` → **refuse if the PR was squashed**
+(`git merge-base --is-ancestor HEAD
+origin/main`) → `git checkout main` →
+`git merge --ff-only origin/main` → tag the tip → push the tag → **cut `sync/<tag>` from the
+target** (`develop`, or for a hotfix an open `release/*`) and merge the tag into it → settle the
+version file → open a **second** PR into that target.
 
 The `--ff-only` is deliberate: it fails loudly if history diverged unexpectedly rather than silently
 overwriting.
+
+[DECISION: **the sync branch is cut from the target and the tag is merged into it**, where it used
+to be cut from the trunk. A branch cut from the trunk proposes "replace `develop` with `main`", and
+its version line is the released number sitting on a branch that holds unreleased work. Cut from
+`develop`, it proposes "`develop` plus what shipped", the version is settled by one rule (the later
+version wins, and `develop` never ends below the development version after the tag), and a conflict
+that is only a version line is no longer a manual step. `src/repo_tasks/syncback.py`.]
+
+[DECISION: **releases, hotfixes and syncs merge with a merge commit; features squash.** The strategy
+lab measured every combination: with merge commits the next release merges cleanly whatever
+`develop` did in between; with a squashed release or a squashed sync it conflicts on the version
+line (and on every file when `main` is nearly empty). `*_finalize` refuses a squashed release unless
+`--allow-squash`, and `release-start` refuses a `develop` that does not contain `main`. A repository
+that squashes features needs a ruleset per target branch, see
+[`git-operations.md`](git-operations.md#protecting-the-branches).]
 
 `push` is accepted by `*_finish` but only means anything for `local=True` — PR mode always pushes,
 since that is what makes the PR possible.
@@ -140,7 +166,7 @@ since that is what makes the PR possible.
 
 Many GitHub repos auto-delete a branch the moment its first PR merges. Reusing the original
 `release/*`/`hotfix/*` branch for the second PR would break silently on exactly those repos, so
-`*_finalize` cuts a fresh `sync/<tag>` branch off the updated `main`.
+`*_finalize` cuts a fresh `sync/<tag>` branch, from the target branch.
 
 ### Every stopping point prints what to run next
 
@@ -192,31 +218,17 @@ on both.
 
 ### Version-line merge conflict during a hotfix redirect
 
-**Expected, not a bug.** A hotfix redirected into an in-flight release branch conflicts when both
-bumped the same version line. `git merge --no-ff` just fails — there is no `warn=True` anywhere in
-`gitflow.py`, and nothing auto-resolves it.
-
-Recover the way a human running real `git-flow` would: resolve the conflict keeping **the release
-branch's own, higher version**, then finish the remaining steps (branch deletion and so on) by hand.
-There is no "resume this task" mechanism — the task does not track where it stopped.
-
-In PR mode the conflict shows up as a `sync/<tag>` PR into the release branch that GitHub cannot
-merge. `hotfix_finalize` leaves you on the sync branch, so resolve it there:
-
-```shell
-git fetch origin release/<v>
-git merge origin/release/<v>             # conflicts on the version line
-git checkout --theirs pyproject.toml     # keep the release's version
-git add pyproject.toml
-git commit --no-edit
-git push origin sync/<tag>
-```
-
-Do the same for every other file the bump wrote and git reports as conflicted: `uv.lock`, and each
-`Chart.yaml` in the version group. The twin has neither, so only `pyproject.toml` is exercised. The
-PR then merges cleanly, and the fix reaches develop when the release ships.
-`test_hotfix_during_an_open_release_syncs_into_the_release_branch` drives exactly this sequence
-against the twin.
+**Settled by the task now.** A hotfix redirected into an in-flight release branch used to conflict
+on the version line whenever both had bumped it, and the recovery was by hand (keep the release's
+higher version in every file the bump wrote). `*_finalize` now cuts the sync branch from the release
+branch and merges the tag into it; a conflict whose every block is a version line is settled by the
+later version (`syncback.resolve_version_conflicts`, PEP 440 and SemVer spellings, so
+`pyproject.toml`, `uv.lock` and `Chart.yaml` alike), and a merge that did not conflict but moved the
+file to the patch number is put back on the candidate. Anything that is more than a version aborts
+cleanly and prints the by-hand recovery:
+[`git-operations.md`](git-operations.md#the-sync-stops-on-a-conflict-that-is-more-than-a-version).
+`test_a_hotfix_during_an_open_release_goes_into_the_release_and_keeps_its_candidate_version` drives
+it against real git, and the twin test still drives it against GitHub.
 
 ### A hotfix's sync PR opened into a release that already shipped
 
@@ -293,10 +305,13 @@ sync PR. It reads the _local_ tag list: on the machine that ran `*_finalize` the
 another clone it is there once that clone has fetched `main` since the release (git auto-follows
 tags into fetched history), so a stale clone that skipped fetching can still get past it.
 
-Recovery is re-creating what `*_finalize` did: `git checkout -b sync/<tag> <tag>`, push it, open a
-PR into `develop` (or into the open `release/*` branch for a hotfix — the redirect rule applies to
-the retry as much as to the original). There is no task for this on purpose: the merge itself is the
-PR stage a team cannot automate, and the two git commands are the entire retry.
+Recovery is re-creating what `*_finalize` did: `git checkout -b sync/<tag> origin/develop`,
+`git merge <tag>`, push it, open a PR into `develop` (or into the open `release/*` branch for a
+hotfix — the redirect rule applies to the retry as much as to the original), merged with a **merge
+commit**. There is no task for this on purpose: the merge itself is the PR stage a team cannot
+automate. Since 2026-12 `release_start` also refuses outright when `develop` does not contain `main`
+(a sync never merged, squashed, or a hotfix that never arrived), so the stale number is no longer
+the only symptom.
 
 [DECISION: both guards read state that already exists (`gh`'s PR state, the local tag list) instead
 of tracking flow progress in a file. The tool stays stateless — `<support>` is passed explicitly at
@@ -306,10 +321,12 @@ marker file can.]
 ## `support/*`: long-lived maintenance lines
 
 `support_start(version, base)` is a single `git checkout -b support/<version> <base>` — start only,
-**no finish or merge-back**. That matches the scope of nvie's own `git-flow` tool for this branch
-type, and the reason is structural: a support branch is a permanently diverging maintenance line for
-an old release (`base` is normally an old tag like `v1.4.0`), not a short-lived branch that
-reconverges. Merging it back would pull old-line code forward into new development.
+**no finish or merge-back** — after checking that `<base>` is on the trunk, which nvie's tool
+requires and this package did not check. The same four support tasks are in `trunkflow.*` for a
+trunk repository. That matches the scope of nvie's own `git-flow` tool for this branch type, and the
+reason is structural: a support branch is a permanently diverging maintenance line for an old
+release (`base` is normally an old tag like `v1.4.0`), not a short-lived branch that reconverges.
+Merging it back would pull old-line code forward into new development.
 
 Attribution worth keeping straight: `support` branches are **not** in nvie's original article, which
 documents only feature/release/hotfix. They are a feature of his companion `git-flow` CLI tool
@@ -337,6 +354,14 @@ persisted state, and this tool is stateless throughout — `<support>` is passed
 finish and finalize time rather than being remembered.
 
 ## What has and hasn't been exercised for real
+
+**Against real git, every flow:** `tests/integration/test_gitflow_lab.py` (see
+[`test-tiers.md`](test-tiers.md)) runs the first and second release in both shapes of `main`, a
+candidate cycle with a fix, a squashed release and a squashed sync (and what each costs), a hotfix
+alone, during a release and before one, a careless merge of `main` into `develop`, support lines in
+both models, and a protected trunk. **Against GitHub itself:** the twin below. The two overlap on
+purpose: the lab is fast to change and exact about git, the twin is the only thing that knows what
+GitHub does.
 
 Verified across four dry-run rounds against scratch repos, with a local **bare** repo standing in
 for `origin`: branch-then-bump ordering, the hotfix redirect (including the expected conflict), tags

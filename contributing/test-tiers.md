@@ -8,6 +8,16 @@ Three tiers, with deliberately different prerequisites. The default one must sta
 | integration  | `inv test.integration`       | Docker daemon                                 | no — opt-in           |
 | clean-OS     | part of the integration tier | Docker daemon                                 | no — opt-in           |
 | gitflow twin | part of the integration tier | `gh auth`, network, `REPO_TASKS_GITFLOW_TWIN` | no — skips unless set |
+| gitflow lab  | part of the integration tier | `git` and `bump-my-version` only              | no — opt-in, ~10 min  |
+
+The **gitflow lab** (`tests/integration/test_gitflow_lab.py`) is the gitflow twin without GitHub: a
+bare repository is `origin`, a second clone plays GitHub (the only thing that merges a pull
+request), and the real tasks run against real git, with only the two `gh` calls replaced. It is
+where every strategy question was answered (squash or merge commit, develop idle or moved, a hotfix
+before or during a release), so the table in the release-flow plan cannot rot. It needs no network,
+never skips, and is slow because each scenario runs `bump-my-version` several times; run it with
+`pytest tests/integration/test_gitflow_lab.py` after any change to `gitflow.py`, `syncback.py`,
+`trunkflow.py` or `semver.py`.
 
 `inv test.all` runs the unit tier then the whole integration tier. `inv test.smoke` and
 `inv test.regression` slice the integration tier by the `smoke` marker — the fast happy-path set
