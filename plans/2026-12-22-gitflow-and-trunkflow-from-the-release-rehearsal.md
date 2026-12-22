@@ -191,15 +191,45 @@ repository showing it work. Tick them here as they land.
       squash detection at finalize with `--allow-squash`, the sync branch cut from the target with
       version-aware conflict resolution and the next-dev commit (`syncback.py`), `--title` and
       `--body-file` on every finish. Proved by `tests/integration/test_gitflow_lab.py`, real git.
-- [ ] **M4 Trunkflow for a protected trunk**: `cut --pr` and `finalize`.
-- [ ] **M5 Support lines** reachable from a trunk repository, with the semver guards.
-- [ ] **M6 The lab as unit tests**, one per cell of the table, plus the version transitions.
-- [ ] **M7 Documentation**: every workflow and failure as the exact git commands and the state each
-      leaves, in `release-flow.md`; the rules above in `versioning.md`; the protection and ruleset
-      recipe.
-- [ ] **M8 Exercised on a throwaway repository** with the real tasks: feature, release with
-      candidates, hotfix alone and into an open release, support, a squashed release, a careless
-      merge, trunk with a protected `main`. Whatever breaks is fixed and recorded.
+- [x] **M4 Trunkflow for a protected trunk**: `cut --pr` and `finalize`, tagging the pull request's
+      own merge commit; `semver.verify` knows a repository with no `develop`; the shared
+      pull-request helpers moved to `pullrequest.py` so neither model imports the other's private
+      names.
+- [x] **M5 Support lines** in a trunk repository's own namespace (the four tasks, same names), a
+      support line must start from a commit the trunk contains, and support branches have version
+      rules.
+- [x] **M6 The lab**: `tests/integration/test_gitflow_lab.py`, real git against a bare origin and a
+      clone that plays GitHub, 37 scenarios. It is in the **integration tier, not the unit tier** as
+      first planned, because it shells out for real, and it needs no network, so it never skips.
+- [x] **M7 Documentation**: `contributing/git-operations.md` (every operation as commands and the
+      state it leaves, every failure with the way out, the ruleset and protection recipe), the rules
+      in `versioning.md`, `release-flow.md` corrected, the lab in `test-tiers.md`.
+- [ ] **M8 Exercised on GitHub** with the real tasks. Done: the twin suite, 11 of 11 green against
+      the changed tasks (below). Not yet: a fresh throwaway repository with the rulesets from the
+      recipe, to prove GitHub refuses a squash into `main` and a merge commit into a squash-only
+      branch the way the doc says, with a protected trunk running `cut --pr` end to end.
+
+## What the real GitHub twin found (M8, so far)
+
+1. **A squash-merged release is refused before anything is tagged**, which is the new behaviour; the
+   old twin test merged one and went on. GitHub had already merged the PR by the time the task
+   refused, so the twin was left with `main` holding the release, no tag, and `develop` behind. That
+   is the recovery in `git-operations.md`, run for real: `release_finalize --allow-squash` from the
+   kept release branch tagged `v0.14.0`, the sync branch merged the tag into `develop` with no
+   conflict, the version settled to `0.15.0.dev0`, and the pull request read `MERGEABLE` and
+   `CLEAN`.
+2. **The twin's tests encoded the old behaviour in five places** (develop's version after a sync,
+   the squash round trip, the tag-exists message, the hand-resolved hotfix conflict, the
+   hotfix-after-release assertion); each now states the new one.
+3. **A squashed hotfix is refused too**, and the recovery is the same
+   (`hotfix_finalize
+   --allow-squash` from the kept branch, then merge the sync with a merge
+   commit): run for real on `v0.16.1`.
+4. **A failed run leaves the twin dirty and the next test refuses to start**, so the failures after
+   the first in a run are a cascade; the twin is repaired with the commands in `git-operations.md`.
+5. **The tag-exists guard is mostly shadowed.** A release finalized whose sync was never merged is
+   now caught by "develop does not contain main", which says why; `_require_tag_absent` stays as the
+   backstop for a tag created by hand.
 
 ## What the real-git lab found (M3)
 
