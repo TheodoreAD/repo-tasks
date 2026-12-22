@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from repo_tasks import gitflow
+from repo_tasks.version import Version
 
 _TWIN = os.environ.get("REPO_TASKS_GITFLOW_TWIN", "")
 
@@ -103,6 +104,14 @@ def _version_on(root: Path, branch: str) -> str:
     return version
 
 
+def _assert_develop_moved_on(root: Path, released: str) -> None:
+    """After `released` shipped and its sync merged, develop holds a development version above it, never
+    the released number itself. The twin's own history decides the exact one, so only the shape is pinned."""
+    on_develop = Version.parse(_version_on(root, "develop"))
+    assert on_develop.is_development, f"develop holds {on_develop.pep440()}, not a development version"
+    assert on_develop.key() > Version.parse(released).key()
+
+
 def _pr_base(root: Path, branch: str) -> str:
     return _run(root, "gh", "pr", "view", branch, "--json", "baseRefName", "--jq", ".baseRefName").stdout.strip()
 
@@ -145,8 +154,10 @@ def test_feature_round_trips_through_a_pr(c, twin):
 @pytest.mark.parametrize("method", ["squash", "merge"])
 def test_release_with_a_candidate_round_trips_through_prs(c, twin, method):
     """release_start → release_candidate → release_finish → merge → release_finalize → merge the
-    sync PR, with the trunk PR merged both ways: `_require_merged_pr` claims the PR state is the
-    one signal that survives every merge strategy, and a squash leaves no ancestry to fall back on."""
+    sync PR, with the trunk PR merged both ways. A merge commit goes straight through. A squash is
+    refused before anything is tagged, since it leaves main without the branch's commits, and goes on
+    only with `--allow-squash`; the sync PR is a merge commit either way, which is what brings the tag
+    into develop."""
     _checkout_latest(twin, "develop")
     gitflow.release_start.body(c, bump="minor")
     branch = _git(twin, "branch", "--show-current")
@@ -161,7 +172,14 @@ def test_release_with_a_candidate_round_trips_through_prs(c, twin, method):
         gitflow.release_finalize.body(c)
 
     _merge(twin, branch, method)
-    gitflow.release_finalize.body(c)
+    if method == "squash":
+        # GitHub squashed it, so main does not contain the branch: finalize refuses before tagging.
+        with pytest.raises(ValueError, match="squashed or rebased"):
+            gitflow.release_finalize.body(c)
+        assert _remote_sha(twin, f"refs/tags/v{version}") == ""
+        gitflow.release_finalize.body(c, allow_squash=True)
+    else:
+        gitflow.release_finalize.body(c)
 
     assert _remote_sha(twin, f"refs/tags/v{version}") == _remote_sha(twin, "refs/heads/main")
     assert _version_on(twin, "main") == version
@@ -169,7 +187,7 @@ def test_release_with_a_candidate_round_trips_through_prs(c, twin, method):
     assert _pr_state(twin, sync) == "OPEN"
     _assert_deleted(twin, branch)
     _merge(twin, sync, "merge")
-    assert _version_on(twin, "develop") == version
+    _assert_develop_moved_on(twin, version)
     _delete_remote_branches(twin, sync)
 
 
@@ -181,7 +199,7 @@ def test_hotfix_round_trips_through_prs(c, twin):
     _ = _git(twin, "commit", "--allow-empty", "-m", f"twin test: hotfix {version}")
 
     gitflow.hotfix_finish.body(c)
-    _merge(twin, branch, "squash")
+    _merge(twin, branch, "merge")  # a hotfix is a merge commit like a release: a squash is refused at finalize
     gitflow.hotfix_finalize.body(c)
 
     assert _remote_sha(twin, f"refs/tags/v{version}") == _remote_sha(twin, "refs/heads/main")
@@ -190,25 +208,27 @@ def test_hotfix_round_trips_through_prs(c, twin):
     assert _pr_base(twin, sync) == "develop"
     _assert_deleted(twin, branch)
     _merge(twin, sync, "merge")
-    assert _version_on(twin, "develop") == version
+    on_develop = Version.parse(_version_on(twin, "develop"))
+    assert on_develop.key() > Version.parse(version).key()  # a hotfix never takes develop back to its number
     _delete_remote_branches(twin, sync)
 
 
-def test_start_refuses_a_version_whose_tag_already_exists(c, twin):
-    """`_require_tag_absent` in the state it was written for: a release finalized, its sync PR not
-    yet merged, so develop still carries the version before it and the next release_start computes
-    a version main already shipped. Refused before any branch is cut, then the sync PR is merged so
-    the twin is left as it was found."""
+def test_start_refuses_when_the_last_sync_was_never_merged(c, twin):
+    """A release finalized and its sync PR not yet merged: main holds something develop does not, and a
+    release cut now would conflict at its own pull request or ship without a hotfix. Refused before any
+    branch is cut, then the sync PR is merged so the twin is left as it was found. (This used to be
+    caught only by the tag-exists guard, after the stale version had produced a number main already
+    shipped; the sync guard sees it first and says why.)"""
     _checkout_latest(twin, "develop")
     gitflow.release_start.body(c, bump="minor")
     release = _git(twin, "branch", "--show-current")
     version = release.removeprefix("release/")
     gitflow.release_finish.body(c)
-    _merge(twin, release, "squash")
+    _merge(twin, release, "merge")
     gitflow.release_finalize.body(c)
 
-    _checkout_latest(twin, "develop")  # current with origin, so only the tag check can refuse
-    with pytest.raises(ValueError, match=re.escape(f"tag v{version} already exists")):
+    _checkout_latest(twin, "develop")  # current with origin, so only the sync guard can refuse
+    with pytest.raises(ValueError, match=re.escape("develop does not contain main")):
         gitflow.release_start.body(c, bump="minor")
     assert _git(twin, "branch", "--list", "release/*") == ""
 
@@ -245,9 +265,10 @@ def test_a_reused_feature_name_resolves_to_its_open_pr(c, twin):
 def test_hotfix_during_an_open_release_syncs_into_the_release_branch(c, twin):
     """nvie's redirect: a hotfix finalized while a release is in flight merges back into the release
     branch rather than develop, so the release carries the fix to develop when it ships. Both
-    branches bumped the version line, so the sync PR conflicts — expected, and resolved the way
-    contributing/release-flow.md says, keeping the release branch's own version. Then the release
-    finishes, which is what proves the fix reached develop."""
+    branches bumped the version line, which used to leave a conflict to resolve by hand; the sync
+    branch is now cut from the release and the later version is kept, so the PR is mergeable as
+    opened and the candidate keeps its number. Then the release finishes, which is what proves the
+    fix reached develop."""
     _checkout_latest(twin, "develop")
     gitflow.release_start.body(c, bump="minor")
     release = _git(twin, "branch", "--show-current")
@@ -259,20 +280,12 @@ def test_hotfix_during_an_open_release_syncs_into_the_release_branch(c, twin):
     hotfix_version = hotfix.removeprefix("hotfix/")
     _ = _git(twin, "commit", "--allow-empty", "-m", f"twin test: hotfix {hotfix_version} during {release}")
     gitflow.hotfix_finish.body(c)
-    _merge(twin, hotfix, "squash")
+    _merge(twin, hotfix, "merge")
     gitflow.hotfix_finalize.body(c)
 
     sync = f"sync/v{hotfix_version}"
     assert _pr_base(twin, sync) == release
-    _ = _git(twin, "fetch", "origin", release)
-    conflict = _run(twin, "git", "merge", f"origin/{release}", check=False)
-    assert conflict.returncode != 0
-    assert "pyproject.toml" in conflict.stdout
-    _ = _git(twin, "checkout", "--theirs", "pyproject.toml")
-    _ = _git(twin, "add", "pyproject.toml")
-    _ = _git(twin, "commit", "--no-edit")
-    _ = _git(twin, "push", "origin", sync)
-    _merge(twin, sync, "merge")
+    _merge(twin, sync, "merge")  # mergeable as opened: nothing to resolve by hand
     assert _version_on(twin, release) == f"{release_version}rc1"
 
     _checkout_latest(twin, release)
@@ -283,7 +296,7 @@ def test_hotfix_during_an_open_release_syncs_into_the_release_branch(c, twin):
     release_sync = f"sync/v{release_version}"
     assert _pr_base(twin, release_sync) == "develop"
     _merge(twin, release_sync, "merge")
-    assert _version_on(twin, "develop") == release_version
+    _assert_develop_moved_on(twin, release_version)
     assert _run(twin, "git", "merge-base", "--is-ancestor", f"v{hotfix_version}", "origin/develop").returncode == 0
     _assert_deleted(twin, hotfix)
     _assert_deleted(twin, release)
@@ -300,7 +313,7 @@ def test_hotfix_after_a_finished_release_in_the_same_clone_syncs_into_develop(c,
     release = _git(twin, "branch", "--show-current")
     release_version = release.removeprefix("release/")
     gitflow.release_finish.body(c)
-    _merge(twin, release, "squash")
+    _merge(twin, release, "merge")
     gitflow.release_finalize.body(c)
     _assert_deleted(twin, release)
     release_sync = f"sync/v{release_version}"
@@ -311,13 +324,13 @@ def test_hotfix_after_a_finished_release_in_the_same_clone_syncs_into_develop(c,
     hotfix_version = hotfix.removeprefix("hotfix/")
     _ = _git(twin, "commit", "--allow-empty", "-m", f"twin test: hotfix {hotfix_version} after {release}")
     gitflow.hotfix_finish.body(c)
-    _merge(twin, hotfix, "squash")
+    _merge(twin, hotfix, "merge")
     gitflow.hotfix_finalize.body(c)
 
     hotfix_sync = f"sync/v{hotfix_version}"
     assert _pr_base(twin, hotfix_sync) == "develop"
     _merge(twin, hotfix_sync, "merge")
-    assert _version_on(twin, "develop") == hotfix_version
+    _assert_develop_moved_on(twin, hotfix_version)
     _delete_remote_branches(twin, release_sync, hotfix_sync)
 
 

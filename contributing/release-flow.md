@@ -376,16 +376,20 @@ repo. It covers:
 
 - feature, release with a candidate, and hotfix, each through `*_finish`, a real `gh pr merge` and
   `*_finalize`;
-- the release twice, squash-merged and merge-committed;
-- the hotfix redirect into an open release branch, including its conflict;
-- the tag-exists guard, in its real state: a sync PR left unmerged, so develop is behind main;
+- the release twice: merge-committed, and squash-merged, which is refused before anything is tagged
+  and goes on only with `--allow-squash`;
+- the hotfix redirect into an open release branch, whose sync PR is mergeable as opened and leaves
+  the candidate on its own version;
+- the sync guard, in its real state: a sync PR left unmerged, so develop is behind main;
 - a reused feature name resolving to its newer open PR;
 - finalize deleting the finished branch locally and on origin, and a hotfix after a finished release
   in the same clone syncing into develop;
 - a start refusing a base that is behind origin.
 
-All eleven green 2026-09-28. Set `REPO_TASKS_GITFLOW_TWIN=TheodoreAD/repo-tasks-gitflow-twin` to run
-it; without that it skips, because it needs `gh auth` and leaves PRs and tags in a public repo.
+All eleven green 2026-12-22 against the tasks as they stand now (they were first green 2026-09-28,
+against the model before the sync was cut from the target). Set
+`REPO_TASKS_GITFLOW_TWIN=TheodoreAD/repo-tasks-gitflow-twin` to run it; without that it skips,
+because it needs `gh auth` and leaves PRs and tags in a public repo.
 
 The twin is
 [`TheodoreAD/repo-tasks-gitflow-twin`](https://github.com/TheodoreAD/repo-tasks-gitflow-twin), a
@@ -423,10 +427,19 @@ builds that history inside one clone on purpose.]
 
 What the runs showed beyond pass or fail:
 
-- A squash-merged release's `sync/<tag>` PR does **not** conflict with develop. The bump commits
-  live only on the release branch, so develop's version line is untouched between syncs, and the
-  squash commit's change applies cleanly. A develop that edited that line itself would conflict, and
-  should.
+- **A squash-merged release is the state a person recovers from, and the recovery works on GitHub.**
+  GitHub merges the PR before the task can refuse, so the twin was left with the release on `main`,
+  no tag and a `develop` that did not contain it. `release_finalize --allow-squash` from the kept
+  branch tagged it, cut the sync from `develop`, merged the tag in without a conflict and settled
+  the version to the next development version; the sync PR read `MERGEABLE` and `CLEAN` and merged
+  with a merge commit. The same for a squashed hotfix.
+- **A failed test leaves the twin dirty, and the next test refuses to start.** A squashed hotfix
+  left `main` ahead of `develop`, so every later release start was (rightly) refused: "develop does
+  not contain main". The failures after the first of a run are usually that cascade, so read the
+  first.
+- An earlier finding no longer holds: a squash-merged release's sync PR conflicted-free only while
+  develop's version line was untouched, and develop now holds a development version that the sync
+  moves.
 - `gh pr view <branch>` prefers an **open** PR over an older merged one of the same name. That is
   the safe answer for `_require_merged_pr`, since an old merge cannot let finalize proceed past an
   unmerged new PR.
