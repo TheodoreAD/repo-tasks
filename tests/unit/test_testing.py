@@ -878,3 +878,54 @@ def test_a_declared_trunk_that_does_not_exist_falls_through_to_the_guessed_names
     c = _related_ctx({**_INSIDE, **_NO_ORIGIN_HEAD, **_refs("master"), **_changed("master")})
     testing.related.body(c, dry_run=True)
     assert f"{_GIT}merge-base HEAD master" in _asked(c)
+
+
+def test_related_in_a_narrowed_scope_says_what_it_accepts_missing(related_tree, capsys):
+    testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True, scope="branch")
+    assert "[test.related] scope branch: " in capsys.readouterr().out
+
+
+def test_related_takes_the_repos_declared_scope_and_the_flag_beats_it(related_tree, capsys):
+    (related_tree / "repo-tasks.toml").write_text('[test]\nscope = "merge"\n', encoding="utf-8")
+    testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True)
+    assert "scope merge: " in capsys.readouterr().out
+    testing.related.body(_related_ctx(_ALPHA_CHANGED), dry_run=True, scope="safe")
+    assert "scope " not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("declared", "said"),
+    [
+        ('scope = "wide"', "[test] scope must be one of"),
+        ('smoke = "tests/unit/test_slow.py"', "[test] smoke must be a list"),
+        ('hub = "12"', "[test] hub must be a whole number"),
+        ('[[test.couplings]]\nchanged = "a"', "needs `changed`, `tests` and `why`"),
+    ],
+    ids=["scope", "smoke", "hub", "coupling"],
+)
+def test_related_stops_on_a_malformed_declaration_naming_the_key(related_tree, declared, said):
+    (related_tree / "repo-tasks.toml").write_text(f"[test]\n{declared}\n", encoding="utf-8")
+    with pytest.raises(Exit) as exc_info:
+        testing.related.body(_related_ctx(_ALPHA_CHANGED))
+    assert said in str(exc_info.value)
+
+
+def test_related_refuses_an_unknown_scope(related_tree):
+    with pytest.raises(Exit, match="--scope must be one of"):
+        testing.related.body(_related_ctx(_ALPHA_CHANGED), scope="all")
+
+
+def test_related_runs_each_declared_tier_in_its_own_command(related_tree):
+    (related_tree / "repo-tasks.toml").write_text(
+        '[test]\ntiers = ["tests/unit", "tests/integration"]\n', encoding="utf-8"
+    )
+    (related_tree / "tests/integration").mkdir()
+    (related_tree / "tests/integration/test_flow.py").write_text("from pkg import alpha\n", encoding="utf-8")
+    c = _related_ctx(_ALPHA_CHANGED)
+    testing.related.body(c, dry_run=True)
+    assert testing._related_args(testing.select_everything(related_tree, "why", rules=testing.selection_rules())) == [
+        "tests/unit",
+        "tests/integration",
+    ]
+    selection = testing.select(related_tree, ["src/pkg/alpha.py"], rules=testing.selection_rules())
+    assert testing._related_args(selection) == ["tests/unit/test_alpha.py", "tests/integration/test_flow.py"]

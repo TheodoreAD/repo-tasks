@@ -31,8 +31,8 @@ from .layering_probes import layering_probes
 from .ledger import default_ledger
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
-from .projects import heavy_tests, javascript_roots, mode, python_floor
-from .related import heavy_problems
+from .projects import heavy_tests, javascript_roots, mode, python_floor, selection_rules
+from .related import heavy_problems, rules_problems
 from .runner import FailureNoteLocal, ReportingLocal, enabled
 from .venv import venv_python
 
@@ -187,14 +187,15 @@ def _heavy_findings() -> list[Finding]:
     names none holds nothing back and reads as if it did, so it is the one thing here worth a line
     when everything else about the list is fine."""
     try:
+        rules = selection_rules()
         declared = heavy_tests()
     except ValueError as error:
-        return [Finding("fail", str(error), "make `[test] heavy` in repo-tasks.toml a list of paths or globs")]
-    if not declared:
-        return []
-    problems = heavy_problems(Path(), declared)
+        return [Finding("fail", str(error), "fix that key of `[test]` in repo-tasks.toml")]
+    problems = [*rules_problems(Path(), rules), *heavy_problems(Path(), declared, rules.tiers)]
     if problems:
         return [Finding("warn", problem, "fix or remove that entry in repo-tasks.toml") for problem in problems]
+    if not declared:
+        return []
     entries = "entry" if len(declared) == 1 else "entries"
     return [Finding("ok", f"heavy tests: {len(declared)} {entries} in repo-tasks.toml, each naming a unit-tier test")]
 

@@ -31,7 +31,7 @@ import ast
 import os
 import re
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -47,6 +47,14 @@ _SHARED_CONFIG = frozenset(
 
 _CONFTEST = "conftest.py"
 
+# How much a selection takes, widest first. `safe` is the documented behaviour and the default: the
+# import closure at any depth, and everything for a change nothing can place. The other two are what
+# a repo asks for, each printing what it left out: `merge` for a branch being merged, `branch` for
+# the work on one.
+SCOPES = ("safe", "merge", "branch")
+
+_COUPLED = "coupling for "
+
 # How `_hops_note` words a reason that comes from the import walk, as opposed to a test that changed,
 # a name that matches or a text that mentions the file.
 _IMPORT_KINDS = ("direct import of", "transitive import of")
@@ -56,6 +64,36 @@ _SKIPPED_PARTS = frozenset({"__pycache__", "node_modules", ".venv", "venv"})
 
 # Directories at the repo root that hold build output and never source.
 _SKIPPED_ROOTS = frozenset({"build", "dist", "site", "htmlcov"})
+
+
+@dataclass(frozen=True)
+class Coupling:
+    """A link no import and no name shows: a change to `changed` feeds the `tests` globs."""
+
+    changed: str
+    tests: tuple[str, ...]
+    why: str
+
+
+@dataclass(frozen=True)
+class Rules:
+    """What a repo declares about its own selection, `repo-tasks.toml`'s `[test]` table without the
+    heavy list. Everything is empty by default, and empty means the selector behaves as it does in a
+    repo with no table at all. `projects.selection_rules` reads it."""
+
+    scope: str | None = None
+    tiers: tuple[str, ...] = ()
+    couplings: tuple[Coupling, ...] = ()
+    smoke: tuple[str, ...] = ()
+    full_run_only: tuple[str, ...] = ()
+    hub: int = 0
+    depth: Mapping[str, int] = field(default_factory=dict)
+    wide_cause: int = 0
+    unknown: tuple[str, ...] = ()
+
+
+# The declaration of a repo that declares nothing, as a constant so it can be a parameter default.
+NO_RULES = Rules()
 
 
 @dataclass(frozen=True)
@@ -71,7 +109,12 @@ class Selection:
     files under `tests/` that belong to a tier this selection never runs (the integration tier).
     `skipped_heavy` maps each heavy test the change only reaches by import to why it is not run:
     the full gate and `--verify` run it, and `include_heavy` does. `held_heavy` says the same per
-    changed file, so `--explain` can show them under it."""
+    changed file, so `--explain` can show them under it.
+
+    The last five say what a narrowed scope did: `left` is each changed file whose reach waits for
+    the full gate, with why; `hubs` the modules imported by too many unit tests to follow on a
+    branch; `smoke` the tests every selection includes; `tiers` the declared folders, empty when the
+    repo declares none."""
 
     changed: tuple[str, ...]
     tests: tuple[str, ...]
@@ -85,6 +128,11 @@ class Selection:
     out_of_tier: tuple[str, ...] = ()
     skipped_heavy: dict[str, str] = field(default_factory=dict)
     held_heavy: dict[str, dict[str, str]] = field(default_factory=dict)
+    scope: str = "safe"
+    tiers: tuple[str, ...] = ()
+    left: dict[str, str] = field(default_factory=dict)
+    hubs: dict[str, int] = field(default_factory=dict)
+    smoke: tuple[str, ...] = ()
 
     @property
     def everything(self) -> bool:
@@ -191,8 +239,10 @@ def _prefixes(dotted: str) -> Iterable[str]:
     return (".".join(parts[: end + 1]) for end in range(len(parts)))
 
 
-def _build_graph(root: Path) -> _Graph:
-    files = _python_files(root)
+def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
+    """`gone` is deleted Python files to keep as nodes, so whatever still imports one is found: that
+    is the import which now fails."""
+    files = sorted({*_python_files(root), *gone})
     index: dict[str, set[str]] = {}
     package_of: dict[str, str] = {}
     for path in files:
@@ -202,7 +252,7 @@ def _build_graph(root: Path) -> _Graph:
             index.setdefault(name, set()).add(path)
     importers: dict[str, set[str]] = {path: set() for path in files}
     broken: list[str] = []
-    for path in files:
+    for path in (path for path in files if path not in gone):
         try:
             tree = ast.parse((root / path).read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
@@ -240,13 +290,81 @@ def _tier_dir(root: Path) -> str:
     return _UNIT_TIER if (root / _UNIT_TIER).is_dir() else _TESTS
 
 
-def tier_tests(root: Path) -> list[str]:
-    """The test files the unit tier would run: every test module under `_tier_dir`. Reads the file
-    names and parses nothing, so it is cheap enough for a check that only needs the list."""
-    tier = _tier_dir(root)
-    if not (root / tier).is_dir():
-        return []
-    return [path for path in _walk(root, root / tier) if _is_test_file(path)]
+def declared_tiers(root: Path, tiers: Iterable[str]) -> tuple[str, ...]:
+    """The `[test] tiers` folders that exist, in the order declared, as posix paths."""
+    spelled = (tier.replace("\\", "/").strip("/") for tier in tiers)
+    return tuple(tier for tier in dict.fromkeys(spelled) if (root / tier).is_dir())
+
+
+def _tier_dirs(root: Path, tiers: Iterable[str]) -> tuple[str, ...]:
+    """The folders selection picks from: the declared ones, else the unit tier."""
+    return declared_tiers(root, tiers) or (_tier_dir(root),)
+
+
+def tier_tests(root: Path, tiers: Iterable[str] = ()) -> list[str]:
+    """The test files selection may pick from: every test module under the declared `tiers`, else
+    under `_tier_dir`. Reads the file names and parses nothing, so it is cheap enough for a check
+    that only needs the list."""
+    found = {
+        path
+        for tier in _tier_dirs(root, tiers)
+        if (root / tier).is_dir()
+        for path in _walk(root, root / tier)
+        if _is_test_file(path)
+    }
+    return sorted(found)
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    """A repo-relative glob as a regex over a posix path: `*` and `?` stay inside one directory,
+    `**` crosses them. Matched against strings rather than the disk, since a deleted file is a change
+    too. Python 3.13 has `PurePath.full_match`; this package supports older ones."""
+    pieces: list[str] = []
+    for token in re.findall(r"\*\*/|\*\*|\*|\?|\[!?[^]]+\]|.", pattern.replace("\\", "/")):
+        if token == "**/":
+            pieces.append("(?:[^/]*/)*")
+        elif token == "**":
+            pieces.append(".*")
+        elif token == "*":
+            pieces.append("[^/]*")
+        elif token == "?":
+            pieces.append("[^/]")
+        elif len(token) > 1:
+            pieces.append("[^" + token[2:] if token[1] == "!" else token)
+        else:
+            pieces.append(re.escape(token))
+    return re.compile("".join(pieces))
+
+
+def _matching(paths: Iterable[str], patterns: Iterable[str]) -> list[str]:
+    compiled = [_compile(pattern) for pattern in patterns]
+    return [path for path in paths if any(regex.fullmatch(path) for regex in compiled)]
+
+
+def rules_problems(root: Path, rules: Rules) -> list[str]:
+    """One sentence for each declaration that does nothing: a folder that is not there, a test glob
+    that names no test file, a key nothing reads. Each reads as if it held something."""
+    present = declared_tiers(root, rules.tiers)
+    tier = tier_tests(root, rules.tiers)
+    where = "repo-tasks.toml"
+    problems = [f'`[test]` key "{key}" in {where} is not one that is read' for key in rules.unknown]
+    problems.extend(
+        f'`[test] tiers` folder "{name}" in {where} does not exist, so nothing is selected from it'
+        for name in rules.tiers
+        if name.replace("\\", "/").strip("/") not in present
+    )
+    problems.extend(
+        f'`[test] couplings` entry for "{coupling.changed}" in {where} names "{glob}", which matches no test file'
+        for coupling in rules.couplings
+        for glob in coupling.tests
+        if not _matching(tier, [glob])
+    )
+    problems.extend(
+        f'`[test] smoke` entry "{glob}" in {where} matches no test file'
+        for glob in rules.smoke
+        if not _matching(tier, [glob])
+    )
+    return problems
 
 
 def _glob(root: Path, pattern: str) -> set[str]:
@@ -262,14 +380,17 @@ def _glob(root: Path, pattern: str) -> set[str]:
         return set()
 
 
-def resolve_heavy(root: Path, patterns: Iterable[str]) -> tuple[frozenset[str], tuple[str, ...]]:
+def resolve_heavy(
+    root: Path, patterns: Iterable[str], tiers: Iterable[str] = ()
+) -> tuple[frozenset[str], tuple[str, ...]]:
     """The unit-tier test files a heavy list names, and the entries that name none.
 
     An entry is a path or a glob relative to the repo (`**` crosses directories). It counts only for
     a file the unit tier runs: one that matches an integration test, or a helper, is as dead as a
     typo. The second value is what to print, since a silently dropped entry is the trap — the list
-    reads as protecting a slow test the selection will in fact keep running."""
-    tier = set(tier_tests(root))
+    reads as protecting a slow test the selection will in fact keep running. With `[test] tiers`
+    declared, a file in any of them counts."""
+    tier = set(tier_tests(root, tiers))
     files: set[str] = set()
     unmatched: list[str] = []
     for pattern in dict.fromkeys(patterns):
@@ -280,13 +401,14 @@ def resolve_heavy(root: Path, patterns: Iterable[str]) -> tuple[frozenset[str], 
     return frozenset(files), tuple(unmatched)
 
 
-def heavy_problems(root: Path, patterns: Iterable[str]) -> list[str]:
+def heavy_problems(root: Path, patterns: Iterable[str], tiers: Iterable[str] = ()) -> list[str]:
     """One sentence per heavy-list entry that names no unit-tier test file, for `test.related` and
     `inv doctor` to print. The wording says what the entry fails to do, which is hold a test back:
     an entry that matches nothing looks like protection and is none."""
-    _, unmatched = resolve_heavy(root, patterns)
+    _, unmatched = resolve_heavy(root, patterns, tiers)
+    where = "the declared tiers" if tiers else "the unit tier"
     return [
-        f'`[test] heavy` entry "{entry}" in repo-tasks.toml matches no test file in the unit tier, '
+        f'`[test] heavy` entry "{entry}" in repo-tasks.toml matches no test file in {where}, '
         "so it holds nothing back (a typo, a moved file, or a test outside the tier)"
         for entry in unmatched
     ]
@@ -363,40 +485,55 @@ class _Tree:
 
     graph: _Graph
     tier: list[str]
-    tier_dir: str
+    tier_dirs: tuple[str, ...]
+    unit_dir: str
     texts: dict[str, str]
     depth: int | None
+    scope: str
+    rules: Rules
+
+    @property
+    def narrowed(self) -> bool:
+        return self.scope != "safe"
+
+    @property
+    def branch(self) -> bool:
+        return self.scope == "branch"
 
 
-def _reaches_tier(conftest_dir: str, tier_dir: str) -> bool:
+def _inside(path: str, directories: Iterable[str]) -> bool:
+    return any(path.startswith(f"{directory}/") for directory in directories)
+
+
+def _reaches_tier(conftest_dir: str, tier_dirs: tuple[str, ...]) -> bool:
     """Whether a `conftest.py` in this directory can supply fixtures to a test of the tier. Pytest
     applies one to the tests at or below its directory, so the tier's own, and every ancestor's,
     count. One inside a sibling tier under `tests/` (the integration tier's) does not. Only `tests/`
     is judged: a `conftest.py` anywhere else is not placed, and the safe answer for it is yes."""
     if not conftest_dir.startswith(f"{_TESTS}/"):
         return True
-    return f"{tier_dir}/".startswith(f"{conftest_dir}/") or conftest_dir.startswith(f"{tier_dir}/")
+    return any(f"{tier}/".startswith(f"{conftest_dir}/") or conftest_dir.startswith(f"{tier}/") for tier in tier_dirs)
 
 
-def _trigger(path: str, exists: bool, tier_dir: str) -> str | None:
+def _trigger(path: str, exists: bool, tier_dirs: tuple[str, ...]) -> str | None:
     """Why this one changed file forces the whole tier, as what follows `it`, or None.
     Everything here is a change whose effect on a test no import and no name can show."""
     name = PurePosixPath(path).name
     if name in _SHARED_CONFIG:
         return "changed (configuration every test runs under)"
-    if name == _CONFTEST and _reaches_tier(PurePosixPath(path).parent.as_posix(), tier_dir):
+    if name == _CONFTEST and _reaches_tier(PurePosixPath(path).parent.as_posix(), tier_dirs):
         return "changed (fixtures any test may take)"
     if not exists and name.endswith(".py") and not _is_test_file(path):
         return "was deleted or renamed (what imported it cannot be followed)"
     return None
 
 
-def _outside_tier(path: str, tier_dir: str) -> bool:
+def _outside_tier(path: str, tier_dirs: tuple[str, ...]) -> bool:
     """A file under `tests/` that is in another tier's directory, which this selection never runs."""
-    return path.startswith(f"{_TESTS}/") and not path.startswith(f"{tier_dir}/")
+    return path.startswith(f"{_TESTS}/") and not _inside(path, tier_dirs)
 
 
-def _unmapped_trigger(path: str, graph: _Graph, tier_dir: str) -> str | None:
+def _unmapped_trigger(path: str, graph: _Graph, tier_dirs: tuple[str, ...]) -> str | None:
     """Why a changed file no test reaches still cannot be left out, as what follows `it`, or None where
     leaving it out is right. A file the graph does not hold (a data file, Python in a hidden or
     output directory) is something no import graph describes. A Python helper inside the tier that
@@ -404,42 +541,166 @@ def _unmapped_trigger(path: str, graph: _Graph, tier_dir: str) -> str | None:
     else that nobody imports is only reported, as `unattributed`."""
     if path not in graph.paths:
         return "is not mapped to any test and no test mentions it"
-    if path.startswith(f"{tier_dir}/"):
+    if tier_dir := next((tier for tier in tier_dirs if path.startswith(f"{tier}/")), None):
         return f"is a helper under {tier_dir} that no test imports (it may be loaded by name)"
     return None
 
 
-def _tests_for(tree: _Tree, path: str, exists: bool) -> tuple[dict[str, str], dict[str, str], set[str]]:
-    """The tests the import closure and the name select for one changed file, with the reason for
-    each; the ones a depth bound cut, with the reason each would have been selected; and the ones
-    that are the file's own area, which is a test that changed or one named for the file, whether
-    or not it also imports it. A heavy test runs for the second and not for an import alone."""
-    why: dict[str, str] = {}
-    cut: dict[str, str] = {}
-    own: set[str] = set()
-    if not exists:
-        return why, cut, own
-    if path in tree.tier:
-        why[path] = "test changed"
-        own.add(path)
-    if path not in tree.graph.paths:
-        return why, cut, own
+def _bound(tree: _Tree, test: str) -> int | None:
+    """How many import hops reach this test. `safe` takes the caller's bound, none by default. The
+    narrowed scopes also read the repo's per-tier `depth`, and a branch follows a unit test's direct
+    import and nothing else."""
+    if not tree.narrowed:
+        return tree.depth
+    if tree.branch:
+        return 1 if _inside(test, (tree.unit_dir,)) else 0
+    bounds = [tree.depth, *(hops for tier, hops in tree.rules.depth.items() if _inside(test, (tier.strip("/"),)))]
+    return min((bound for bound in bounds if bound is not None), default=None)
+
+
+@dataclass
+class _Picks:
+    """What one changed file selects: the tests with the reason for each; the ones left out of reach,
+    with the reason each would have been selected; the ones that are the file's own area (changed,
+    named for it or coupled to it, which a heavy test runs for and an import alone does not); and
+    how many unit tests import it, when that made it a hub."""
+
+    why: dict[str, str] = field(default_factory=dict)
+    cut: dict[str, str] = field(default_factory=dict)
+    own: set[str] = field(default_factory=set)
+    hub: int = 0
+
+
+def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | None:
+    """Why an importer is not selected, or None where it is."""
+    if hub and hops == 1:
+        return f"left to the merge, {hub} unit tests import it directly: {note}"
+    bound = _bound(tree, test)
+    if bound is None or hops <= bound:
+        return None
+    return f"left to the merge: {note}" if tree.branch else f"beyond depth {bound}: {note}"
+
+
+def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
     reached = _reached_from(tree.graph, path)
+    if tree.branch and tree.rules.hub:
+        unit = (test for test in tree.tier if _inside(test, (tree.unit_dir,)))
+        direct = sum(1 for test in unit if reached.get(test, (0, ""))[0] == 1)
+        picks.hub = direct if direct > tree.rules.hub else 0
     for importer, (hops, _) in reached.items():
         if importer not in tree.tier:
             continue
         note = _hops_note(path, importer, reached)
-        if tree.depth is not None and hops > tree.depth:
-            cut.setdefault(importer, f"beyond depth {tree.depth}: {note}")
+        if left := _left_out(tree, importer, hops, note, picks.hub):
+            picks.cut.setdefault(importer, left)
         else:
-            why.setdefault(importer, note)
-    if not _is_test_file(path):
-        names = _named_for(PurePosixPath(path).stem)
-        for test in tree.tier:
-            if PurePosixPath(test).name in names:
-                why.setdefault(test, f"named for {path}")
-                own.add(test)
-    return why, cut, own
+            picks.why.setdefault(importer, note)
+
+
+def _follow_name(tree: _Tree, path: str, picks: _Picks) -> None:
+    # A branch reads no test's text, so there the name is what ties a data file to its test too.
+    module = path in tree.graph.paths and not _is_test_file(path)
+    if not (module or (tree.branch and not path.endswith(".py"))):
+        return
+    names = _named_for(PurePosixPath(path).stem.replace("-", "_"))
+    for test in tree.tier:
+        if PurePosixPath(test).name in names:
+            picks.why.setdefault(test, f"named for {path}")
+            picks.own.add(test)
+
+
+def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
+    """The tests the import closure, the name, a mention and the couplings select for one changed
+    file. `follow` is false for a file whose importers wait for the full gate."""
+    picks = _Picks()
+    if exists and path in tree.tier:
+        picks.why[path] = "test changed"
+        picks.own.add(path)
+    known = path in tree.graph.paths
+    if known and follow:
+        _follow_imports(tree, path, picks)
+    _follow_name(tree, path, picks)
+    if not picks.why:
+        for test, note in _mentions(tree.texts, path).items():
+            if tree.branch:
+                picks.cut.setdefault(test, f"left to the merge: {note}")
+            else:
+                picks.why[test] = note
+    # Added after the rest, so declaring a coupling never takes a test out of a selection.
+    for coupling in tree.rules.couplings:
+        if _matching([path], [coupling.changed]):
+            for test in _matching(tree.tier, coupling.tests):
+                picks.why.setdefault(test, f"{_COUPLED}{path}: {coupling.why}")
+                picks.own.add(test)
+    return picks
+
+
+def _hold_for_the_merge(why: dict[str, str]) -> dict[str, str]:
+    return {test: f"{note}; heavy, left to the merge (--all-heavy runs it)" for test, note in why.items()}
+
+
+@dataclass
+class _Found:
+    """What `select` gathers over the changed files."""
+
+    picked: set[str] = field(default_factory=set)
+    cut: dict[str, str] = field(default_factory=dict)
+    reasons: dict[str, dict[str, str]] = field(default_factory=dict)
+    unattributed: list[str] = field(default_factory=list)
+    outside: list[str] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+    held: dict[str, dict[str, str]] = field(default_factory=dict)
+    forced: dict[str, str] = field(default_factory=dict)
+    triggers: list[str] = field(default_factory=list)
+    left: dict[str, str] = field(default_factory=dict)
+    hubs: dict[str, int] = field(default_factory=dict)
+
+    def give_up(self, tree: _Tree, path: str, why: str) -> None:
+        """A change nothing can place: every test in `safe`, and said to wait for the full gate in a
+        narrowed scope."""
+        if tree.narrowed:
+            self.left.setdefault(path, why)
+        else:
+            self.forced[path] = why
+            self.triggers.append(f"{path} {why}")
+
+
+def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: frozenset[str]) -> None:
+    """Select for one changed file."""
+    full_only = tree.narrowed and bool(_matching([path], tree.rules.full_run_only))
+    if full_only:
+        found.left[path] = "is listed in full-run-only: its importers are not followed"
+    elif trigger := _trigger(path, exists, tree.tier_dirs):
+        found.give_up(tree, path, trigger)
+        if not tree.narrowed:
+            found.reasons[path] = {}
+            return
+    picks = _tests_for(tree, path, exists, follow=not full_only)
+    # Judged before the heavy ones are set aside: a file whose only tests are heavy has tests. In a
+    # narrowed scope so has one whose tests are all left for a later step.
+    attributed = bool(picks.why) or (tree.narrowed and bool(picks.cut))
+    if tree.branch:
+        held = _hold_for_the_merge({test: note for test, note in picks.why.items() if test in held_back})
+        why = {test: note for test, note in picks.why.items() if test not in held}
+    else:
+        why, held = _hold_back_heavy(picks.why, picks.own, held_back)
+    found.skipped = {**held, **found.skipped}
+    found.held[path] = held
+    found.reasons[path] = why
+    found.picked.update(why)
+    if picks.hub:
+        found.hubs[path] = picks.hub
+    for test, note in picks.cut.items():
+        found.cut.setdefault(test, note)
+    # A deleted test has nothing to run and nothing left to attribute.
+    if attributed or full_only or (not exists and _is_test_file(path)):
+        return
+    if _outside_tier(path, tree.tier_dirs):
+        found.outside.append(path)
+        return
+    found.unattributed.append(path)
+    if unmapped := _unmapped_trigger(path, tree.graph, tree.tier_dirs):
+        found.give_up(tree, path, unmapped)
 
 
 def select(
@@ -449,106 +710,102 @@ def select(
     depth: int | None = None,
     heavy: frozenset[str] = frozenset(),
     include_heavy: bool = False,
+    scope: str = "safe",
+    rules: Rules = NO_RULES,
 ) -> Selection:
-    """The unit tests the `changed` paths (posix, relative to `root`) make relevant.
+    """The tests the `changed` paths (posix, relative to `root`) make relevant.
 
-    Falls back to the whole tier, naming the first file that caused it, for a change to shared
-    configuration (`pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`), any `conftest.py`, a
-    deleted or renamed Python file that is not itself a test, a Python file under `src/` or `tests/`
-    that does not parse (an import graph with a hole in it proves nothing), and a non-Python file
-    that no test mentions. Whether a file was deleted is read off the disk, so the caller should
-    list a rename as its two paths — `git diff --no-renames` does.
+    In the `safe` scope it falls back to every test, naming the first file that caused it, for a
+    change to shared configuration (`pyproject.toml`, `uv.lock`, `pytest.ini`, `tox.ini`), any
+    `conftest.py`, a deleted or renamed Python file that is not itself a test, a Python file under
+    `src/` or `tests/` that does not parse (an import graph with a hole in it proves nothing), and a
+    non-Python file that no test mentions. Whether a file was deleted is read off the disk, so the
+    caller should list a rename as its two paths — `git diff --no-renames` does.
+
+    `merge` and `branch` never fall back: each such file is listed in `Selection.left` as waiting for
+    the full gate, and a deleted module is followed to whatever still imports it. They read
+    `rules.full_run_only` and `rules.depth`; `branch` also takes only a unit test's direct import
+    (none at all for a module more than `rules.hub` unit tests import), no text mention and no heavy
+    file. Couplings and smoke tests count in every scope.
 
     `depth` bounds how many import hops count. None, the default, is no bound; a bounded run
     reports the tests it left out in `Selection.indirect` instead of dropping them.
 
-    `heavy` is the set of expensive test files (`resolve_heavy`). A heavy test runs when it is the
-    change's own area — it changed, is named for a changed file, or mentions one — and not for an
-    import alone, since heavy tests import widely; it is listed in `Selection.skipped_heavy`
-    instead, with the reason. `include_heavy` turns that off. A fallback runs the whole tier, heavy
-    files included, and the full gate and `--verify` run them too: skipped is never ignored."""
+    `heavy` is the set of expensive test files (`resolve_heavy`). Outside `branch` a heavy test runs
+    when it is the change's own area — it changed, is named for a changed file, mentions one or is
+    coupled to one — and not for an import alone, since heavy tests import widely; it is listed in
+    `Selection.skipped_heavy` instead, with the reason. `include_heavy` turns that off. A fallback
+    runs every test, heavy files included, and the full gate and `--verify` run them too: skipped is
+    never ignored."""
     paths = tuple(sorted(set(changed)))
-    graph = _build_graph(root)
-    tier = tier_tests(root)
-    tier_dir = _tier_dir(root)
-    tree = _Tree(graph=graph, tier=tier, tier_dir=tier_dir, texts=_test_texts(root, tier), depth=depth)
-    held_back = frozenset() if include_heavy else heavy
-
-    picked: set[str] = set()
-    cut: dict[str, str] = {}
-    reasons: dict[str, dict[str, str]] = {}
-    unattributed: list[str] = []
-    outside: list[str] = []
-    skipped: dict[str, str] = {}
-    held_for: dict[str, dict[str, str]] = {}
-    forced: dict[str, str] = {}
-    triggers = [f"{path} does not parse" for path in graph.broken]
-
+    gone = [path for path in paths if path.endswith(".py") and not (root / path).is_file()] if scope != "safe" else []
+    graph = _build_graph(root, gone)
+    tier = tier_tests(root, rules.tiers)
+    tree = _Tree(
+        graph=graph,
+        tier=tier,
+        tier_dirs=_tier_dirs(root, rules.tiers),
+        unit_dir=_tier_dir(root),
+        texts=_test_texts(root, tier),
+        depth=depth,
+        scope=scope,
+        rules=rules,
+    )
+    held_back = frozenset[str]() if include_heavy else heavy
+    found = _Found()
+    for path in graph.broken:
+        found.give_up(tree, path, "does not parse")
     for path in paths:
-        exists = (root / path).is_file()
-        if trigger := _trigger(path, exists, tier_dir):
-            forced[path] = trigger
-            triggers.append(f"{path} {trigger}")
-            reasons[path] = {}
-            continue
-        why, beyond, own = _tests_for(tree, path, exists)
-        if not why:
-            why = _mentions(tree.texts, path)
-        # Judged before the heavy ones are set aside: a file whose only tests are heavy has tests.
-        attributed = bool(why)
-        why, held = _hold_back_heavy(why, own, held_back)
-        skipped = {**held, **skipped}
-        held_for[path] = held
-        reasons[path] = why
-        picked.update(why)
-        for test, note in beyond.items():
-            cut.setdefault(test, note)
-        # A deleted test has nothing to run and nothing left to attribute.
-        if attributed or (not exists and _is_test_file(path)):
-            continue
-        if _outside_tier(path, tier_dir):
-            outside.append(path)
-            continue
-        unattributed.append(path)
-        if unmapped := _unmapped_trigger(path, graph, tier_dir):
-            forced[path] = unmapped
-            triggers.append(f"{path} {unmapped}")
+        _place(tree, found, path, (root / path).is_file(), held_back)
 
-    if triggers:
-        extra = f" (and {len(triggers) - 1} more)" if len(triggers) > 1 else ""
+    tiers = declared_tiers(root, rules.tiers)
+    if found.triggers:
+        extra = f" (and {len(found.triggers) - 1} more)" if len(found.triggers) > 1 else ""
         return Selection(
             changed=paths,
             tests=tuple(tier),
             total=len(tier),
             indirect=(),
-            unattributed=tuple(unattributed),
-            reasons=reasons,
-            fallback=triggers[0] + extra,
-            triggers=forced,
-            out_of_tier=tuple(outside),
+            unattributed=tuple(found.unattributed),
+            reasons=found.reasons,
+            fallback=found.triggers[0] + extra,
+            triggers=found.forced,
+            out_of_tier=tuple(found.outside),
+            tiers=tiers,
         )
+    smoke = tuple(_matching(tier, rules.smoke)) if paths else ()
+    if tree.branch:
+        held = _hold_for_the_merge({test: "smoke" for test in smoke if test in held_back})
+        found.skipped = {**held, **found.skipped}
+        smoke = tuple(test for test in smoke if test not in held)
+    picked = found.picked | set(smoke)
     # A test the bound cut for one file but another file selected is not missing.
-    indirect = tuple(sorted(set(cut) - picked))
+    indirect = tuple(sorted(set(found.cut) - picked - set(found.skipped)))
     return Selection(
         changed=paths,
         tests=tuple(sorted(picked)),
         total=len(tier),
         indirect=indirect,
-        unattributed=tuple(unattributed),
-        reasons=reasons,
-        cut_reasons={test: cut[test] for test in indirect},
-        out_of_tier=tuple(outside),
+        unattributed=tuple(found.unattributed),
+        reasons=found.reasons,
+        cut_reasons={test: found.cut[test] for test in indirect},
+        out_of_tier=tuple(found.outside),
         # One that another file's own-area rule selected is running, so it is not skipped.
-        skipped_heavy={test: skipped[test] for test in sorted(skipped) if test not in picked},
-        held_heavy={path: held for path, held in held_for.items() if held},
+        skipped_heavy={test: found.skipped[test] for test in sorted(found.skipped) if test not in picked},
+        held_heavy={path: held for path, held in found.held.items() if held},
+        scope=scope,
+        tiers=tiers,
+        left=found.left,
+        hubs=found.hubs,
+        smoke=smoke,
     )
 
 
-def select_everything(root: Path, reason: str, changed: Sequence[str] = ()) -> Selection:
+def select_everything(root: Path, reason: str, changed: Sequence[str] = (), *, rules: Rules = NO_RULES) -> Selection:
     """The whole unit tier, for a caller that could not tell what changed (no merge base, not a
     git checkout). Same shape as a fallback `select` returns, so everything downstream treats the
     two alike."""
-    tier = tier_tests(root)
+    tier = tier_tests(root, rules.tiers)
     return Selection(
         changed=tuple(sorted(set(changed))),
         tests=tuple(tier),
@@ -557,6 +814,7 @@ def select_everything(root: Path, reason: str, changed: Sequence[str] = ()) -> S
         unattributed=(),
         reasons={},
         fallback=reason,
+        tiers=declared_tiers(root, rules.tiers),
     )
 
 
@@ -564,7 +822,7 @@ def outside_selection(root: Path, selection: Selection) -> tuple[str, ...]:
     """The unit-tier test files a selection left out: what `--verify` runs to see whether any of
     them fails."""
     chosen = set(selection.tests)
-    return tuple(test for test in tier_tests(root) if test not in chosen)
+    return tuple(test for test in tier_tests(root, selection.tiers) if test not in chosen)
 
 
 @dataclass(frozen=True)
@@ -635,12 +893,60 @@ def summary_line(selection: Selection) -> str:
     if selection.unattributed:
         line += f"; {len(selection.unattributed)} unattributed (inv test.related --explain)"
     if selection.indirect:
-        line += f"; {len(selection.indirect)} beyond the depth bound"
+        beyond = "left to the merge" if selection.scope == "branch" else "beyond the depth bound"
+        line += f"; {len(selection.indirect)} {beyond}"
     if selection.out_of_tier:
-        line += f"; {len(selection.out_of_tier)} outside the unit tier"
+        line += f"; {len(selection.out_of_tier)} {_outside_title(selection)}"
     if selection.skipped_heavy:
         line += f"; {len(selection.skipped_heavy)} heavy skipped (--all-heavy runs them)"
     return line
+
+
+def _outside_title(selection: Selection) -> str:
+    return "outside the selected tiers" if selection.tiers else "outside the unit tier"
+
+
+_MISSES = {
+    "merge": (
+        "scope merge: imports only as deep as [test.depth] says, and no change runs every test; "
+        "`inv quality.check` covers the rest before a push"
+    ),
+    "branch": (
+        "scope branch: changed, named, coupled and smoke tests and a unit test's direct import, no heavy "
+        "file; `inv test.related --scope merge` covers the rest at the merge, `inv quality.check` everything"
+    ),
+}
+
+
+def scope_lines(selection: Selection) -> list[str]:
+    """What a narrowed scope accepts missing, then each thing it left for a later step. Nothing in
+    `safe`, and nothing for a selection that fell back to every test."""
+    if selection.scope not in _MISSES or selection.fallback:
+        return []
+    lines = [_MISSES[selection.scope]]
+    lines.extend(
+        f"left to the merge: {path} is imported directly by {count} unit tests, more than [test] hub"
+        for path, count in selection.hubs.items()
+    )
+    lines.extend(f"left to the full gate: {path} {why}" for path, why in selection.left.items())
+    return lines
+
+
+def wide_causes(selection: Selection, limit: int) -> list[tuple[str, int]]:
+    """The single causes that selected more than `limit` test files, widest first. A cause is a
+    changed file, or a coupling's own reason, so ten changed files under one coupling count once.
+    A `limit` of 0 names nothing."""
+    selected = set(selection.tests)
+    tests: dict[str, set[str]] = {}
+    for path, picks in selection.reasons.items():
+        for test, note in picks.items():
+            if test not in selected:
+                continue
+            coupled = note.startswith(_COUPLED)
+            cause = f'the coupling "{note.partition(": ")[2]}"' if coupled else path
+            tests.setdefault(cause, set()).add(test)
+    found = ((cause, len(files)) for cause, files in tests.items() if limit and len(files) > limit)
+    return sorted(found, key=lambda item: (-item[1], item[0]))
 
 
 def _still_held(selection: Selection, path: str) -> dict[str, str]:
@@ -667,14 +973,19 @@ def explain_lines(selection: Selection) -> list[str]:
         elif path in selection.triggers:
             lines.append(f"  (every test, because it {selection.triggers[path]})")
         elif path in selection.out_of_tier:
-            lines.append("  (outside the unit tier: not run here)")
+            lines.append(f"  ({_outside_title(selection)}: not run here)")
+        elif path in selection.left:
+            lines.append(f"  (left to the full gate, because it {selection.left[path]})")
         else:
             lines.append("  (no test)")
     cut = [f"{test}  <- {selection.cut_reasons.get(test, 'beyond the depth bound')}" for test in selection.indirect]
+    if selection.smoke:
+        lines.append("smoke:")
+        lines.extend(f"  {test}" for test in selection.smoke)
     for title, items in (
         ("unattributed:", selection.unattributed),
         ("beyond depth:", tuple(cut)),
-        ("outside the unit tier:", selection.out_of_tier),
+        (f"{_outside_title(selection)}:", selection.out_of_tier),
         ("skipped heavy:", tuple(f"{test}  <- {why}" for test, why in selection.skipped_heavy.items())),
     ):
         lines.append(title)

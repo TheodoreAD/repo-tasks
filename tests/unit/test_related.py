@@ -11,14 +11,19 @@ from pathlib import Path
 import pytest
 
 from repo_tasks.related import (
+    Coupling,
+    Rules,
     explain_lines,
     find_misses,
     heavy_problems,
     outside_selection,
     resolve_heavy,
+    rules_problems,
+    scope_lines,
     select,
     select_everything,
     summary_line,
+    wide_causes,
 )
 
 _LEAF = "src/pkg/leaf.py"
@@ -665,3 +670,171 @@ def test_the_build_and_session_files_change_everything_like_the_other_shared_con
     selection = select(tree, [name])
     assert selection.everything
     assert name in (selection.fallback or "")
+
+
+# -- scopes, couplings, smoke and the other declarations ------------------------------------------
+
+_INTEGRATION = "tests/integration/test_flow.py"
+
+
+def _rules(**declared) -> Rules:
+    return Rules(**declared)
+
+
+def test_a_repo_that_declares_nothing_selects_the_same_in_the_default_scope(tree):
+    assert select(tree, [_LEAF], rules=_rules()) == select(tree, [_LEAF])
+    assert scope_lines(select(tree, [_LEAF])) == []
+
+
+def test_a_branch_takes_a_direct_import_and_leaves_the_deeper_ones_to_the_merge(tree):
+    _write(tree, {"tests/unit/test_mid_user.py": "from pkg import mid\n"})
+    selection = select(tree, [_MID], scope="branch")
+    assert selection.tests == ("tests/unit/test_mid_user.py",)
+    assert selection.indirect == (_TEST_TOP,)
+    assert selection.cut_reasons[_TEST_TOP].startswith("left to the merge: transitive import of")
+    assert "1 left to the merge" in summary_line(selection)
+    assert "`inv test.related --scope merge`" in scope_lines(selection)[0]
+
+
+def test_a_branch_leaves_a_hub_to_the_merge_and_says_so(tree):
+    for name in ("a", "b"):
+        _write(tree, {f"tests/unit/test_{name}.py": "from pkg.other import OTHER\n"})
+    selection = select(tree, ["src/pkg/other.py"], scope="branch", rules=_rules(hub=2))
+    assert selection.tests == (_TEST_OTHER,)  # named for the module, so the hub does not hold it
+    assert selection.hubs == {"src/pkg/other.py": 3}
+    assert selection.unattributed == ()
+    assert any("src/pkg/other.py is imported directly by 3 unit tests" in line for line in scope_lines(selection))
+
+
+def test_a_branch_reads_no_text_and_says_the_mention_waits_for_the_merge(tree):
+    selection = select(tree, ["README.md"], scope="branch")
+    assert selection.tests == ()
+    assert selection.cut_reasons[_TEST_DOCS] == "left to the merge: text mention of README.md"
+    assert selection.left == {}
+    assert select(tree, ["README.md"], scope="merge").tests == (_TEST_DOCS,)
+
+
+def test_a_branch_ties_a_data_file_to_the_test_named_for_it(tree):
+    _write(tree, {"data/solo.yaml": "a: 1\n"})
+    assert select(tree, ["data/solo.yaml"], scope="branch").tests == (_TEST_SOLO,)
+
+
+def test_a_branch_runs_no_heavy_file_whatever_picked_it(tree):
+    selection = select(tree, [_TEST_OTHER], scope="branch", heavy=frozenset({_TEST_OTHER}))
+    assert selection.tests == ()
+    assert "left to the merge" in selection.skipped_heavy[_TEST_OTHER]
+    everything = select(tree, [_TEST_OTHER], scope="branch", heavy=frozenset({_TEST_OTHER}), include_heavy=True)
+    assert everything.tests == (_TEST_OTHER,)
+
+
+@pytest.mark.parametrize("scope", ["merge", "branch"])
+@pytest.mark.parametrize(
+    "changed",
+    ["pyproject.toml", "tests/unit/conftest.py", "src/pkg/gone.py", "docs/unmentioned.md"],
+)
+def test_a_narrowed_scope_never_runs_everything_and_lists_what_waits(tree, scope, changed):
+    selection = select(tree, [changed], scope=scope)
+    assert not selection.everything
+    assert selection.tests == ()
+    assert changed in selection.left
+    assert any(f"left to the full gate: {changed}" in line for line in scope_lines(selection))
+    assert f"{changed}\n  (left to the full gate, because it" in "\n".join(explain_lines(selection))
+
+
+@pytest.mark.parametrize("scope", ["merge", "branch"])
+def test_a_narrowed_scope_follows_a_deleted_module_to_what_still_imports_it(tree, scope):
+    (tree / "src/pkg/other.py").unlink()
+    selection = select(tree, ["src/pkg/other.py"], scope=scope)
+    assert selection.tests == (_TEST_OTHER,)
+    assert "src/pkg/other.py" in selection.left
+
+
+def test_a_merge_bounds_the_depth_by_tier(tree):
+    selection = select(tree, [_LEAF], scope="merge", rules=_rules(depth={"tests/unit": 2}))
+    assert selection.indirect == (_TEST_TOP,)
+    assert selection.unattributed == ()
+    assert select(tree, [_LEAF], scope="safe", rules=_rules(depth={"tests/unit": 2})).tests == (_TEST_TOP,)
+
+
+@pytest.mark.parametrize(("scope", "follows"), [("safe", True), ("merge", False), ("branch", False)])
+def test_full_run_only_stops_the_importers_in_the_narrowed_scopes_alone(tree, scope, follows):
+    _write(tree, {"tests/unit/test_user.py": "from pkg.other import OTHER\n"})
+    selection = select(tree, ["src/pkg/other.py"], scope=scope, rules=_rules(full_run_only=("src/pkg/oth*.py",)))
+    assert ("tests/unit/test_user.py" in selection.tests) is follows
+    assert _TEST_OTHER in selection.tests  # named for the module, which waits for nothing
+    assert ("src/pkg/other.py" in selection.left) is not follows
+
+
+@pytest.mark.parametrize("scope", ["safe", "merge", "branch"])
+def test_a_coupling_selects_its_tests_in_every_scope(tree, scope):
+    rules = _rules(couplings=(Coupling("assets/**", ("tests/*/test_solo.py",), "maps"),))
+    _write(tree, {"assets/maps/town.yaml": "a: 1\n"})
+    selection = select(tree, ["assets/maps/town.yaml"], scope=scope, rules=rules)
+    assert selection.tests == (_TEST_SOLO,)
+    assert selection.reasons["assets/maps/town.yaml"][_TEST_SOLO] == "coupling for assets/maps/town.yaml: maps"
+    assert selection.left == {}
+
+
+def test_a_coupling_adds_to_a_mention_and_never_replaces_it(tree):
+    rules = _rules(couplings=(Coupling("README.md", (_TEST_SOLO,), "docs"),))
+    assert select(tree, ["README.md"], rules=rules).tests == (_TEST_DOCS, _TEST_SOLO)
+
+
+def test_a_single_star_stays_in_one_directory(tree):
+    rules = _rules(couplings=(Coupling("assets/*", (_TEST_SOLO,), "top level"),))
+    _write(tree, {"assets/maps/town.yaml": "a: 1\n"})
+    assert select(tree, ["assets/maps/town.yaml"], rules=rules).everything
+
+
+def test_every_selection_includes_the_smoke_tests_but_a_change_of_nothing(tree):
+    rules = _rules(smoke=(_TEST_SOLO,))
+    selection = select(tree, ["src/pkg/other.py"], rules=rules)
+    assert selection.tests == (_TEST_OTHER, _TEST_SOLO)
+    assert f"smoke:\n  {_TEST_SOLO}" in "\n".join(explain_lines(selection))
+    assert select(tree, [], rules=rules).tests == ()
+
+
+def test_declared_tiers_are_selected_from_and_a_branch_takes_no_import_outside_the_unit_one(tree):
+    _write(tree, {_INTEGRATION: "from pkg.other import OTHER\n"})
+    rules = _rules(tiers=("tests/unit", "tests/integration"))
+    merged = select(tree, ["src/pkg/other.py"], scope="merge", rules=rules)
+    assert merged.tests == (_INTEGRATION, _TEST_OTHER)
+    assert merged.tiers == ("tests/unit", "tests/integration")
+    assert select(tree, ["src/pkg/other.py"], scope="branch", rules=rules).tests == (_TEST_OTHER,)
+    assert resolve_heavy(tree, [_INTEGRATION], rules.tiers) == (frozenset({_INTEGRATION}), ())
+
+
+@pytest.mark.parametrize(
+    ("rules", "said"),
+    [
+        (Rules(tiers=("tests/e2e",)), "does not exist"),
+        (Rules(couplings=(Coupling("a", ("tests/unit/test_gone.py",), "w"),)), "matches no test file"),
+        (Rules(smoke=("tests/unit/test_gone.py",)), "matches no test file"),
+        (Rules(unknown=("coupling",)), "is not one that is read"),
+    ],
+    ids=["tier", "coupling", "smoke", "key"],
+)
+def test_a_declaration_that_does_nothing_is_reported(tree, rules, said):
+    (problem,) = rules_problems(tree, rules)
+    assert said in problem
+
+
+def test_one_cause_behind_many_test_files_is_named_with_the_count(tree):
+    for name in ("a", "b"):
+        _write(tree, {f"tests/unit/test_{name}.py": "from pkg.other import OTHER\n"})
+    selection = select(tree, ["src/pkg/other.py"])
+    assert wide_causes(selection, 2) == [("src/pkg/other.py", 3)]
+    assert wide_causes(selection, 3) == []
+    assert wide_causes(selection, 0) == []
+
+
+def test_changed_files_under_one_coupling_count_as_one_cause(tree):
+    _write(tree, {"assets/a.yaml": "", "assets/b.yaml": ""})
+    rules = _rules(couplings=(Coupling("assets/*", ("tests/unit/test_[st]*.py",), "art"),))
+    selection = select(tree, ["assets/a.yaml", "assets/b.yaml"], rules=rules)
+    assert wide_causes(selection, 1) == [('the coupling "art"', 2)]
+
+
+def test_a_deleted_file_a_test_mentions_still_selects_that_test(tree):
+    (tree / "README.md").unlink()
+    assert select(tree, ["README.md"]).tests == (_TEST_DOCS,)

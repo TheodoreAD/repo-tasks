@@ -470,6 +470,33 @@ selection that fails, with the changed file that should have selected it. `[test
 runs them; none by default). `REPO_TASKS_LEDGER=1` makes `test.unit` and `test.related` share the
 machine's workers through `~/.local/state/repo-tasks/ledger`, for several sessions on one box.
 
+`--scope` picks how much `test.related` takes, and `inv quality.related --scope` passes it on.
+`safe` is the default and is everything above. `merge` is for a branch being merged and `branch` for
+the work on one: both are narrower, never run every test, and print what they leave to a later step.
+A branch takes the changed, named, coupled and smoke tests and a unit test's direct import, and no
+heavy file. A repo tunes this in `repo-tasks.toml`, every key empty by default:
+
+```toml
+[test]
+scope = "merge" # this repo's default, instead of safe
+tiers = ["tests/unit", "tests/integration"] # the folders selection picks from
+smoke = ["tests/unit/test_smoke.py"] # in every selection
+full-run-only = ["src/pkg/config.py"] # merge, branch: its importers wait for the full gate
+hub = 12 # branch: a module more unit tests import is left to the merge
+wide-cause = 25 # say when one cause picks more test files than this
+
+[test.depth] # merge: how many import hops, per tier
+"tests/unit" = 3
+"tests/integration" = 1
+
+[[test.couplings]] # a link no import shows
+changed = "assets/maps/**"
+tests = ["tests/integration/test_maps.py"]
+why = "maps"
+```
+
+A glob's `*` stays in one directory and `**` crosses them.
+
 `inv test.integration` exercises `dist.py`/`docker.py`/`helm.py`/`version.py` — including the whole
 `tests/fixtures/sample-service` round trip — against a real local `pypi-server` and a real local
 `registry:3` container. It needs a reachable Docker daemon and is never part of `check`/`precommit`.

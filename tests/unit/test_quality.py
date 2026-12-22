@@ -372,9 +372,9 @@ def test_check_and_precommit_are_the_full_gate_and_unchanged_by_related():
 
 def test_related_swaps_the_unit_step_for_the_related_run_and_does_not_add_to_it():
     # Both would pay the unit tier twice, which is the cost this task exists to cut.
-    assert testing.related in quality.related.pre
+    assert testing.related not in quality.related.pre  # run by the body, which can pass the scope on
     assert testing.unit not in quality.related.pre
-    assert _names(quality.related.pre) == [*_FULL_GATE[:-1], "related"]
+    assert _names(quality.related.pre) == _FULL_GATE[:-1]
 
 
 def test_related_is_published_once_as_quality_related():
@@ -382,8 +382,9 @@ def test_related_is_published_once_as_quality_related():
     assert "unit" not in quality.ns.tasks
 
 
-def test_related_ends_with_the_verdict_line(monkeypatch):
-    seen: list[str] = []
+def test_related_runs_the_related_tests_in_its_scope_and_ends_with_the_verdict_line(monkeypatch):
+    seen: list[str | None] = []
+    monkeypatch.setattr(quality, "related_tests", lambda c, scope=None: seen.append(scope))
     monkeypatch.setattr(quality, "verdict", seen.append)
-    quality.related.body(MockContext())
-    assert seen == ["quality.related"]
+    quality.related.body(MockContext(), scope="branch")
+    assert seen == ["branch", "quality.related"]

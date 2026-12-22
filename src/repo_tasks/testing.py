@@ -29,17 +29,22 @@ from .configs import require_tool
 from .ledger import Grant, default_ledger, hold
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
-from .projects import heavy_tests, locked_dev_packages, trunk_branch
+from .projects import heavy_tests, locked_dev_packages, selection_rules, trunk_branch
 from .related import (
+    SCOPES,
+    Rules,
     Selection,
     explain_lines,
     find_misses,
     heavy_problems,
     outside_selection,
     resolve_heavy,
+    rules_problems,
+    scope_lines,
     select,
     select_everything,
     summary_line,
+    wide_causes,
 )
 from .requirements import DOCKER, requires
 
@@ -290,12 +295,27 @@ def _batched_args(tests: Sequence[str], flags: str = "") -> list[str]:
     return [" ".join(part for part in (lead, *batch) if part) for batch in batches]
 
 
+def _tier_args(tests: Sequence[str], tiers: tuple[str, ...], flags: str = "") -> list[str]:
+    """`_batched_args`, with each declared tier in its own command: a tier may guard what its tests
+    open, which it can only do in a process of its own."""
+    if not tiers:
+        return _batched_args(tests, flags)
+    return [
+        args
+        for tier in tiers
+        if (mine := [test for test in tests if test.startswith(f"{tier}/")])
+        for args in _batched_args(mine, flags)
+    ]
+
+
 def _related_args(selection: Selection) -> list[str]:
     """The pytest arguments for a selection, one string per command. The whole tier is what `unit`
-    runs, flags and all, so a fallback and a plain `test.unit` are the same command."""
+    runs, flags and all, so a fallback and a plain `test.unit` are the same command; with declared
+    tiers, a fallback names each folder instead."""
     if selection.everything:
-        return [_xdist_args()]
-    return _batched_args(selection.tests)
+        xdist = _xdist_args()
+        return [f"{xdist} {tier}".strip() for tier in selection.tiers] or [xdist]
+    return _tier_args(selection.tests, selection.tiers)
 
 
 def _failing_files(output: str) -> list[str]:
@@ -327,7 +347,7 @@ def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -
     require_tool("pytest")
     failed: list[str] = []
     exited = 0
-    for args in _batched_args(rest, "-rfE"):
+    for args in _tier_args(rest, selection.tiers, "-rfE"):
         # `hide=False` is the marker that keeps the run streaming under report mode, and the output
         # is still captured on the result, which is where the failing files are read from.
         result = c.run(f"pytest {_clamped(args, grant)}", echo=True, warn=True, hide=False)
@@ -358,20 +378,39 @@ def _verify(c: Context, root: Path, selection: Selection, grant: Grant | None) -
     raise Exit(code=exited)
 
 
-def _declared_heavy(root: Path) -> frozenset[str]:
-    """The heavy-list files `repo-tasks.toml` declares, with a warning printed for every entry that
-    names no unit-tier test. A malformed list stops the task with the file and key named."""
+def _declared(root: Path) -> tuple[Rules, frozenset[str]]:
+    """What `repo-tasks.toml`'s `[test]` table declares, with a warning printed for every entry that
+    does nothing. A value of the wrong shape stops the task with the file and key named."""
     try:
+        rules = selection_rules(root)
         declared = heavy_tests(root)
     except ValueError as error:
         raise Exit(f"[test.related] {error}", code=1) from error
-    for problem in heavy_problems(root, declared):
+    for problem in [*rules_problems(root, rules), *heavy_problems(root, declared, rules.tiers)]:
         print(f"[test.related] warning: {problem}")
-    return resolve_heavy(root, declared)[0]
+    return rules, resolve_heavy(root, declared, rules.tiers)[0]
+
+
+def _scope(asked: str | None, rules: Rules) -> str:
+    """The scope to run in: the flag, else the repo's own default, else `safe`."""
+    chosen = asked or rules.scope or "safe"
+    if chosen not in SCOPES:
+        raise Exit(f"[test.related] --scope must be one of {', '.join(SCOPES)}, not {chosen!r}", code=1)
+    return chosen
+
+
+def _print_left_out(selection: Selection, rules: Rules) -> None:
+    """What a narrowed scope left for later, and any one cause that selected too much."""
+    for line in scope_lines(selection):
+        print(f"[test.related] {line}")
+    for cause, count in wide_causes(selection, rules.wide_cause):
+        print(f"[test.related] wide: {count} test files for one cause, {cause}")
 
 
 @task(
     help={
+        "scope": "How much to select: safe (default, or [test] scope), merge or branch; the narrower two "
+        "print what they leave out",
         "base": "Branch to measure the change against (merge base); default: origin/HEAD, main, master, an upstream",
         "staged": "Only what is staged: the index against HEAD, as a commit is about to contain",
         "explain": "Print each changed file, the tests it selects and why, then what nothing maps to",
@@ -389,6 +428,7 @@ def related(
     dry_run: bool = False,
     verify: bool = False,
     all_heavy: bool = False,
+    scope: str | None = None,
 ):
     """Run the unit tests this change makes relevant, instead of all of them.
 
@@ -405,6 +445,11 @@ def related(
     `--all-heavy` runs them anyway, and the full gate and `--verify` always do. An entry that
     matches no unit-tier file is printed as a warning on every run, never dropped silently.
 
+    `--scope` picks how much to take. `safe`, the default, is everything above. `merge` and `branch`
+    are narrower, never run every test, and print what they leave to a later step; `repo-tasks.toml`'s
+    `[test]` table tunes them (`scope` sets this repo's default), and adds `tiers`, `couplings` and
+    `smoke`, which count in every scope.
+
     `--verify` is how the selection is checked against reality: it runs the selection, and when that
     passes, the rest of the unit tier as well. A test outside the selection that fails is a **miss**,
     printed with the changed file that should have selected it, and the task exits with the failing
@@ -414,11 +459,12 @@ def related(
     A shortcut for the inner loop: `quality.check` stays the full gate and the net under it."""
     changes = _read_changes(c, base, staged)
     root = Path.cwd()
-    heavy = _declared_heavy(root)
+    rules, heavy = _declared(root)
+    chosen = _scope(scope, rules)
     selection = (
-        select_everything(root, changes.unreadable)
+        select_everything(root, changes.unreadable, rules=rules)
         if changes.unreadable
-        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy)
+        else select(root, changes.files, heavy=heavy, include_heavy=all_heavy, scope=chosen, rules=rules)
     )
     commands = _related_args(selection)
     if explain:
@@ -427,11 +473,12 @@ def related(
         print("\n".join(lines[1:]))
     elif not dry_run or not commands:
         print(f"[test.related] {summary_line(selection)}")
+    _print_left_out(selection, rules)
     if dry_run:
         for args in commands:
             print(f"pytest {args}".strip())
         if verify and not selection.everything:
-            for args in _batched_args(outside_selection(root, selection), "-rfE"):
+            for args in _tier_args(outside_selection(root, selection), selection.tiers, "-rfE"):
                 print(f"pytest {args}")
         return
     with _ledger_slot("test.related", _xdist_args()) as grant:
