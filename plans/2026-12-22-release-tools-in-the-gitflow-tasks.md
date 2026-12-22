@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: landed
 updated: 2026-12-22
 ---
 
@@ -62,3 +62,18 @@ Contract points this repository provides, beyond the pieces below:
 - [PITFALL: on Windows a lab test takes 20 to 60 seconds, almost all of it process start. The same
   lab runs in 20 seconds in WSL with eight pytest processes over disjoint test ids, so iterate there
   and run the touched tests on Windows.]
+
+## Migrated to
+
+- `contributing/release-flow.md`: the optional skills and the described sync ("What the sync pull
+  request says"), the draft pull request and its refreshes ("The release-candidate cycle"),
+  abandoned candidate tags ("Abandoning a release or hotfix branch"), and "Rehearsing a release on a
+  throwaway repository".
+- `contributing/git-operations.md`: what each step runs, and every recovery as commands.
+- `contributing/task-module-conventions.md`: refusals, exit codes and `--help`.
+- `contributing/versioning.md`: the rule for a `sync/*` branch.
+- `contributing/test-tiers.md`: how to run the lab quickly.
+
+Not migrated: the contract's text, whose parts that bind this package are in the code and the files
+above. `plans/2026-11-08-gitflow-pr-body-is-a-placeholder.md` stays open: whether `feature-finish`
+should default to `gh pr create --fill` was not part of this.
