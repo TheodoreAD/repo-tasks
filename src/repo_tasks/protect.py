@@ -18,6 +18,7 @@ from typing import NotRequired, TypedDict, cast
 from invoke import Context, task
 
 from .projects import develop_branch, trunk_branch
+from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 
 
@@ -110,7 +111,7 @@ def desired(
             ruleset(f"{trunk}-takes-merge-commits-only", trunk, GITFLOW_MAIN, main_checks),
             ruleset(f"{develop}-takes-squash-and-merge", develop, GITFLOW_DEVELOP, develop_checks),
         ]
-    raise ValueError(f"unknown model {model!r}: gitflow or trunk")
+    raise Refusal(f"unknown model {model!r}: gitflow or trunk")
 
 
 def allowed_methods(item: Ruleset) -> list[str]:

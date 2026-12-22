@@ -28,6 +28,7 @@ from .projects import (
     discover_python_projects,
     javascript_versioned,
 )
+from .refusal import Refusal
 
 _PEP440 = re.compile(
     r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"
@@ -72,7 +73,7 @@ class Version:
         local segment — is rejected by name: no file in a repo on these tasks should hold one."""
         match = _PEP440.match(text)
         if match is None:
-            raise ValueError(
+            raise Refusal(
                 f"unsupported version {text!r} — expected X.Y.Z, X.Y.ZrcN, or a dev build X.Y.Z[rcN].devN[+gHASH]"
             )
         rc, dev = match["rc"], match["dev"]
@@ -170,9 +171,9 @@ def _resolve_project(c: Context, group: str | None) -> PythonProject:
     if group is not None:
         python_projects = [p for p in python_projects if p.name == group]
         if not python_projects:
-            raise ValueError(f"no project found for group {group!r}")
+            raise Refusal(f"no project found for group {group!r}")
     if not python_projects:
-        raise ValueError("no python project found (no pyproject.toml [project] table and no workspace members)")
+        raise Refusal("no python project found (no pyproject.toml [project] table and no workspace members)")
     return python_projects[0]
 
 
@@ -194,7 +195,7 @@ def next_version(current: str, part: str, rc: bool = True) -> str:
     candidate number, `final` drops it."""
     v = Version.parse(current)
     if v.dev is not None:
-        raise ValueError(f"cannot bump from a dev build ({current!r}) — restore the committed version first")
+        raise Refusal(f"cannot bump from a dev build ({current!r}) — restore the committed version first")
     if part in ("major", "minor", "patch"):
         if part == "major":
             bumped = Version(v.major + 1, 0, 0)
@@ -205,13 +206,13 @@ def next_version(current: str, part: str, rc: bool = True) -> str:
         return Version(bumped.major, bumped.minor, bumped.patch, rc=1 if rc else None).pep440()
     if part == "rc":
         if v.rc is None:
-            raise ValueError(f"{current!r} is a final version — start a new release/hotfix rather than bumping rc")
+            raise Refusal(f"{current!r} is a final version — start a new release/hotfix rather than bumping rc")
         return Version(v.major, v.minor, v.patch, rc=v.rc + 1).pep440()
     if part == "final":
         if v.rc is None:
-            raise ValueError(f"{current!r} is already final")
+            raise Refusal(f"{current!r} is already final")
         return Version(v.major, v.minor, v.patch).pep440()
-    raise ValueError(f"unknown version part {part!r} (expected one of {', '.join(_PARTS)})")
+    raise Refusal(f"unknown version part {part!r} (expected one of {', '.join(_PARTS)})")
 
 
 def _toml_basic(value: str) -> str:
@@ -388,7 +389,7 @@ def bump_version(c: Context, part: str, group: str | None = None, tag: bool = Tr
     modules a `reportPrivateUsage` suppression apiece for importing something they legitimately
     depend on."""
     if part not in _PARTS:
-        raise ValueError(f"unknown version part {part!r} (expected one of {', '.join(_PARTS)})")
+        raise Refusal(f"unknown version part {part!r} (expected one of {', '.join(_PARTS)})")
     project = _resolve_project(c, group)
     charts = [chart for chart in discover_helm_charts(c) if chart.group == project.name]
     # The version the bump will produce, known before bump-my-version runs because `next_version` is
@@ -438,10 +439,10 @@ def set_version(c: Context, new_version: str, group: str | None = None, tag: boo
     the PEP 440 string now committed."""
     wanted = Version.parse(new_version)
     if wanted.commit is not None or (wanted.dev is not None and wanted.rc is not None):
-        raise ValueError(f"{new_version!r} is not a committed version — expected X.Y.Z, X.Y.ZrcN or X.Y.Z.devN")
+        raise Refusal(f"{new_version!r} is not a committed version — expected X.Y.Z, X.Y.ZrcN or X.Y.Z.devN")
     project = _resolve_project(c, group)
     if Version.parse(project.version).pep440() == wanted.pep440():
-        raise ValueError(f"the version is already {project.version!r} — nothing to write")
+        raise Refusal(f"the version is already {project.version!r} — nothing to write")
     charts = [chart for chart in discover_helm_charts(c) if chart.group == project.name]
     _run_bump(c, "patch", project, charts, tag, wanted if javascript_versioned() else None, wanted.pep440())
     return discover_python_projects(c)[0].version
@@ -499,7 +500,7 @@ def set_dev(c: Context, group: str | None = None) -> str:
     # process to control an answer the MockContext was already there to give. `trunkflow` asks the
     # same question the same way.
     if c.run("git status --porcelain", hide=True).stdout.strip():
-        raise ValueError(
+        raise Refusal(
             "working tree is dirty — set_dev only rewrites a clean checkout, so its undo is a plain git restore"
         )
     project = _resolve_project(c, group)
@@ -511,7 +512,7 @@ def set_dev(c: Context, group: str | None = None) -> str:
         search, replace = entry.rendered(current, new)
         text = entry.filename.read_text(encoding="utf-8")
         if search not in text:
-            raise ValueError(f"did not find {search!r} in {entry.filename.as_posix()} — nothing rewritten")
+            raise Refusal(f"did not find {search!r} in {entry.filename.as_posix()} — nothing rewritten")
         _ = entry.filename.write_text(text.replace(search, replace, 1), encoding="utf-8", newline="\n")
         print(f"[version.set_dev] {entry.filename.as_posix()}: {search.splitlines()[-1]} -> {replace.splitlines()[-1]}")
     written = [e.filename.as_posix() for e in entries]

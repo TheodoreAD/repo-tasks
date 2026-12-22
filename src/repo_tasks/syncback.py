@@ -22,6 +22,7 @@ from pathlib import Path
 from invoke import Context
 
 from .projects import current_branch
+from .refusal import Refusal
 from .shell import quote
 from .version import Version, current_version, later, next_development, set_version
 
@@ -121,7 +122,7 @@ def _settle_conflicts(c: Context, tag: str, target: str, sync_branch: str, origi
         c.run(f"git checkout {quote(original)}", echo=True)
         c.run(f"git branch -D {quote(sync_branch)}", echo=True, warn=True)
         what = ", ".join(stuck) if stuck else "(git reported a failed merge with no conflicted file)"
-        raise ValueError(
+        raise Refusal(
             f"merging {tag} into {target} conflicts in more than a version line: {what}. The sync was abandoned "
             f"and its branch removed, and the checkout is back on {original}; {tag} is already tagged and pushed, "
             f"and the finished branch is kept, so only the way back into {target} is open. To finish by hand: "

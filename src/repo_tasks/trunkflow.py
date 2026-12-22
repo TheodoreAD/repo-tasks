@@ -34,6 +34,7 @@ from . import pullrequest
 from .gitflow import support_hotfix_finalize, support_hotfix_finish, support_hotfix_start, support_start
 from .nextsteps import next_steps
 from .projects import current_branch, require_clean_tree, trunk_branch
+from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .version import bump_version, current_version, next_version
 
@@ -47,7 +48,7 @@ def _require_in_sync(c: Context, branch: str) -> None:
     c.run("git fetch --quiet origin", echo=True)
     behind = c.run(f"git rev-list --count {branch}..origin/{branch}", hide=True).stdout.strip()
     if behind != "0":
-        raise ValueError(f"{branch} is {behind} commit(s) behind origin/{branch} — pull before cutting a release")
+        raise Refusal(f"{branch} is {behind} commit(s) behind origin/{branch} — pull before cutting a release")
     ahead = c.run(f"git rev-list --count origin/{branch}..{branch}", hide=True).stdout.strip()
     if ahead != "0":
         print(f"[trunkflow.cut] {branch} is {ahead} commit(s) ahead of origin — they ship in this release")
@@ -97,7 +98,7 @@ def cut(
     branch = branch or trunk_branch()
     current = current_branch(c)
     if current != branch:
-        raise ValueError(f"on {current}, not {branch} — check out {branch} first, or pass --branch")
+        raise Refusal(f"on {current}, not {branch} — check out {branch} first, or pass --branch")
     require_clean_tree(c, "cutting a release")
     _require_in_sync(c, branch)
 
@@ -164,7 +165,7 @@ def finalize(c: Context, branch: str | None = None):
 def _require_release_branch(c: Context) -> str:
     current = current_branch(c)
     if not current.startswith("release/"):
-        raise ValueError(
+        raise Refusal(
             f"not on a release/* branch (currently on {current!r}) — check out the branch `cut --pr` made, "
             "whose pull request you just merged, then re-run this"
         )

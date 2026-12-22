@@ -33,6 +33,7 @@ from invoke import Context, task
 from . import pullrequest
 from .nextsteps import next_steps
 from .projects import current_branch, develop_branch, require_clean_tree, trunk_branch
+from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import quote
 from .skillscripts import PR_SCRIBE, RELEASE_HERALD, command, find, say_skipped
@@ -60,9 +61,7 @@ def _open_release_branch(c: Context, remote: bool = False) -> str | None:
     else:
         names = c.run('git for-each-ref --format="%(refname:short)" refs/heads/release/*', hide=True).stdout.split()
     if len(names) > 1:
-        raise ValueError(
-            f"multiple release/* branches exist ({names!r}) — finish or delete the extra one before retrying"
-        )
+        raise Refusal(f"multiple release/* branches exist ({names!r}) — finish or delete the extra one before retrying")
     return names[0] if names else None
 
 
@@ -121,7 +120,7 @@ def _require_base_current(c: Context, base: str, task_name: str) -> None:
         return
     behind = int(c.run(f"git rev-list --count {base}..origin/{base}", hide=True).stdout.strip())
     if behind:
-        raise ValueError(
+        raise Refusal(
             f"{base} is {behind} commit(s) behind origin/{base}, so the branch would be cut from an old commit — "
             f"run `git pull --ff-only origin {base}`, then re-run this"
         )
@@ -136,7 +135,7 @@ def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None
     impact = impact_since(c, develop_branch(), tag=f"v{latest.pep440()}")
     floor = floor_part(impact, latest)
     if floor is not None and _RANK[bump] < _RANK[floor]:
-        raise ValueError(
+        raise Refusal(
             f"a {bump} release is below what has been merged since v{latest.pep440()}: its commits record "
             f"`Impact: {impact}`, which needs at least a {floor} release. Start it with --bump={floor} "
             "(or a larger part), or correct the trailer on the commit that is wrong"
@@ -161,7 +160,7 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
     if latest is None:
         return (next_version(base.pep440(), "major", rc=False) if bump == "major" else base.pep440()), True
     if current.key() <= latest.key():
-        raise ValueError(
+        raise Refusal(
             f"{develop_branch()} holds {current.pep440()}, which is not above the latest release "
             f"v{latest.pep440()} — a sync was not merged. Run `inv semver.set-next` on it, then re-run this"
         )
@@ -175,7 +174,7 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
             if Version.parse(next_version(latest.pep440(), part, rc=False)).key() >= base.key()
         ]
         advice = f"--bump={fitting[0]} ships {next_version(latest.pep440(), fitting[0], rc=False)}" if fitting else ""
-        raise ValueError(
+        raise Refusal(
             f"a {bump} release would ship {version}, below {develop_branch()}'s development base "
             f"{base.pep440()}.dev0 — that branch already holds work for {base.pep440()}. Release at least that "
             f"({advice}); a patch of v{latest.pep440()} is a hotfix"
@@ -199,7 +198,7 @@ def _require_trunk_in_develop(c: Context, develop: str) -> None:
         return
     if c.run(f"git merge-base --is-ancestor origin/{trunk} {develop}", hide=True, warn=True).ok:
         return
-    raise ValueError(
+    raise Refusal(
         f"{develop} does not contain {trunk}: something that shipped never reached it, or reached it squashed. "
         f"Merge the open sync/<tag> pull request into {develop} with a MERGE COMMIT (not a squash) first; if it "
         f"was squashed, merge {trunk} into {develop} with `git merge --no-ff origin/{trunk}`, settle the version "
@@ -277,7 +276,7 @@ def _require_branch(c: Context, prefix: str, hint: str) -> str:
     one generic sentence would be the wrong kind of deduplication."""
     branch = current_branch(c)
     if not branch.startswith(prefix):
-        raise ValueError(f"not on a {prefix}* branch (currently on {branch!r}) — {hint}")
+        raise Refusal(f"not on a {prefix}* branch (currently on {branch!r}) — {hint}")
     return branch
 
 
@@ -290,7 +289,7 @@ def _release_branch(c: Context) -> str:
     from it, which is more machinery than the one call site it would serve."""
     branch = current_branch(c)
     if not branch.startswith(("release/", "hotfix/")):
-        raise ValueError(
+        raise Refusal(
             f"not on a release/* or hotfix/* branch (currently on {branch!r}) — candidates are cut from the branch "
             "that will ship"
         )
@@ -447,7 +446,7 @@ def _require_merge_commit(c: Context, branch: str, trunk: str, allow_squash: boo
         "and merge the PR again; or, to carry on anyway, re-run with --allow-squash"
     )
     if not allow_squash:
-        raise ValueError(message)
+        raise Refusal(message)
     what_happened = message.split(". Allow ", maxsplit=1)[0]
     print(f"[gitflow] --allow-squash: {what_happened}. Continuing; expect a conflict at the next sync")
 
@@ -462,7 +461,7 @@ def _publish_tag(c: Context, tag: str, trunk: str) -> None:
     if c.run(f"git ls-remote --tags origin refs/tags/{tag}", hide=True).stdout.strip():
         c.run(f"git fetch origin tag {tag}", echo=True, warn=True)
         if not c.run(f"git merge-base --is-ancestor {tag} origin/{trunk}", hide=True, warn=True).ok:
-            raise ValueError(
+            raise Refusal(
                 f"{tag} is already on origin but points outside {trunk}, so it is not this release — "
                 "do not move a published tag; find who made it and why"
             )
@@ -613,7 +612,7 @@ def support_start(c: Context, version: str, base: str):
     line cut from a branch that was never released would patch code no one shipped."""
     trunk = trunk_branch()
     if not c.run(f"git merge-base --is-ancestor {quote(base)} {trunk}", hide=True, warn=True).ok:
-        raise ValueError(
+        raise Refusal(
             f"{base} is not on {trunk}, so it is not something that shipped — a support line is cut from a "
             f"release: pass a tag (`git tag --list 'v*'`) or a commit that {trunk} contains"
         )

@@ -10,6 +10,7 @@ instead of reaching the next release.
 from invoke import Context, task
 
 from .projects import current_branch, develop_branch, trunk_branch
+from .refusal import Refusal
 from .tags import latest_release, released_versions
 from .version import Version, current_version, later, next_development, set_version
 
@@ -177,7 +178,7 @@ def verify(c: Context, group: str | None = None, branch: str | None = None):
         latest_release(c, ref="HEAD") if branch is None else latest_release(c, ref=_history_of(c, name)),
     )
     if problems:
-        raise ValueError("\n".join(problems))
+        raise Refusal("\n".join(problems))
     print(f"[semver.verify] {name}: {current_version(c, group=group)} is right for this branch")
 
 
@@ -199,13 +200,13 @@ def set_next(c: Context, group: str | None = None, version: str | None = None):
     latest = latest_release(c, ref="HEAD")
     if version is None:
         if latest is None:
-            raise ValueError("no release has been tagged yet, so there is no next version to derive — pass --version")
+            raise Refusal("no release has been tagged yet, so there is no next version to derive — pass --version")
         version = next_development(latest.pep440())
     wanted = Version.parse(version)
     if not wanted.is_development:
-        raise ValueError(f"{version!r} is not a development version — expected X.Y.Z.dev0")
+        raise Refusal(f"{version!r} is not a development version — expected X.Y.Z.dev0")
     if latest is not None and wanted.key() <= latest.key():
-        raise ValueError(f"{version!r} is not above the latest release v{latest.pep440()}")
+        raise Refusal(f"{version!r} is not above the latest release v{latest.pep440()}")
     chosen = later(current, wanted.pep440()) if Version.parse(current).is_development else wanted.pep440()
     if chosen == current:
         print(f"[semver.set_next] already {current} — nothing to write")

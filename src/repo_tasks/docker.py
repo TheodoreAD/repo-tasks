@@ -7,6 +7,7 @@ from invoke import Collection, Context, task
 
 from .interactive import run_interactive
 from .projects import DockerImage, discover_docker_images
+from .refusal import Refusal
 from .requirements import DOCKER, NETWORK, requires
 from .version import Version, current_version, set_dev
 
@@ -36,7 +37,7 @@ def _resolve_image(c: Context, project: str | None) -> DockerImage | None:
     if project is not None:
         images = [i for i in images if i.name == project]
         if not images:
-            raise ValueError(f"no docker image found for project {project!r}")
+            raise Refusal(f"no docker image found for project {project!r}")
         return images[0]
     return images[0] if images else None
 

@@ -16,6 +16,7 @@ from invoke import Context, task
 
 from .nextsteps import next_steps
 from .projects import trunk_branch
+from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import text_option
 
@@ -25,7 +26,7 @@ def _latest_tag(c: Context) -> str:
     result = c.run("git describe --tags --abbrev=0", hide=True, warn=True)
     tag = result.stdout.strip()
     if not result.ok or not tag:
-        raise ValueError(
+        raise Refusal(
             "no tags in this repository, so there is nothing to release — "
             "`inv trunkflow.cut` or the gitflow release flow creates one"
         )
@@ -41,15 +42,15 @@ def _require_tag_on_remote(c: Context, tag: str) -> None:
     upstream first, where this can only ever refer to something already published.
     """
     if not c.run(f"git rev-parse --verify --quiet refs/tags/{tag}", hide=True, warn=True).ok:
-        raise ValueError(f"tag {tag} does not exist locally — check the name, or create it first")
+        raise Refusal(f"tag {tag} does not exist locally — check the name, or create it first")
     if not c.run(f"git ls-remote --exit-code --tags origin refs/tags/{tag}", hide=True, warn=True).ok:
-        raise ValueError(f"tag {tag} exists locally but not on origin — `git push origin {tag}` first")
+        raise Refusal(f"tag {tag} exists locally but not on origin — `git push origin {tag}` first")
 
 
 def _require_no_release(c: Context, tag: str) -> None:
     """Refuse to publish over an existing Release rather than editing one nobody asked to change."""
     if c.run(f"gh release view {tag}", hide=True, warn=True).ok:
-        raise ValueError(
+        raise Refusal(
             f"a GitHub Release for {tag} already exists — `gh release edit {tag}` to change it, "
             f"or release a different tag"
         )
@@ -64,7 +65,7 @@ def _require_tag_on_branch(c: Context, tag: str, branch: str) -> None:
     """
     contains = c.run(f'git branch --contains refs/tags/{tag} --format="%(refname:short)"', hide=True, warn=True)
     if branch not in contains.stdout.split():
-        raise ValueError(
+        raise Refusal(
             f"tag {tag} does not point at a commit on {branch} — it names something else, "
             f"which is not what a release from {branch} should publish"
         )
@@ -92,7 +93,7 @@ def push_tag(c: Context, tag: str | None = None, branch: str | None = None):
     tag = tag or _latest_tag(c)
     branch = branch or trunk_branch()
     if not c.run(f"git rev-parse --verify --quiet refs/tags/{tag}", hide=True, warn=True).ok:
-        raise ValueError(f"tag {tag} does not exist locally — `inv trunkflow.cut` creates one")
+        raise Refusal(f"tag {tag} does not exist locally — `inv trunkflow.cut` creates one")
     if c.run(f"git ls-remote --exit-code --tags origin refs/tags/{tag}", hide=True, warn=True).ok:
         print(f"[release.push-tag] {tag} is already on origin — nothing to push")
         return

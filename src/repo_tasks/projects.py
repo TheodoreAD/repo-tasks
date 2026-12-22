@@ -14,6 +14,8 @@ from typing import cast
 
 from invoke import Context
 
+from .refusal import Refusal
+
 _REPO_TASKS_TOML = Path("repo-tasks.toml")
 
 # The repo root, as every task here already assumes: cwd. A module constant rather than a `Path()`
@@ -45,7 +47,7 @@ def require_clean_tree(c: Context, action: str) -> None:
     itself, but only after the caller has already made its branch, leaving the user on a half-started
     one. Asked first, it costs nothing and leaves everything as it was."""
     if c.run("git status --porcelain", hide=True).stdout.strip():
-        raise ValueError(f"working tree is not clean — commit or stash before {action}")
+        raise Refusal(f"working tree is not clean — commit or stash before {action}")
 
 
 def current_branch(c: Context) -> str:
@@ -233,7 +235,7 @@ def _javascript_list(key: str, root: Path) -> list[str]:
     entries = javascript.get(key, [])
     names = cast(list[object], entries) if isinstance(entries, list) else []
     if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
-        raise ValueError(f"{_REPO_TASKS_TOML}: [javascript] {key} must be a list of non-empty paths ({entries!r})")
+        raise Refusal(f"{_REPO_TASKS_TOML}: [javascript] {key} must be a list of non-empty paths ({entries!r})")
     return [str(entry) for entry in names]
 
 
@@ -284,7 +286,7 @@ def heavy_tests(root: Path = _CWD) -> list[str]:
     entries = test.get("heavy", [])
     names = cast(list[object], entries) if isinstance(entries, list) else []
     if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
-        raise ValueError(f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs ({entries!r})")
+        raise Refusal(f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs ({entries!r})")
     return [str(entry) for entry in cast(list[object], entries)]
 
 
@@ -395,7 +397,7 @@ def _project_at(path: Path, data: dict[str, object]) -> PythonProject | None:
         return None
     missing = [key for key in ("name", "version") if key not in project]
     if missing:
-        raise ValueError(
+        raise Refusal(
             f"{(path / 'pyproject.toml').as_posix()}: [project] declares no {' or '.join(missing)}"
             + (
                 ' — a version derived at build time (dynamic = ["version"]) is not supported: '
@@ -469,7 +471,7 @@ def _field(entry: dict[str, str], key: str, table: str) -> str:
     `KeyError: 'dockerfile'` names neither the file it came from nor which of several entries."""
     value = entry.get(key)
     if value is None:
-        raise ValueError(f"{_REPO_TASKS_TOML}: a [[{table}]] entry declares no {key} ({entry!r})")
+        raise Refusal(f"{_REPO_TASKS_TOML}: a [[{table}]] entry declares no {key} ({entry!r})")
     return value
 
 

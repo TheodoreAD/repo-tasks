@@ -66,6 +66,7 @@ from .projects import (
     python_floor,
     tracked_files,
 )
+from .refusal import Refusal
 from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
 
 # The files copied whole into the repo root. The layered four are not here: they are `layering.py`'s,
@@ -143,7 +144,7 @@ def _source_dir(source: str | None) -> Path:
         return clone_dir
     if source.startswith("local:"):
         return Path(source.removeprefix("local:")).expanduser()
-    raise ValueError(f"--source must start with 'git:' or 'local:', got {source!r}")
+    raise Refusal(f"--source must start with 'git:' or 'local:', got {source!r}")
 
 
 @contextmanager

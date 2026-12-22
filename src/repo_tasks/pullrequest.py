@@ -13,6 +13,7 @@ from pathlib import Path
 
 from invoke import Context
 
+from .refusal import Refusal
 from .shell import quote, text_option
 from .skillscripts import command, run
 
@@ -103,7 +104,7 @@ def require_merged(c: Context, branch: str, base: str) -> None:
     result = c.run(f"gh pr view {branch} --json state --jq .state", hide=True, warn=True)
     state = result.stdout.strip() if result.ok else "no PR found"
     if state != "MERGED":
-        raise ValueError(
+        raise Refusal(
             f"the PR from {branch} into {base} is not merged yet (gh reports: {state}) — merge it on GitHub first, "
             "then re-run this; if it was never opened, run the matching *-finish task"
         )
@@ -118,7 +119,7 @@ def require_tag_absent(c: Context, tag: str) -> None:
     and merged."""
     existing = c.run(f"git tag --list {tag}", hide=True).stdout.strip()
     if existing:
-        raise ValueError(
+        raise Refusal(
             f"tag {tag} already exists, so the version this branch would carry has already shipped — the base branch "
             f"is behind main. Merge (or recreate) the sync/{tag} PR into it first, then re-run this"
         )
@@ -180,5 +181,5 @@ def merge_commit(c: Context, branch: str) -> str:
     result = c.run(f"gh pr view {quote(branch)} --json mergeCommit --jq .mergeCommit.oid", hide=True, warn=True)
     oid = result.stdout.strip() if result.ok else ""
     if not oid or oid == "null":
-        raise ValueError(f"gh reports no merge commit for the pull request from {branch} — is it merged?")
+        raise Refusal(f"gh reports no merge commit for the pull request from {branch} — is it merged?")
     return oid

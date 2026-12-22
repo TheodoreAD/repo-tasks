@@ -17,6 +17,7 @@ from invoke import Collection, Context, Exit, task
 
 from .nextsteps import next_steps
 from .projects import PythonProject, discover_python_projects
+from .refusal import Refusal
 from .requirements import NETWORK, requires
 from .venv import venv_bin
 from .version import Version, set_dev
@@ -107,7 +108,7 @@ def _resolve_project(c: Context, project: str | None) -> PythonProject | None:
         return python_projects[0] if python_projects else None
     matches = [p for p in python_projects if p.name == project]
     if not matches:
-        raise ValueError(f"no python project found for {project!r}")
+        raise Refusal(f"no python project found for {project!r}")
     return matches[0]
 
 
@@ -170,7 +171,7 @@ def publish(c: Context, project: str | None = None, index: str | None = None, dr
     # index — the private/test one a dev build is for — may receive it. Said here, before uv
     # builds and then fails at upload time.
     if Version.parse(target.version).dev is not None and index is None:
-        raise ValueError(f"{target.version} is a dev build — publish it with --index <private index>, never to PyPI")
+        raise Refusal(f"{target.version} is a dev build — publish it with --index <private index>, never to PyPI")
     clean(c)
     build(c, project=project)
     cmd = "uv publish"
@@ -293,7 +294,7 @@ def check_isolated(c: Context, project: str | None = None):
     if project is not None:
         targets = [p for p in targets if p.name == project]
         if not targets:
-            raise ValueError(f"no python project found for {project!r}")
+            raise Refusal(f"no python project found for {project!r}")
     if not targets:
         print(f"[dist.check-isolated] {_NO_PROJECTS}")
         return

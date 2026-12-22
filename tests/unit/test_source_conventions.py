@@ -64,6 +64,28 @@ def test_every_text_read_and_write_names_its_encoding(root: Path):
     assert not offenders, "text IO without an explicit encoding: " + ", ".join(offenders)
 
 
+# Where a plain `ValueError` is right: a mistake in code, which a traceback should point at. Anything a
+# person running a task can cause and fix is a `Refusal`.
+_PROGRAMMING_ERRORS = {
+    "layering.py": 1,  # a stub asked of a tool that has none
+    "requirements.py": 1,  # a misspelled @requires
+    "shell.py": 1,  # a line break handed to cmd.exe
+    "version.py": 1,  # a development line asked to follow something unreleased
+}
+
+
+def test_a_task_refuses_with_refusal_and_not_with_a_traceback():
+    """`contributing/task-module-conventions.md`, "A refusal is a `Refusal`". A new plain `ValueError`
+    is either converted or added above with the reason it is a programmer's to fix."""
+    raised: dict[str, int] = {}
+    for path in sorted(_PACKAGE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            call = node.exc if isinstance(node, ast.Raise) else None
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "ValueError":
+                raised[path.name] = raised.get(path.name, 0) + 1
+    assert raised == _PROGRAMMING_ERRORS
+
+
 def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 

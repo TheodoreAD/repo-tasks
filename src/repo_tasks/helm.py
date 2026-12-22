@@ -13,6 +13,7 @@ from .docker import registry_host as docker_registry_host
 from .interactive import run_interactive
 from .nextsteps import next_steps
 from .projects import HelmChart, discover_docker_images, discover_helm_charts
+from .refusal import Refusal
 from .requirements import NETWORK, requires
 from .version import Version, current_version, set_dev
 
@@ -46,7 +47,7 @@ def _resolve_chart(c: Context, project: str | None) -> HelmChart | None:
     if project is not None:
         charts = [ch for ch in charts if ch.name == project]
         if not charts:
-            raise ValueError(f"no helm chart found for project {project!r}")
+            raise Refusal(f"no helm chart found for project {project!r}")
         return charts[0]
     return charts[0] if charts else None
 
@@ -105,7 +106,7 @@ def push(c: Context, project: str | None = None, registry: str | None = None, pl
         return
     resolved_registry = registry or chart.registry
     if resolved_registry is None:
-        raise ValueError(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
+        raise Refusal(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
     # Chart.yaml holds the SemVer spelling, so that is what helm named the archive after.
     version = Version.parse(current_version(c, group=chart.group)).semver()
     cmd = f"helm push {(_CHART_DIST_DIR / f'{chart.name}-{version}.tgz').as_posix()} {resolved_registry}"
@@ -148,7 +149,7 @@ def login(c: Context, project: str | None = None, registry: str | None = None):
         return
     resolved_registry = registry or chart.registry
     if resolved_registry is None:
-        raise ValueError(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
+        raise Refusal(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
     host = _registry_host(resolved_registry)
     if sharing := _images_sharing(c, host):
         print(
@@ -186,7 +187,7 @@ def logout(c: Context, project: str | None = None, registry: str | None = None):
         return
     resolved_registry = registry or chart.registry
     if resolved_registry is None:
-        raise ValueError(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
+        raise Refusal(f"chart {chart.name!r} has no registry — set one on its [[helm]] entry or pass --registry")
     host = _registry_host(resolved_registry)
     c.run(f"helm registry logout {host}", echo=True)
     if sharing := _images_sharing(c, host):
