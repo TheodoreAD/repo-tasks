@@ -91,6 +91,7 @@ def test_a_sync_branch_resolved_to_the_released_side_is_caught(held):
     (problem,) = _check("sync/v1.4.0", held)
     assert "must stay above 1.4.0" in problem
     assert "inv gitflow.release-finalize" in problem
+    assert "inv semver.set-next" in problem  # finalize deleted the branch, and the sync is made by hand
 
 
 def test_a_support_line_holds_shipped_patches_and_never_goes_backwards():

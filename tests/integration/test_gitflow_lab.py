@@ -1257,6 +1257,24 @@ def test_a_sync_pull_request_opened_by_hand_is_settled_by_the_re_run(started):
     assert repo.version("origin/sync/v0.1.0") == "0.2.0.dev0"
 
 
+def test_a_sync_made_by_hand_after_the_release_branch_is_gone_is_settled_by_set_next(started):
+    """Its pull request was closed and its branch deleted, so there is no finalize left to run again."""
+    repo = started
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    gitflow.release_finalize.body(repo.c)
+    _git(repo.dev, "push", "-q", "origin", "--delete", "sync/v0.1.0")
+    _git(repo.dev, "checkout", "-q", "-B", "sync/v0.1.0", "origin/develop")
+    _git(repo.dev, "merge", "-q", "--no-ff", "--no-commit", "v0.1.0", check=False)
+    _git(repo.dev, "checkout", "v0.1.0", "--", "pyproject.toml")
+    _git(repo.dev, "commit", "-q", "--no-edit")
+    with pytest.raises(Refusal, match=r"inv semver\.set-next"):
+        semver.verify.body(repo.c)
+    semver.set_next.body(repo.c)
+    semver.verify.body(repo.c)
+    assert repo.version("HEAD") == "0.2.0.dev0"
+
+
 def test_a_branch_named_like_the_sync_without_the_release_in_it_is_refused(started):
     repo = started
     gitflow.release_finish.body(repo.c)

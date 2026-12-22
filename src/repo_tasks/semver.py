@@ -86,7 +86,8 @@ def _sync(have: Version, current: str, branch: str, carried: Version) -> list[st
         f"{branch} holds {current!r}, so merging it would put a released number on the branch it goes into, which "
         f"must stay above {carried.pep440()}. Check out the finished release/{carried.pep440()} or "
         f"hotfix/{carried.pep440()} and run its finalize again (`inv gitflow.release-finalize` or "
-        "`inv gitflow.hotfix-finalize`), which settles it"
+        "`inv gitflow.hotfix-finalize`), which settles it; when that branch is gone, a sync into the development "
+        "branch is settled by `inv semver.set-next`"
     ]
 
 
