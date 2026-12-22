@@ -64,6 +64,39 @@ imported selected nothing, in every scope.
 [DECISION: every scope follows it, `safe` included, though it changes what `safe` picks: it only
 adds tests, and the answer without it was a silent miss.]
 
+## What a narrowed scope follows less widely
+
+`merge` and `branch` differ from `safe` in these too. `safe` keeps its answers.
+
+- **A changed test helper reaches the tests that take a name the change touched**: the top-level
+  definitions that differ from the merge base, what in the helper refers to them, the files that say
+  one of those names, and the tests under a conftest whose fixtures use one. Sound only under
+  `tests/`, where a test has to name what it takes; a production module is reached through objects
+  nobody names. Where it cannot be told (a star import, the module passed around, another helper
+  passing the name on, a top-level statement defining no name), every user is followed as before.
+- **A data file's id counts as a mention**: the id in quotes or `folder/id`, four characters or
+  more, and never the bare word. The file name and the path count in every scope, as before. A file
+  called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why.
+- **With `[test] hub` declared, `merge` follows no chain of three imports through a hub**, a module
+  more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
+  alone. Each such test is listed as left to the full gate. Without the key nothing changes.
+
+In the game repo these, with the cache, took one merge of 46 files from 357 test files to 135.
+
+## Speed: the cache, freed workers, the slowest tests
+
+- **Parsed imports are cached by file content**, under `$XDG_CACHE_HOME/repo-tasks/related/` (else
+  `~/.cache`), one file per checkout, never in the tree. The file is replaced whole, so two runs
+  never mix it, and a change to the selector or the Python version empties it. In the game repo a
+  selection went from 7.6 s to 0.34 s; here the graph went from 0.385 s to 0.034 s.
+- **A run of several commands asks for freed workers between them** (`ledger.ask_again`): a merge
+  granted 2 workers kept 2 for half an hour after the others had gone. Only upwards, and whoever is
+  waiting is served first.
+- **`[test] slowest = true` prints the ten slowest tests and files** at the end of every run of 50
+  tests or more, marking a unit test over 1 s and a file over 10 s that is not on the heavy list. It
+  never fails a run. [DECISION: asked for, not on by default: it would print in every consumer's
+  every run.]
+
 ## The rule: unattributable means everything, never ignore
 
 A selector that selects too little is a silent pass: the gate goes green on a change whose breaking

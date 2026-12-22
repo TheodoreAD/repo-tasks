@@ -507,7 +507,9 @@ tasks, and [`contributing/test-loop.md`](contributing/test-loop.md) says when to
 `safe` is the default and is everything above. `merge` is for a branch being merged and `branch` for
 the work on one: both are narrower, never run every test, and print what they leave to a later step.
 A branch takes the changed, named, coupled and smoke tests and a unit test's direct import, and no
-heavy file. A repo tunes this in `repo-tasks.toml`, every key empty by default:
+heavy file. A changed test helper reaches, in both, only the tests taking a name the change touched.
+`[test] slowest = true` ends every run of 50 tests or more with the ten slowest tests and files. A
+repo tunes this in `repo-tasks.toml`, every key empty by default:
 
 ```toml
 [test]

@@ -56,6 +56,8 @@ earlier one did not select, declare what couples them in `[[test.couplings]]`.
   - the first line, `N of M test files, for K changed files`, or the file that forced every test;
   - `wide:` lines, which need `[test] wide-cause = <number>` declared, else none print;
   - `unattributed`: `--explain` names the files no rule reaches.
+- **The slowest tests and files**, where `[test] slowest = true` is declared: a test always near the
+  top is the next one to make cheaper.
 - **After each batch of work**, `inv imports.report --write <doc>` and `git diff` that doc: the
   median and maximum selected, new cycles, what grew. The worst change is taken before the next
   batch.
