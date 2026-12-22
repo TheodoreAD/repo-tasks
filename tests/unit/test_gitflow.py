@@ -12,6 +12,7 @@ import pytest
 from invoke import MockContext, Result
 
 from repo_tasks import gitflow, shell
+from repo_tasks.version import Version
 
 
 @pytest.fixture(autouse=True)
@@ -20,7 +21,19 @@ def posix_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shell, "WINDOWS", False)
 
 
+@pytest.fixture(autouse=True)
+def syncback_calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[object, ...]]]:
+    """What the two real-git steps of a finish were asked to do, recorded instead of run. They shell
+    out for real, so their behaviour is tested against local repositories in
+    tests/integration/test_gitflow_lab.py; here only the sequence around them is pinned."""
+    calls: dict[str, list[tuple[object, ...]]] = {"settle": [], "merge": []}
+    monkeypatch.setattr(gitflow, "settle_version", lambda c, *args: calls["settle"].append(args) or "0.3.0.dev0")
+    monkeypatch.setattr(gitflow, "merge_into", lambda c, *args: calls["merge"].append(args) or "0.3.0.dev0")
+    return calls
+
+
 FOR_EACH_REF = 'git for-each-ref --format="%(refname:short)" refs/heads/release/*'
+ALL_RELEASES = 'git tag --list "v[0-9]*"'
 LS_REMOTE_RELEASES = 'git ls-remote --heads origin "refs/heads/release/*"'
 PR_URL = "https://github.com/example/repo/pull/42"
 SHA = "0" * 40
@@ -130,12 +143,14 @@ def test_release_start_branches_off_develop_before_bumping_to_rc1(c):
     gitflow.release_start.body(c, bump="minor")
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert call_strings[0] == "git checkout develop"
-    assert call_strings[1] == "git remote"
-    assert call_strings[2] == "git tag --list v0.2.0"  # the final version's tag, which is the branch's name
-    assert call_strings[3] == "git checkout -b release/0.2.0"
-    # rc1 is bump-my-version's own arithmetic for `minor` under the rc scheme — no --new-version.
-    assert call_strings[4].startswith("bump-my-version bump minor --config-file ")
-    assert "--new-version" not in call_strings[4]
+    assert call_strings[1] == "git remote"  # the stale-base check, then the same question for the trunk check
+    assert call_strings[2] == "git remote"
+    assert call_strings[3] == ALL_RELEASES  # what has shipped, which the release's version is counted from
+    assert call_strings[4] == "git tag --list v0.2.0"  # the final version's tag, which is the branch's name
+    assert call_strings[5] == "git checkout -b release/0.2.0"
+    # A final develop version: rc1 is bump-my-version's own arithmetic for `minor`, no --new-version.
+    assert call_strings[6].startswith("bump-my-version bump minor --config-file ")
+    assert "--new-version" not in call_strings[6]
 
 
 def test_hotfix_start_branches_off_main_and_bumps_straight_to_final(c):
@@ -165,6 +180,9 @@ def _start_context(behind: str, fetch_ok: bool = True) -> MockContext:
             "git remote": Result(stdout="origin\n", exited=0),
             "git fetch origin develop": Result(exited=0 if fetch_ok else 128, stderr="" if fetch_ok else "fatal"),
             "git rev-list --count develop..origin/develop": Result(stdout=f"{behind}\n", exited=0),
+            "git fetch origin main": Result(exited=0),
+            "git merge-base --is-ancestor origin/main develop": Result(exited=0),
+            ALL_RELEASES: Result(stdout="", exited=0),
             **_tag_list("v0.2.0"),
             re.compile(r"bump-my-version bump minor .*"): Result(exited=0),
         }
@@ -189,6 +207,32 @@ def test_start_goes_on_from_a_base_that_is_current():
     assert call_strings.index("git rev-list --count develop..origin/develop") < call_strings.index(
         "git checkout -b release/0.2.0"
     )
+
+
+def test_a_release_is_refused_from_a_develop_that_lacks_the_trunk():
+    """A sync pull request that was never merged, or was squashed, leaves the trunk's tip outside
+    develop: a hotfix's fix would be missing and the release would conflict at its own pull request."""
+    c = _start_context(behind="0")
+    c.set_result_for("run", "git merge-base --is-ancestor origin/main develop", Result(exited=1))
+    with pytest.raises(ValueError, match=r"develop does not contain main.*MERGE COMMIT"):
+        gitflow.release_start.body(c, bump="minor")
+    assert not any(call[0][0].startswith("git checkout -b") for call in c.run.call_args_list)
+
+
+def test_a_hotfix_does_not_need_the_trunk_in_develop():
+    """develop lacking main is the normal state while a hotfix is cut, so only a release asks."""
+    c = MockContext(
+        run={
+            **_ok("git checkout main", "git checkout -b hotfix/0.1.1", "git fetch origin main"),
+            "git remote": Result(stdout="origin\n", exited=0),
+            "git rev-list --count main..origin/main": Result(stdout="0\n", exited=0),
+            "git merge-base --is-ancestor origin/main develop": Result(exited=1),
+            **_tag_list("v0.1.1"),
+            re.compile(r"bump-my-version bump patch .*"): Result(exited=0),
+        }
+    )
+    gitflow.hotfix_start.body(c, bump="patch")
+    assert "git merge-base --is-ancestor origin/main develop" not in [call[0][0] for call in c.run.call_args_list]
 
 
 def test_start_says_what_it_could_not_check_when_the_fetch_fails(capsys):
@@ -272,6 +316,7 @@ def test_start_raises_before_branching_when_the_versions_tag_already_exists():
         run={
             **_ok("git checkout develop"),
             "git remote": Result(stdout="", exited=0),
+            ALL_RELEASES: Result(stdout="", exited=0),
             **_tag_list("v0.2.0", exists=True),
         }
     )
@@ -391,6 +436,18 @@ def _local_finish_context(current_branch, open_release_branch=None):
     )
 
 
+def test_a_local_release_settles_the_version_after_merging_back_into_develop(syncback_calls):
+    """The merge brings the trunk's released number onto develop, so the version is settled right
+    after it: (version before, tag, develop?, group)."""
+    gitflow.release_finish.body(_local_finish_context("release/0.2.0"), local=True)
+    assert syncback_calls["settle"] == [("0.1.0", "v0.2.0", True, None)]
+
+
+def test_a_local_hotfix_into_an_open_release_does_not_move_it_to_a_development_version(syncback_calls):
+    gitflow.hotfix_finish.body(_local_finish_context("hotfix/0.1.1", open_release_branch="release/0.2.0"), local=True)
+    assert syncback_calls["settle"] == [("0.1.0", "v0.1.1", False, None)]
+
+
 def test_release_finish_local_merges_tags_and_deletes():
     c = _local_finish_context("release/0.2.0")
     gitflow.release_finish.body(c, local=True)
@@ -470,22 +527,23 @@ def test_finish_local_raises_when_not_on_expected_branch_kind():
 # ---------------------------------------------------------------------------
 
 
-def _finalize_context(current_branch, tag, open_release_branch=None, still_on_origin=True):
+def _finalize_context(current_branch, tag, open_release_branch=None, still_on_origin=True, merged_with_a_commit=True):
     sync_branch = f"sync/{tag}"
     target = open_release_branch or "develop"
+    body = f"Merging {tag} (main) into {target}. {target} now holds 0.3.0.dev0. Merge this with a merge commit."
     return MockContext(
         run={
             **_rev_parse(current_branch),
             **_pr_state(current_branch),
             "git fetch origin main": Result(exited=0),
+            "git merge-base --is-ancestor HEAD origin/main": Result(exited=0 if merged_with_a_commit else 1),
             "git checkout main": Result(exited=0),
             "git merge --ff-only origin/main": Result(exited=0),
             f"git tag {tag}": Result(exited=0),
             f"git push origin {tag}": Result(exited=0),
             LS_REMOTE_RELEASES: Result(stdout=_heads(open_release_branch) if open_release_branch else "", exited=0),
-            f"git checkout -b {sync_branch}": Result(exited=0),
             **_ok(f"git push -u origin {sync_branch}"),
-            **_gh_pr(target, sync_branch, f"Sync {tag} into {target}", f"Merging {tag} (main) into {target}."),
+            **_gh_pr(target, sync_branch, f"Sync {tag} into {target}", body),
             **_ok(f"git branch -D {current_branch}", f"git push origin --delete {current_branch}"),
             f"git ls-remote --heads origin {current_branch}": Result(
                 stdout=_heads(current_branch) if still_on_origin else "", exited=0
@@ -502,13 +560,19 @@ def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch
         "git rev-parse --abbrev-ref HEAD",
         _pr_state_command("release/0.2.0"),
         "git fetch origin main",
+        "git merge-base --is-ancestor HEAD origin/main",  # a merge commit leaves the branch inside main
         "git checkout main",
         "git merge --ff-only origin/main",
         "git tag v0.2.0",
         "git push origin v0.2.0",
-        "git checkout -b sync/v0.2.0",
+        # merge_into (recorded, tested against real git) cuts sync/v0.2.0 from develop and merges the tag
         "git push -u origin sync/v0.2.0",
-        _gh_pr_command("develop", "sync/v0.2.0", "Sync v0.2.0 into develop", "Merging v0.2.0 (main) into develop."),
+        _gh_pr_command(
+            "develop",
+            "sync/v0.2.0",
+            "Sync v0.2.0 into develop",
+            "Merging v0.2.0 (main) into develop. develop now holds 0.3.0.dev0. Merge this with a merge commit.",
+        ),
         # -D: after a squash merge git sees no ancestry, and the PR state already proved it merged.
         "git branch -D release/0.2.0",
         "git ls-remote --heads origin release/0.2.0",
@@ -729,6 +793,121 @@ def test_feature_start_branches_off_the_configured_development_branch(c, monkeyp
     monkeypatch.setattr(gitflow, "develop_branch", lambda: "integration")
     gitflow.feature_start.body(c, name="foo")
     assert c.run.call_args_list[0] == (("git checkout -b feature/foo integration",), {"echo": True})
+
+
+# ---------------------------------------------------------------------------
+# What the semver rules add: a development develop, the guards at release start, squash detection
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def develop_at(monkeypatch: pytest.MonkeyPatch):
+    """Put develop on a version and a release history, without touching a repository.
+
+    Returns the list `set_version` is asked to write, so a test can see the first candidate being
+    stated outright instead of bumped."""
+    written: list[str] = []
+
+    def arrange(version: str, latest: str | None, impact: str = "none") -> list[str]:
+        monkeypatch.setattr(gitflow, "current_version", lambda c, group=None: version)
+        monkeypatch.setattr(gitflow, "latest_release", lambda c, ref=None: Version.parse(latest) if latest else None)
+        monkeypatch.setattr(gitflow, "impact_since", lambda c, ref, tag=None: impact)
+        monkeypatch.setattr(gitflow, "set_version", lambda c, new, group=None, tag=False: written.append(new) or new)
+        return written
+
+    return arrange
+
+
+def _start_clone() -> MockContext:
+    """A clone with no origin that answers every command, so a start runs to the end."""
+    return MockContext(run=True)
+
+
+def test_a_release_from_a_development_develop_states_its_first_candidate_outright(develop_at):
+    written = develop_at("1.4.0.dev0", latest="1.3.0")
+    c = _start_clone()
+    gitflow.release_start.body(c, bump="minor")
+    call_strings = [call[0][0] for call in c.run.call_args_list]
+    assert "git checkout -b release/1.4.0" in call_strings
+    assert written == ["1.4.0rc1"]
+    assert not any(s.startswith("bump-my-version") for s in call_strings)  # no part arithmetic on a .dev
+
+
+def test_a_release_may_be_higher_than_the_development_base(develop_at):
+    written = develop_at("1.4.0.dev0", latest="1.3.0")
+    gitflow.release_start.body(_start_clone(), bump="major")
+    assert written == ["2.0.0rc1"]
+
+
+def test_a_patch_release_cannot_be_cut_from_a_develop_that_promises_a_minor(develop_at):
+    """develop holds work for 1.4.0, so a 1.3.1 cut from it would ship that work under a patch
+    number. A patch is a hotfix from the trunk."""
+    develop_at("1.4.0.dev0", latest="1.3.0")
+    c = _start_clone()
+    with pytest.raises(ValueError, match=r"below develop's development base 1\.4\.0\.dev0.*hotfix"):
+        gitflow.release_start.body(c, bump="patch")
+    assert not any(call[0][0].startswith("git checkout -b") for call in c.run.call_args_list)
+
+
+def test_a_release_is_refused_when_develop_never_received_the_last_sync(develop_at):
+    develop_at("1.3.0.dev0", latest="1.3.0")
+    with pytest.raises(ValueError, match=r"not above the latest release v1\.3\.0.*semver\.set-next"):
+        gitflow.release_start.body(_start_clone(), bump="minor")
+
+
+def test_the_first_release_is_the_development_base_or_the_next_major(develop_at):
+    written = develop_at("0.1.0.dev0", latest=None)
+    gitflow.release_start.body(_start_clone(), bump="minor")
+    gitflow.release_start.body(_start_clone(), bump="patch")
+    gitflow.release_start.body(_start_clone(), bump="major")
+    assert written == ["0.1.0rc1", "0.1.0rc1", "1.0.0rc1"]
+
+
+@pytest.mark.parametrize(
+    ("latest", "impact", "bump", "allowed"),
+    [
+        ("1.3.0", "major", "minor", False),  # from 1.0 a recorded break is a major
+        ("1.3.0", "major", "major", True),
+        ("1.3.0", "minor", "patch", False),
+        ("1.3.0", "minor", "minor", True),
+        ("0.14.0", "major", "minor", True),  # under 0.x the surface moving is a minor
+        ("1.3.0", "none", "minor", True),  # nothing recorded puts no floor
+    ],
+)
+def test_a_release_is_refused_below_the_impact_recorded_since_the_last_tag(develop_at, latest, impact, bump, allowed):
+    develop_at("0.1.0", latest=latest, impact=impact)  # a final develop: the legacy shape still gets the floor
+    if allowed:
+        gitflow.release_start.body(_start_clone(), bump=bump)
+    else:
+        with pytest.raises(ValueError, match=f"Impact: {impact}"):
+            gitflow.release_start.body(_start_clone(), bump=bump)
+
+
+def test_a_repository_that_never_released_has_no_impact_floor(develop_at):
+    develop_at("0.1.0", latest=None, impact="major")
+    gitflow.release_start.body(_start_clone(), bump="minor")
+
+
+def test_a_release_pr_squashed_into_the_trunk_is_refused_before_anything_is_tagged():
+    c = _finalize_context("release/0.2.0", "v0.2.0", merged_with_a_commit=False)
+    with pytest.raises(ValueError, match=r"squashed or rebased.*--allow-squash"):
+        gitflow.release_finalize.body(c)
+    call_strings = [call[0][0] for call in c.run.call_args_list]
+    assert "git tag v0.2.0" not in call_strings
+    assert "git checkout main" not in call_strings
+
+
+def test_allow_squash_goes_on_and_says_what_to_expect(capsys, syncback_calls):
+    c = _finalize_context("release/0.2.0", "v0.2.0", merged_with_a_commit=False)
+    gitflow.release_finalize.body(c, allow_squash=True)
+    assert "git tag v0.2.0" in [call[0][0] for call in c.run.call_args_list]
+    assert "expect a conflict at the next sync" in capsys.readouterr().out
+    assert syncback_calls["merge"] == [("v0.2.0", "develop", "sync/v0.2.0", True, None)]
+
+
+def test_a_hotfix_sync_into_an_open_release_is_not_a_development_branch(syncback_calls):
+    gitflow.hotfix_finalize.body(_finalize_context("hotfix/0.1.1", "v0.1.1", open_release_branch="release/0.2.0"))
+    assert syncback_calls["merge"] == [("v0.1.1", "release/0.2.0", "sync/v0.1.1", False, None)]
 
 
 # ---------------------------------------------------------------------------

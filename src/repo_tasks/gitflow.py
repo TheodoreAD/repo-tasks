@@ -34,7 +34,11 @@ from .nextsteps import next_steps
 from .projects import current_branch, develop_branch, trunk_branch
 from .requirements import GH, NETWORK, requires
 from .shell import quote, text_option
-from .version import Version, bump_version, current_version, next_version
+from .syncback import merge_into, settle_version
+from .tags import floor_part, impact_since, latest_release
+from .version import Version, bump_version, current_version, next_version, set_version
+
+_RANK = {"none": -1, "patch": 0, "minor": 1, "major": 2}
 
 
 def _open_release_branch(c: Context, remote: bool = False) -> str | None:
@@ -177,16 +181,98 @@ def _require_base_current(c: Context, base: str, task_name: str) -> None:
         )
 
 
+def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None:
+    """Refuse a release whose part is below what the merged work recorded. The record is the
+    `Impact:` trailers pr-scribe writes on each squash commit; a repository without them has no floor,
+    and neither has one that has never released, since there is nothing yet to be incompatible with."""
+    if latest is None:
+        return
+    impact = impact_since(c, develop_branch(), tag=f"v{latest.pep440()}")
+    floor = floor_part(impact, latest)
+    if floor is not None and _RANK[bump] < _RANK[floor]:
+        raise ValueError(
+            f"a {bump} release is below what has been merged since v{latest.pep440()}: its commits record "
+            f"`Impact: {impact}`, which needs at least a {floor} release. Start it with --bump={floor} "
+            "(or a larger part), or correct the trailer on the commit that is wrong"
+        )
+
+
+def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, bool]:
+    """The final version a release cut from develop ships, and whether develop holds a development
+    version (which the release branch then leaves by stating its first candidate outright).
+
+    On a development version the release is the part `bump` of the **latest release**, not of the
+    file: develop says "at least 1.4.0", the release says which. It may be that or higher, never lower,
+    so a patch cannot be cut from a develop that already promises a minor (a patch ships as a hotfix
+    from the trunk). The first release of a repository has nothing to bump, so it is the development
+    base itself, or the next major with `--bump=major`."""
+    current = Version.parse(current_version(c, group=group))
+    latest = latest_release(c)
+    if not current.is_development:
+        _require_impact_floor(c, bump, latest)
+        return next_version(current.pep440(), bump, rc=False), False
+    base = Version(current.major, current.minor, current.patch)
+    if latest is None:
+        return (next_version(base.pep440(), "major", rc=False) if bump == "major" else base.pep440()), True
+    if current.key() <= latest.key():
+        raise ValueError(
+            f"{develop_branch()} holds {current.pep440()}, which is not above the latest release "
+            f"v{latest.pep440()} — a sync was not merged. Run `inv semver.set-next` on it, then re-run this"
+        )
+    _require_impact_floor(c, bump, latest)
+    version = next_version(latest.pep440(), bump, rc=False)
+    if Version.parse(version).key() < base.key():
+        raise ValueError(
+            f"a {bump} release would ship {version}, below {develop_branch()}'s development base "
+            f"{base.pep440()}.dev0 — that branch already holds work for {base.pep440()}. Release "
+            f"{base.pep440()} or higher (--bump=minor or major); a patch of v{latest.pep440()} is a hotfix"
+        )
+    return version, True
+
+
+def _require_trunk_in_develop(c: Context, develop: str) -> None:
+    """Refuse to cut a release from a develop that does not contain the trunk.
+
+    Whatever shipped last (the previous release, a hotfix) reaches develop through its sync pull
+    request. If that was never merged, or was **squashed**, the trunk's tip is not an ancestor of
+    develop: a hotfix's fix is missing from the new release, and the release's own merge into the
+    trunk finds a merge base that predates the last release and conflicts on the version line (measured
+    in `tests/integration/test_gitflow_lab.py`). Both are cheap to see now and expensive at the pull
+    request, so it is checked at the start. Skipped without an origin, like the stale-base check."""
+    trunk = trunk_branch()
+    if "origin" not in c.run("git remote", hide=True).stdout.split():
+        return
+    if not c.run(f"git fetch origin {trunk}", echo=True, warn=True).ok:
+        return
+    if c.run(f"git merge-base --is-ancestor origin/{trunk} {develop}", hide=True, warn=True).ok:
+        return
+    raise ValueError(
+        f"{develop} does not contain {trunk}: something that shipped never reached it, or reached it squashed. "
+        f"Merge the open sync/<tag> pull request into {develop} with a MERGE COMMIT (not a squash) first; if it "
+        f"was squashed, merge {trunk} into {develop} with `git merge --no-ff origin/{trunk}`, settle the version "
+        "with `inv semver.set-next`, and push — then re-run this"
+    )
+
+
 def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: bool) -> str:
     c.run(f"git checkout {base}", echo=True)
     _require_base_current(c, base, f"{kind}-start")
+    if kind == "release":
+        _require_trunk_in_develop(c, base)
     # The branch is named after the *final* version it will ship, whether or not the bump lands
     # on rc1 first — the rc cycle happens on the branch, the name is what main gets.
-    version = next_version(current_version(c, group=group), bump, rc=False)
+    if kind == "release":
+        version, from_development = _release_version(c, bump, group)
+    else:
+        version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
     _require_tag_absent(c, f"v{version}")
     branch = f"{kind}/{version}"
     c.run(f"git checkout -b {branch}", echo=True)
-    bump_version(c, bump, group=group, tag=False, rc=rc)
+    if from_development:
+        # Part arithmetic on a `.devN` version is wrong, so the first candidate is stated outright.
+        set_version(c, f"{version}rc1" if rc else version, group=group)
+    else:
+        bump_version(c, bump, group=group, tag=False, rc=rc)
     return branch
 
 
@@ -302,7 +388,11 @@ def _local_finish(c: Context, kind: str, push: bool, group: str | None) -> None:
             merge_back = release_branch
 
     c.run(f"git checkout {merge_back}", echo=True)
+    before = current_version(c, group=group)
     c.run(f"git merge --no-ff {branch}", echo=True)
+    # The merge brought the trunk's version with it: keep the later of the two and, on develop, move
+    # on to the next development version, so no branch holding unreleased work carries a released number.
+    settle_version(c, before, tag, merge_back == develop_branch(), group)
     c.run(f"git branch -d {branch}", echo=True)
 
     if push:
@@ -320,7 +410,8 @@ def _pr_finish(c: Context, kind: str, group: str | None, title: str | None, body
     url = _open_pr(c, branch, trunk, title, body)
     next_steps(
         f"PR opened: {url}",
-        f"Once it's approved and merged on GitHub, run: inv gitflow.{kind}-finalize (from the {branch} branch)",
+        f"Once it's approved and MERGED WITH A MERGE COMMIT on GitHub (a squash leaves develop with a conflict at "
+        f"the next release), run: inv gitflow.{kind}-finalize (from the {branch} branch)",
     )
 
 
@@ -377,6 +468,12 @@ def hotfix_finish(
     _pr_finish(c, "hotfix", group, title, body_file)
 
 
+_FINALIZE_HELP = {
+    "group": "Version group being released (default: the repo's own root project)",
+    "allow_squash": "Carry on although the PR was squashed, not merged with a merge commit (expect a sync conflict)",
+}
+
+
 def _delete_finished_branch(c: Context, branch: str) -> None:
     """Remove a branch whose PR has merged, locally and on origin — what local mode's
     `git branch -d` always did and PR mode never did.
@@ -391,7 +488,29 @@ def _delete_finished_branch(c: Context, branch: str) -> None:
         c.run(f"git push origin --delete {branch}", echo=True)
 
 
-def _finalize(c: Context, kind: str) -> None:
+def _require_merge_commit(c: Context, branch: str, trunk: str, allow_squash: bool) -> None:
+    """Refuse to go on when the release or hotfix PR was squashed or rebased into the trunk.
+
+    `_require_merged_pr` reads the PR's state, which is right for "is it merged" and blind to how. A
+    squash leaves the branch's commits unrelated to the trunk's, so the next release finds a
+    merge base that is the very first commit and conflicts on every line develop changed since the cut
+    (measured, contributing/release-flow.md). The branch tip being an ancestor of the trunk's is what
+    a merge commit leaves and nothing else does."""
+    if c.run(f"git merge-base --is-ancestor HEAD origin/{trunk}", hide=True, warn=True).ok:
+        return
+    message = (
+        f"{branch} was squashed or rebased into {trunk}, not merged with a merge commit, so {trunk} does not contain "
+        "its commits and the next release will conflict with everything develop changed since the cut. "
+        f"Allow merge commits on {trunk} (a per-branch ruleset can leave develop squash-only), revert the merge "
+        "and merge the PR again; or, to carry on anyway, re-run with --allow-squash"
+    )
+    if not allow_squash:
+        raise ValueError(message)
+    what_happened = message.split(". Allow ", maxsplit=1)[0]
+    print(f"[gitflow] --allow-squash: {what_happened}. Continuing; expect a conflict at the next sync")
+
+
+def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: bool = False) -> None:
     prefix = f"{kind}/"
     branch = _require_branch(c, prefix, f"checkout the {prefix}* branch whose PR you just merged, then re-run this")
     tag = f"v{branch.removeprefix(prefix)}"
@@ -399,6 +518,7 @@ def _finalize(c: Context, kind: str) -> None:
 
     _require_merged_pr(c, branch, trunk)
     c.run(f"git fetch origin {trunk}", echo=True)
+    _require_merge_commit(c, branch, trunk, allow_squash)
     c.run(f"git checkout {trunk}", echo=True)
     c.run(f"git merge --ff-only origin/{trunk}", echo=True)
     c.run(f"git tag {tag}", echo=True)
@@ -410,9 +530,12 @@ def _finalize(c: Context, kind: str) -> None:
         if release_branch is not None:
             target = release_branch
 
+    # Cut from the *target* and merge the tag into it: what the pull request proposes is "this branch,
+    # plus what shipped", with its version settled, instead of "replace the target with the trunk".
     sync_branch = f"sync/{tag}"
-    c.run(f"git checkout -b {sync_branch}", echo=True)
-    url = _open_pr(c, sync_branch, target, f"Sync {tag} into {target}", f"Merging {tag} ({trunk}) into {target}.")
+    held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
+    body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
+    url = _open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
     # Last, so a failure anywhere above leaves the branch where it was for whoever investigates.
     _delete_finished_branch(c, branch)
     next_steps(
@@ -422,23 +545,23 @@ def _finalize(c: Context, kind: str) -> None:
 
 
 @requires(GH, NETWORK)
-@task
-def release_finalize(c: Context):
+@task(help=_FINALIZE_HELP)
+def release_finalize(c: Context, group: str | None = None, allow_squash: bool = False):
     """Run once the PR from release_finish has been merged on GitHub: fetches and tags main, then
     opens a second PR carrying the release into develop. PR mode only — local mode's
     release_finish already does all of this in one step."""
-    _finalize(c, "release")
+    _finalize(c, "release", group, allow_squash)
 
 
 @requires(GH, NETWORK)
-@task
-def hotfix_finalize(c: Context):
+@task(help=_FINALIZE_HELP)
+def hotfix_finalize(c: Context, group: str | None = None, allow_squash: bool = False):
     """Run once the PR from hotfix_finish has been merged on GitHub: fetch and tag main.
 
     Then it opens a second PR carrying the hotfix into develop — or into an open release/* branch
     instead, per nvie, if one exists. PR mode only — local mode's hotfix_finish already does all of
     this in one step."""
-    _finalize(c, "hotfix")
+    _finalize(c, "hotfix", group, allow_squash)
 
 
 @task

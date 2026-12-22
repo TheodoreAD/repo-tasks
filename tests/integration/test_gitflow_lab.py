@@ -1,0 +1,485 @@
+"""The gitflow lab: the real tasks against real git, with no network and no GitHub.
+
+`test_gitflow.py` pins the command strings each task builds, which says nothing about what git does
+with them. This is the other half: a bare repository stands in for `origin`, a second clone plays
+GitHub (it is the only thing that merges a pull request), and the developer's clone runs the real
+`release_start`, `release_finish`, `release_finalize`, `hotfix_*` and `semver.*` tasks against them.
+Only the two calls that need `gh` are replaced: whether the PR is merged is answered by the test, and
+opening one is a push.
+
+Every scenario answers a question the strategy table in
+`plans/2026-12-22-gitflow-and-trunkflow-from-the-release-rehearsal.md` asked, so the table cannot rot:
+what does the next release do after the last one was merged this way, with develop having moved that
+way. Needs `git` and `bump-my-version` only, so it never skips.
+"""
+
+import subprocess
+import tomllib
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from invoke import Config, Context
+
+from repo_tasks import gitflow, semver, syncback
+from repo_tasks.projects import current_branch
+from repo_tasks.version import set_version
+
+README = "".join(f"line {n}\n" for n in range(1, 6))
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=cwd, check=check, capture_output=True, text=True)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+class Lab:
+    """One developer clone, one bare origin, one clone that acts as GitHub."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, main_shape: str = "bare") -> None:
+        self.origin = root / "origin.git"
+        self.dev = root / "dev"
+        self.hub = root / "hub"
+        _git(root, "init", "--bare", "-b", "main", str(self.origin))
+        for path in (self.dev, self.hub):
+            _git(root, "clone", "-q", str(self.origin), str(path))
+            for key, value in (("user.name", "Lab"), ("user.email", "lab@example.invalid"), ("core.autocrlf", "false")):
+                _git(path, "config", key, value)
+        # main's first commit: all of the project, or hekate's shape, a README and nothing else
+        _write(self.dev / "README.md", README)
+        if main_shape == "full":
+            _write(self.dev / "pyproject.toml", self._pyproject("0.0.0"))
+            _write(self.dev / "src" / "app.py", "VALUE = 0\n")
+        _git(self.dev, "add", "-A")
+        _git(self.dev, "commit", "-qm", "seed")
+        _git(self.dev, "branch", "-M", "main")
+        _git(self.dev, "push", "-q", "-u", "origin", "main")
+        _git(self.dev, "checkout", "-qb", "develop")
+        _write(self.dev / "pyproject.toml", self._pyproject("0.1.0.dev0"))
+        _write(self.dev / "src" / "app.py", "VALUE = 1\n")
+        _git(self.dev, "add", "-A")
+        _git(self.dev, "commit", "-qm", "the project, on a development version")
+        _git(self.dev, "push", "-q", "-u", "origin", "develop")
+
+        monkeypatch.chdir(self.dev)
+        self.c = Context(config=Config(overrides={"run": {"in_stream": False}}))
+        # `gh` is the one thing absent: a PR counts as merged when the test has merged it, and opening one
+        # is pushing its branch.
+        monkeypatch.setattr(gitflow, "_require_merged_pr", lambda c, branch, base: None)
+        monkeypatch.setattr(gitflow, "_open_pr", self._open_pr)
+
+    @staticmethod
+    def _pyproject(version: str) -> str:
+        return f'[project]\nname = "lab"\nversion = "{version}"\n'
+
+    def _open_pr(self, c: Context, branch: str, base: str, title: str, body: str) -> str:
+        _git(self.dev, "push", "-q", "-u", "origin", branch)
+        return f"https://example.invalid/pull/{branch}"
+
+    # -- what GitHub does ---------------------------------------------------------------------
+
+    def hub_merge(self, head: str, base: str, method: str) -> bool:
+        """Merge origin's `head` into its `base` the way a pull request would, and push. False, with
+        nothing pushed, when git says the merge conflicts: the PR would show CONFLICTING."""
+        _git(self.hub, "fetch", "-q", "origin")
+        _git(self.hub, "checkout", "-q", "-B", base, f"origin/{base}")
+        if method == "merge":
+            done = _git(self.hub, "merge", "--no-ff", "-qm", f"Merge {head}", f"origin/{head}", check=False)
+        else:
+            done = _git(self.hub, "merge", "--squash", f"origin/{head}", check=False)
+            if done.returncode == 0:
+                _git(self.hub, "commit", "-qm", f"Squash {head}")
+        if done.returncode != 0:
+            _git(self.hub, "merge", "--abort", check=False)
+            _git(self.hub, "reset", "-q", "--hard")
+            return False
+        _git(self.hub, "push", "-q", "origin", base)
+        return True
+
+    # -- what a developer does ----------------------------------------------------------------
+
+    def on(self, branch: str) -> None:
+        _git(self.dev, "fetch", "-q", "origin", "--tags")
+        _git(self.dev, "checkout", "-q", branch)
+        if _git(self.dev, "rev-parse", "--verify", "-q", f"origin/{branch}", check=False).returncode == 0:
+            _git(self.dev, "merge", "-q", "--ff-only", f"origin/{branch}")
+
+    def commit(self, branch: str, path: str, text: str) -> None:
+        """A merged feature: one commit on `branch`, pushed."""
+        self.on(branch)
+        _write(self.dev / path, text)
+        _git(self.dev, "add", "-A")
+        _git(self.dev, "commit", "-qm", f"change {path}")
+        _git(self.dev, "push", "-q", "origin", branch)
+
+    def read(self, ref: str, path: str = "pyproject.toml") -> str:
+        """A file as of `ref`, after a fetch: what GitHub merged is not in the developer's clone until
+        it fetches, and a lab that reads a stale `origin/*` proves nothing."""
+        _git(self.dev, "fetch", "-q", "origin", "--tags")
+        return _git(self.dev, "show", f"{ref}:{path}").stdout
+
+    def version(self, ref: str) -> str:
+        return tomllib.loads(self.read(ref))["project"]["version"]
+
+    def tags(self) -> list[str]:
+        return _git(self.dev, "tag", "--list").stdout.split()
+
+    def verify(self, branch: str) -> None:
+        """`semver.verify` as CI would run it for this branch; raises ValueError on a violation."""
+        self.on(branch)
+        semver.verify.body(self.c)
+
+    def clean(self) -> bool:
+        merging = _git(self.dev, "rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).returncode == 0
+        return not merging and not _git(self.dev, "status", "--porcelain").stdout.strip()
+
+    # -- the flows, driven through the real tasks ---------------------------------------------
+
+    def release(
+        self,
+        bump: str = "minor",
+        release_merge: str = "merge",
+        sync_merge: str = "merge",
+        allow_squash: bool = False,
+        fix: tuple[str, str] | None = None,
+    ) -> str:
+        """Start, finish, merge, finalize and merge the sync, as one person and GitHub would. `fix` is
+        a file and its new content, committed on the release branch after the cut."""
+        self.on("develop")
+        gitflow.release_start.body(self.c, bump=bump)
+        branch = current_branch(self.c)
+        if fix:
+            _write(self.dev / fix[0], fix[1])
+            _git(self.dev, "add", "-A")
+            _git(self.dev, "commit", "-qm", "a fix found on the release branch")
+        return self.finish_release(branch, release_merge, sync_merge, allow_squash)
+
+    def finish_release(self, branch: str, release_merge: str, sync_merge: str, allow_squash: bool = False) -> str:
+        gitflow.release_finish.body(self.c)
+        assert self.hub_merge(branch, "main", release_merge), f"{branch} into main conflicts"
+        gitflow.release_finalize.body(self.c, allow_squash=allow_squash)
+        tag = f"v{branch.removeprefix('release/')}"
+        assert self.hub_merge(f"sync/{tag}", "develop", sync_merge), f"sync/{tag} into develop conflicts"
+        return tag
+
+
+@pytest.fixture
+def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Lab]:
+    def make(main_shape: str = "bare") -> Lab:
+        return Lab(tmp_path, monkeypatch, main_shape)
+
+    return make
+
+
+# ---------------------------------------------------------------------------
+# The first release, and the version on each branch afterwards
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+def test_the_first_release_ships_the_development_base_and_moves_develop_on(lab, main_shape):
+    repo = lab(main_shape)
+    tag = repo.release()
+    assert tag == "v0.1.0"
+    assert repo.tags() == ["v0.1.0"]
+    assert repo.version("origin/main") == "0.1.0"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    repo.verify("main")
+    repo.verify("develop")
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+@pytest.mark.parametrize(
+    "develop_does",
+    [
+        pytest.param(("src/other.py", "x = 1\n"), id="touches another file"),
+        pytest.param(("src/app.py", "VALUE = 2\n"), id="re-edits a file the release carried"),
+        pytest.param(("README.md", README.replace("line 3", "line three")), id="edits the README"),
+        pytest.param(None, id="stays idle"),
+    ],
+)
+def test_the_next_release_merges_cleanly_however_develop_moved_after_the_cut(lab, main_shape, develop_does):
+    """The cell that decided the strategy: with merge commits for the release and for the sync, release
+    two reaches main without a conflict whatever develop did in between."""
+    repo = lab(main_shape)
+    repo.release()
+    if develop_does:
+        repo.commit("develop", *develop_does)
+    tag = repo.release(bump="minor")
+    assert tag == "v0.2.0"
+    assert repo.tags() == ["v0.1.0", "v0.2.0"]
+    assert repo.version("origin/main") == "0.2.0"
+    assert repo.version("origin/develop") == "0.3.0.dev0"
+    repo.verify("develop")
+    repo.verify("main")
+
+
+def test_a_release_candidate_cycle_and_a_fix_on_the_release_branch_reach_both_branches(lab):
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert repo.version("HEAD") == "0.1.0rc1"
+    _write(repo.dev / "src" / "app.py", "VALUE = 11\n")
+    _git(repo.dev, "commit", "-qam", "fix found in staging")
+    repo.finish_release("release/0.1.0", "merge", "merge")
+    assert repo.read("origin/main", "src/app.py") == "VALUE = 11\n"
+    assert repo.read("origin/develop", "src/app.py") == "VALUE = 11\n"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+
+
+# ---------------------------------------------------------------------------
+# A release or a sync that was squashed: what each does to the next release, and what catches it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+def test_a_squashed_release_is_refused_at_finalize_before_anything_is_tagged(lab, main_shape):
+    repo = lab(main_shape)
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "squash")
+    with pytest.raises(ValueError, match="squashed or rebased"):
+        gitflow.release_finalize.body(repo.c)
+    assert repo.tags() == []
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+def test_a_squashed_sync_is_caught_when_the_next_release_starts(lab, main_shape):
+    """The sync merged as a squash leaves main's tip outside develop, so release two would conflict on
+    the version line at its own pull request. The start refuses and says how to repair it."""
+    repo = lab(main_shape)
+    repo.release(sync_merge="squash")
+    repo.on("develop")
+    with pytest.raises(ValueError, match=r"develop does not contain main.*MERGE COMMIT"):
+        gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "develop"
+
+
+def test_the_repair_the_refusal_prints_makes_the_next_release_possible(lab):
+    """Merge main into develop with a merge commit. After a squashed sync that conflicts on the version
+    line and nothing else, which `resolve_version_conflicts` settles with the later version: the whole
+    repair, then a release can start."""
+    repo = lab()
+    repo.release(sync_merge="squash")
+    repo.on("develop")
+    merge = _git(repo.dev, "merge", "--no-ff", "-m", "Merge main into develop", "origin/main", check=False)
+    assert merge.returncode != 0
+    assert _git(repo.dev, "diff", "--name-only", "--diff-filter=U").stdout.split() == ["pyproject.toml"]
+    path = repo.dev / "pyproject.toml"
+    settled = syncback.resolve_version_conflicts(path.read_text(encoding="utf-8"))
+    assert settled is not None
+    _write(path, settled)
+    _git(repo.dev, "add", "pyproject.toml")
+    _git(repo.dev, "commit", "-q", "--no-edit")
+    assert repo.version("HEAD") == "0.2.0.dev0"
+    semver.verify.body(repo.c)
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "release/0.2.0"
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+def test_allow_squash_settles_the_sync_when_only_the_version_differs_and_the_next_release_is_clean(lab, main_shape):
+    """The accepted-risk path, run for real. A squashed release leaves no ancestry, but the sync merges
+    its commit into develop with a merge commit, which is what brings the trunk inside develop again:
+    the version line conflicts, the later version wins, and the release after it merges cleanly."""
+    repo = lab(main_shape)
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "squash")
+    gitflow.release_finalize.body(repo.c, allow_squash=True)
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    repo.verify("develop")
+    assert repo.release() == "v0.2.0"
+    assert repo.version("origin/main") == "0.2.0"
+    assert repo.version("origin/develop") == "0.3.0.dev0"
+
+
+@pytest.mark.parametrize("main_shape", ["bare", "full"])
+def test_allow_squash_stops_clean_when_develop_re_edited_a_line_the_squash_carried(lab, main_shape):
+    """The other half of what the squash costs: develop changed a line after the cut that the squashed
+    commit also carries, with no shared ancestry to say which is newer. The sync stops, puts the
+    checkout back and prints the recovery rather than guessing."""
+    repo = lab(main_shape)
+    repo.commit("develop", "README.md", README.replace("line 3", "line 3, first edit"))
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "squash")
+    repo.commit("develop", "README.md", README.replace("line 3", "line 3, second edit"))
+    _git(repo.dev, "checkout", "-q", "release/0.1.0")
+    with pytest.raises(ValueError, match=r"conflicts in more than a version line: README\.md"):
+        gitflow.release_finalize.body(repo.c, allow_squash=True)
+    assert repo.clean()
+    assert repo.tags() == ["v0.1.0"]
+
+
+# ---------------------------------------------------------------------------
+# A conflict the sync cannot settle puts everything back
+# ---------------------------------------------------------------------------
+
+
+def test_a_sync_that_conflicts_beyond_the_version_stops_clean_and_says_how_to_finish_by_hand(lab):
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    _write(repo.dev / "README.md", README.replace("line 3", "line 3, fixed on the release"))
+    _git(repo.dev, "commit", "-qam", "a fix on the release branch")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    repo.commit("develop", "README.md", README.replace("line 3", "line 3, changed on develop"))
+    _git(repo.dev, "checkout", "-q", "release/0.1.0")
+    with pytest.raises(ValueError, match=r"conflicts in more than a version line: README\.md.*only the way back"):
+        gitflow.release_finalize.body(repo.c)
+    assert repo.clean()
+    assert current_branch(repo.c) == "main"  # where the sync step started, after the tag was pushed
+    assert _git(repo.dev, "branch", "--list", "sync/v0.1.0").stdout.strip() == ""
+    assert _git(repo.dev, "branch", "--list", "release/0.1.0").stdout.strip() != ""  # kept for the recovery
+    assert repo.tags() == ["v0.1.0"]  # the release itself is done; only the way back to develop is open
+
+
+def test_a_conflict_that_is_only_the_version_is_settled_by_the_later_version(lab):
+    """develop was raised to 1.0.0.dev0 while the release for 0.1.0 was in flight: the sync conflicts on
+    the version line alone, and the later version is kept."""
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    repo.on("develop")
+    set_version(repo.c, "1.0.0.dev0")
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    _git(repo.dev, "checkout", "-q", "release/0.1.0")
+    gitflow.release_finalize.body(repo.c)
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    assert repo.version("origin/develop") == "1.0.0.dev0"
+    assert repo.version("origin/main") == "0.1.0"
+    repo.verify("develop")
+
+
+# ---------------------------------------------------------------------------
+# Hotfixes
+# ---------------------------------------------------------------------------
+
+
+def _hotfix(repo: Lab, bump: str = "patch") -> str:
+    repo.on("main")
+    gitflow.hotfix_start.body(repo.c, bump=bump)
+    branch = current_branch(repo.c)
+    _write(repo.dev / "src" / "app.py", "VALUE = 99\n")
+    _git(repo.dev, "commit", "-qam", "the hotfix")
+    gitflow.hotfix_finish.body(repo.c)
+    assert repo.hub_merge(branch, "main", "merge")
+    gitflow.hotfix_finalize.body(repo.c)
+    return f"v{branch.removeprefix('hotfix/')}"
+
+
+def test_a_hotfix_reaches_develop_without_moving_its_development_version(lab):
+    repo = lab()
+    repo.release()
+    tag = _hotfix(repo)
+    assert tag == "v0.1.1"
+    assert repo.hub_merge(f"sync/{tag}", "develop", "merge")
+    assert repo.version("origin/main") == "0.1.1"
+    assert repo.version("origin/develop") == "0.2.0.dev0"  # a patch does not take the development line back
+    assert repo.read("origin/develop", "src/app.py") == "VALUE = 99\n"
+    repo.verify("develop")
+    repo.verify("main")
+
+
+def test_the_release_after_a_hotfix_carries_it_and_merges_cleanly(lab):
+    repo = lab()
+    repo.release()
+    tag = _hotfix(repo)
+    repo.hub_merge(f"sync/{tag}", "develop", "merge")
+    repo.commit("develop", "src/other.py", "x = 2\n")
+    assert repo.release() == "v0.2.0"
+    assert repo.read("origin/main", "src/app.py") == "VALUE = 99\n"
+    assert repo.version("origin/develop") == "0.3.0.dev0"
+
+
+def test_a_release_cannot_start_until_a_hotfix_has_reached_develop(lab):
+    repo = lab()
+    repo.release()
+    _hotfix(repo)  # its sync pull request is open and not merged
+    repo.on("develop")
+    with pytest.raises(ValueError, match="develop does not contain main"):
+        gitflow.release_start.body(repo.c, bump="minor")
+
+
+def test_a_hotfix_during_an_open_release_goes_into_the_release_and_keeps_its_candidate_version(lab):
+    repo = lab()
+    repo.release()
+    repo.commit("develop", "src/other.py", "x = 3\n")
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert repo.version("HEAD") == "0.2.0rc1"
+    _git(repo.dev, "push", "-q", "-u", "origin", "release/0.2.0")  # a release in flight is on origin
+    tag = _hotfix(repo)
+    assert repo.hub_merge(f"sync/{tag}", "release/0.2.0", "merge")
+    assert repo.version("origin/release/0.2.0") == "0.2.0rc1"  # not 0.1.1
+    repo.verify("release/0.2.0")
+    assert repo.finish_release("release/0.2.0", "merge", "merge") == "v0.2.0"
+    assert repo.read("origin/main", "src/app.py") == "VALUE = 99\n"
+    assert repo.read("origin/develop", "src/app.py") == "VALUE = 99\n"
+    assert repo.version("origin/develop") == "0.3.0.dev0"
+
+
+# ---------------------------------------------------------------------------
+# Someone is careless
+# ---------------------------------------------------------------------------
+
+
+def test_a_careless_merge_of_main_is_caught_by_verify_and_repaired_by_set_next(lab):
+    """The case the development version exists for: main merged into develop by hand takes the
+    released number onto it, and the next release would collide with the tag."""
+    repo = lab()
+    repo.on("develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    gitflow.release_finish.body(repo.c)
+    assert repo.hub_merge("release/0.1.0", "main", "merge")
+    gitflow.release_finalize.body(repo.c)  # tags v0.1.0; its sync pull request is never merged
+    repo.on("develop")
+    _git(repo.dev, "merge", "--no-ff", "-q", "-m", "Merge main into develop", "origin/main")
+    assert repo.version("HEAD") == "0.1.0"
+    with pytest.raises(ValueError, match=r"not a development version.*\n.*not above the latest release v0\.1\.0"):
+        semver.verify.body(repo.c)
+    semver.set_next.body(repo.c)
+    assert repo.version("HEAD") == "0.2.0.dev0"
+    semver.verify.body(repo.c)
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "release/0.2.0"
+
+
+# ---------------------------------------------------------------------------
+# The guards at release start, against a real tag history
+# ---------------------------------------------------------------------------
+
+
+def test_a_patch_release_is_refused_when_develop_already_promises_a_minor(lab):
+    repo = lab()
+    repo.release()
+    repo.on("develop")
+    with pytest.raises(ValueError, match=r"below develop's development base 0\.2\.0\.dev0"):
+        gitflow.release_start.body(repo.c, bump="patch")
+    assert current_branch(repo.c) == "develop"
+
+
+def test_a_release_is_refused_below_the_impact_the_merged_commits_recorded(lab):
+    repo = lab()
+    repo.release()
+    repo.on("develop")
+    _write(repo.dev / "src" / "app.py", "VALUE = 5\n")
+    _git(repo.dev, "commit", "-qam", "change the surface\n\nImpact: major")
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    with pytest.raises(ValueError, match=r"Impact: major.*at least a minor"):  # 0.x: major means minor
+        gitflow.release_start.body(repo.c, bump="patch")
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "release/0.2.0"
