@@ -166,7 +166,7 @@ def _walk(root: Path, base: Path) -> list[str]:
     return sorted(found)
 
 
-def _python_files(root: Path) -> list[str]:
+def python_files(root: Path) -> list[str]:
     """The first-party Python the import graph covers: every `.py` file under the repo root, so a test
     that imports `tasks/art.py` reaches what that imports, and a module only a root script
     imports is still a node. Hidden directories, `_SKIPPED_PARTS` and the root build directories
@@ -179,7 +179,7 @@ def _python_files(root: Path) -> list[str]:
     return sorted(found)
 
 
-def _names(path: str) -> tuple[list[str], str]:
+def module_names(path: str) -> tuple[list[str], str]:
     """The dotted names a file can be imported as, and the package a relative import in it starts
     from. Under `src/` the one name is the path below it. Under `tests/` every suffix of the dotted
     path is a name: with pytest's default `prepend` import mode a test directory without an
@@ -201,7 +201,7 @@ def _names(path: str) -> tuple[list[str], str]:
     return [".".join(parts[start:]) for start in range(len(parts))], ".".join(package)
 
 
-def _absolute(node: ast.ImportFrom, package: str) -> str | None:
+def absolute_import(node: ast.ImportFrom, package: str) -> str | None:
     """The module a `from ... import` names, relative imports resolved against `package`. None when
     a relative import climbs out of the top of the tree, which is not an import of anything here."""
     if not node.level:
@@ -224,7 +224,7 @@ def _imported(tree: ast.AST, package: str) -> set[str]:
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            base = _absolute(node, package)
+            base = absolute_import(node, package)
             if base is None:
                 continue
             if base:
@@ -242,11 +242,11 @@ def _prefixes(dotted: str) -> Iterable[str]:
 def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
     """`gone` is deleted Python files to keep as nodes, so whatever still imports one is found: that
     is the import which now fails."""
-    files = sorted({*_python_files(root), *gone})
+    files = sorted({*python_files(root), *gone})
     index: dict[str, set[str]] = {}
     package_of: dict[str, str] = {}
     for path in files:
-        names, package = _names(path)
+        names, package = module_names(path)
         package_of[path] = package
         for name in names:
             index.setdefault(name, set()).add(path)
@@ -703,6 +703,89 @@ def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: froze
         found.give_up(tree, path, unmapped)
 
 
+class Selector:
+    """`select` over one tree, with the graph and the test texts read once: for a caller that asks
+    about many changes, such as `inv imports.report`."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        depth: int | None = None,
+        heavy: frozenset[str] = frozenset(),
+        include_heavy: bool = False,
+        scope: str = "safe",
+        rules: Rules = NO_RULES,
+        gone: Sequence[str] = (),
+    ) -> None:
+        self.root = root
+        self.tier = tier_tests(root, rules.tiers)
+        self._tree = _Tree(
+            graph=_build_graph(root, gone),
+            tier=self.tier,
+            tier_dirs=_tier_dirs(root, rules.tiers),
+            unit_dir=_tier_dir(root),
+            texts=_test_texts(root, self.tier),
+            depth=depth,
+            scope=scope,
+            rules=rules,
+        )
+        self._held_back = frozenset[str]() if include_heavy else heavy
+
+    def select(self, changed: Sequence[str]) -> Selection:
+        """`select`'s answer for these changed paths."""
+        root, tree, tier, held_back = self.root, self._tree, self.tier, self._held_back
+        scope, rules, graph = tree.scope, tree.rules, tree.graph
+        paths = tuple(sorted(set(changed)))
+        found = _Found()
+        for path in graph.broken:
+            found.give_up(tree, path, "does not parse")
+        for path in paths:
+            _place(tree, found, path, (root / path).is_file(), held_back)
+
+        tiers = declared_tiers(root, rules.tiers)
+        if found.triggers:
+            extra = f" (and {len(found.triggers) - 1} more)" if len(found.triggers) > 1 else ""
+            return Selection(
+                changed=paths,
+                tests=tuple(tier),
+                total=len(tier),
+                indirect=(),
+                unattributed=tuple(found.unattributed),
+                reasons=found.reasons,
+                fallback=found.triggers[0] + extra,
+                triggers=found.forced,
+                out_of_tier=tuple(found.outside),
+                tiers=tiers,
+            )
+        smoke = tuple(_matching(tier, rules.smoke)) if paths else ()
+        if tree.branch:
+            held = _hold_for_the_merge({test: "smoke" for test in smoke if test in held_back})
+            found.skipped = {**held, **found.skipped}
+            smoke = tuple(test for test in smoke if test not in held)
+        picked = found.picked | set(smoke)
+        # A test the bound cut for one file but another file selected is not missing.
+        indirect = tuple(sorted(set(found.cut) - picked - set(found.skipped)))
+        return Selection(
+            changed=paths,
+            tests=tuple(sorted(picked)),
+            total=len(tier),
+            indirect=indirect,
+            unattributed=tuple(found.unattributed),
+            reasons=found.reasons,
+            cut_reasons={test: found.cut[test] for test in indirect},
+            out_of_tier=tuple(found.outside),
+            # One that another file's own-area rule selected is running, so it is not skipped.
+            skipped_heavy={test: found.skipped[test] for test in sorted(found.skipped) if test not in picked},
+            held_heavy={path: held for path, held in found.held.items() if held},
+            scope=scope,
+            tiers=tiers,
+            left=found.left,
+            hubs=found.hubs,
+            smoke=smoke,
+        )
+
+
 def select(
     root: Path,
     changed: Sequence[str],
@@ -737,68 +820,11 @@ def select(
     `Selection.skipped_heavy` instead, with the reason. `include_heavy` turns that off. A fallback
     runs every test, heavy files included, and the full gate and `--verify` run them too: skipped is
     never ignored."""
-    paths = tuple(sorted(set(changed)))
-    gone = [path for path in paths if path.endswith(".py") and not (root / path).is_file()] if scope != "safe" else []
-    graph = _build_graph(root, gone)
-    tier = tier_tests(root, rules.tiers)
-    tree = _Tree(
-        graph=graph,
-        tier=tier,
-        tier_dirs=_tier_dirs(root, rules.tiers),
-        unit_dir=_tier_dir(root),
-        texts=_test_texts(root, tier),
-        depth=depth,
-        scope=scope,
-        rules=rules,
+    gone = [path for path in changed if path.endswith(".py") and not (root / path).is_file()] if scope != "safe" else []
+    selector = Selector(
+        root, depth=depth, heavy=heavy, include_heavy=include_heavy, scope=scope, rules=rules, gone=gone
     )
-    held_back = frozenset[str]() if include_heavy else heavy
-    found = _Found()
-    for path in graph.broken:
-        found.give_up(tree, path, "does not parse")
-    for path in paths:
-        _place(tree, found, path, (root / path).is_file(), held_back)
-
-    tiers = declared_tiers(root, rules.tiers)
-    if found.triggers:
-        extra = f" (and {len(found.triggers) - 1} more)" if len(found.triggers) > 1 else ""
-        return Selection(
-            changed=paths,
-            tests=tuple(tier),
-            total=len(tier),
-            indirect=(),
-            unattributed=tuple(found.unattributed),
-            reasons=found.reasons,
-            fallback=found.triggers[0] + extra,
-            triggers=found.forced,
-            out_of_tier=tuple(found.outside),
-            tiers=tiers,
-        )
-    smoke = tuple(_matching(tier, rules.smoke)) if paths else ()
-    if tree.branch:
-        held = _hold_for_the_merge({test: "smoke" for test in smoke if test in held_back})
-        found.skipped = {**held, **found.skipped}
-        smoke = tuple(test for test in smoke if test not in held)
-    picked = found.picked | set(smoke)
-    # A test the bound cut for one file but another file selected is not missing.
-    indirect = tuple(sorted(set(found.cut) - picked - set(found.skipped)))
-    return Selection(
-        changed=paths,
-        tests=tuple(sorted(picked)),
-        total=len(tier),
-        indirect=indirect,
-        unattributed=tuple(found.unattributed),
-        reasons=found.reasons,
-        cut_reasons={test: found.cut[test] for test in indirect},
-        out_of_tier=tuple(found.outside),
-        # One that another file's own-area rule selected is running, so it is not skipped.
-        skipped_heavy={test: found.skipped[test] for test in sorted(found.skipped) if test not in picked},
-        held_heavy={path: held for path, held in found.held.items() if held},
-        scope=scope,
-        tiers=tiers,
-        left=found.left,
-        hubs=found.hubs,
-        smoke=smoke,
-    )
+    return selector.select(changed)
 
 
 def select_everything(root: Path, reason: str, changed: Sequence[str] = (), *, rules: Rules = NO_RULES) -> Selection:
@@ -842,7 +868,7 @@ def _named_in(text: str, path: str) -> list[str]:
     on purpose: `util` is in every test's text, and a suspect list that long names nothing."""
     names = [path]
     if path.endswith(".py"):
-        names.extend(name for name in _names(path)[0] if "." in name)
+        names.extend(name for name in module_names(path)[0] if "." in name)
     else:
         names.append(PurePosixPath(path).name)
     return [name for name in dict.fromkeys(names) if name and name in text]

@@ -39,6 +39,9 @@ tab, so this is what keeps a failed run from going unnoticed; see
   change can affect: the measured cost of the full gate, how a change maps to tests, the rule that
   anything unattributable runs everything and why a selector that selects too little is a silent
   pass, and what is deliberately not built yet.
+- [`contributing/imports.md`](contributing/imports.md) — the import graph: what `imports.report`
+  measures, how `quality.imports-check` runs a repo's import-linter contracts, and why the rules are
+  that tool's while the measurement is ours.
 - [`contributing/file-discovery.md`](contributing/file-discovery.md) — which tools respect
   `.gitignore` and which are blind to it, why the shipped configs are include-shaped rather than
   carrying exclude lists, and who owns `.gitignore` itself.

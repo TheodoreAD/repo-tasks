@@ -29,21 +29,22 @@ all of the above), `docs` (`clean`/`build`/`serve`, wrapping [zensical](https://
 `link_check`, the dependency-free relative-link check that runs in the gate), `ci`
 (`status`/`check-actions` — GitHub Actions read through `gh`: the previous push's conclusion, the
 warning annotations a green run hides, and which pinned actions are behind their latest release),
-`javascript` (`install` — `npm ci` in each root a repo declares under `[javascript] roots`; `test`
-(`node --test` over the declared `test-dirs`, a gate step) and `coverage`; `lock-check` (a gate
-step: `package.json` and `package-lock.json` agree, offline); `audit` (`npm audit` and registry
-signatures, outside the gate); its `js_check`/`js_apply` gate steps live in `quality`, and all of
-them no-op with none declared; `configs.pull` adds `biome-base.json` only to a repo that declares a
-root; a root listed under `versioned` has its `package.json` and lock moved by `version.bump`),
-`configs` (`pull`/`diff`/`migrate`/`ensure_deps`/`promote` — materializes this package's canonical
-configs and reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as
-bases into `.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`,
-`pyrefly-base.toml`) and the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml`
-extends them and is never overwritten;
-`pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend anything, are
-copied to the root. `migrate` moves a repo from the old copied shape, explicitly. `configs` also
-declares the quality tooling those configs need; `promote` runs the other direction and is for this
-repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
+`imports` (`report` — the repo's import graph, measured; its rules are the `quality.imports-check`
+gate step, run by import-linter), `javascript` (`install` — `npm ci` in each root a repo declares
+under `[javascript] roots`; `test` (`node --test` over the declared `test-dirs`, a gate step) and
+`coverage`; `lock-check` (a gate step: `package.json` and `package-lock.json` agree, offline);
+`audit` (`npm audit` and registry signatures, outside the gate); its `js_check`/`js_apply` gate
+steps live in `quality`, and all of them no-op with none declared; `configs.pull` adds
+`biome-base.json` only to a repo that declares a root; a root listed under `versioned` has its
+`package.json` and lock moved by `version.bump`), `configs`
+(`pull`/`diff`/`migrate`/`ensure_deps`/`promote` — materializes this package's canonical configs and
+reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as bases into
+`.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`, `pyrefly-base.toml`) and
+the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml` extends them and is never
+overwritten; `pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend
+anything, are copied to the root. `migrate` moves a repo from the old copied shape, explicitly.
+`configs` also declares the quality tooling those configs need; `promote` runs the other direction
+and is for this repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
 `update`/`status`/`version`/`stamp`, managing this package's own daily-driver global install,
 decoupled from any consumer's dependency groups) — extracted from
 [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
@@ -258,6 +259,18 @@ with a message naming the task.
 | `inv venv.sync`                         | network         |
 
 <!-- END GENERATED: task-requirements -->
+
+### imports: what the import graph is doing
+
+```shell
+inv imports.report                          # fan-in, cycles, what the tests reach, the largest modules
+inv imports.report --write docs/imports.md  # rewrite the marked block of a doc, so growth shows in git
+inv quality.imports-check                   # the repo's import-linter contracts; part of quality.check
+```
+
+The report needs nothing declared. The check does nothing until the repo writes
+[import-linter](https://import-linter.readthedocs.io/) contracts and adds `import-linter` to its dev
+group. See [`contributing/imports.md`](contributing/imports.md).
 
 ### venv/deps: lock-respecting, CI/docker-aware
 

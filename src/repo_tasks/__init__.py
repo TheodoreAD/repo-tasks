@@ -20,6 +20,7 @@ from . import (
     doctor,
     gitflow,
     helm,
+    imports,
     javascript,
     positionals,
     protect,
@@ -71,6 +72,7 @@ ns.add_collection(Collection.from_module(agents), name="agents")
 ns.add_collection(Collection.from_module(dist), name="dist")
 ns.add_collection(Collection.from_module(docker), name="docker")
 ns.add_collection(Collection.from_module(helm), name="helm")
+ns.add_collection(Collection.from_module(imports), name="imports")
 ns.add_collection(Collection.from_module(javascript), name="javascript")
 ns.add_collection(Collection.from_module(configs), name="configs")
 ns.add_collection(Collection.from_module(typecheck), name="typecheck")

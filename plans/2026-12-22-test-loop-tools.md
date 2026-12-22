@@ -18,9 +18,10 @@ no change; a narrowed run says what it left out and which later step covers it.
 ## Pieces, one merge into main each
 
 1. **Scopes, couplings, width warning**: `test.related --scope safe|merge|branch`, `quality.related`
-   passing it on, new `[test]` keys. Status: in progress.
+   passing it on, new `[test]` keys. Landed 2026-12-22: `67e756a`, merge `9324ad9`.
 2. **The import graph, reported**, and a layering check with an allowlist that only shrinks. Compare
-   with `plans/2026-11-25-imports-check-in-the-gate.md` (import-linter) first and settle on one.
+   with import-linter first and settle on one. Built: `inv imports.report [--write]`,
+   `inv quality.imports-check` in the gate, `contributing/imports.md`.
 3. **One shared worker limit**: what the game repo's limiter does that `ledger.py` does not (a slot
    for a whole gate, lower priority, a direct `pytest` takes a slot, crashed runs). Off by default.
    Leave the machine's `capacity` files alone.
@@ -42,6 +43,24 @@ no change; a narrowed run says what it left out and which later step covers it.
   and `wide-cause` (the width warning's number, off by default).]
 - [DECISION: a folder listed in `tiers` runs with the same xdist rule as the unit tier, one pytest
   command per tier.]
+
+## Decisions for piece 2
+
+- [DECISION: import-linter for the rules, `ast` for the measurement; reasons and costs in
+  `contributing/imports.md`. It is not added to the `repo-tasks-quality` manifest.]
+
+## Reports to the driver
+
+The driver could not be reached by name on 2026-12-22 (its name matches this session's own), so the
+reports are kept here until one gets through.
+
+- **Piece 1, not delivered:** on main, merge `9324ad9` (`67e756a`, `4926470`), gate 1870 passed.
+  Added `test.related --scope safe|merge|branch`, `quality.related --scope`; `[test]` keys `scope`,
+  `tiers`, `[[test.couplings]]` (changed, tests, why), `smoke`, `full-run-only`, `hub`,
+  `[test.depth]`, `wide-cause`. Globs: `*` stays in one directory, `**` crosses. Against the game
+  repo's selector: `merge` and `branch` never run everything; couplings and smoke count in `safe`
+  too; `--all-heavy` keeps the scope; there is no "unit tests of changed packages" rule. Not
+  verified: that repo's diffs.
 
 ## Seen, not in the contract
 
