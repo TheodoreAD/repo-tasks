@@ -77,20 +77,21 @@ def check(
     branch: str,
     current: str,
     trunk: str,
-    develop: str,
+    develop: str | None,
     released: list[Version],
     reachable_latest: Version | None,
 ) -> list[str]:
     """What is wrong with `current` for `branch`, as sentences that say how to fix it; empty when
     nothing is. `released` is every final version any tag names, `reachable_latest` the latest one
-    this branch contains."""
+    this branch contains. `develop` is None in a trunk-based repository, which has no development
+    branch: its topic branches come off the trunk and hold the released version, so they have no rule."""
     try:
         have = Version.parse(current)
     except ValueError as err:
         return [str(err)]
     if have.commit is not None:
         return [f"{current!r} is a dev build, which is never committed — `git restore` what `version.set-dev` wrote"]
-    if branch == develop and develop != trunk:
+    if develop is not None and branch == develop and develop != trunk:
         return _develop(have, current, develop, released[-1] if released else None)
     if branch == trunk:
         return _trunk(have, current, trunk, reachable_latest)
@@ -100,7 +101,17 @@ def check(
             return _release_line(have, current, branch, named, reachable_latest) if named is not None else []
     if branch.startswith(("support/", "support-hotfix/", "sync/")):
         return []
+    if develop is None:
+        return []
     return _topic(have, current, branch, trunk, develop, {v.pep440() for v in released})
+
+
+def _develop_or_none(c: Context) -> str | None:
+    """The development branch if the repository has one, here or on origin, else None: a trunk-based
+    repository never created it, and its branches are not held to a development version."""
+    develop = develop_branch()
+    refs = c.run(f"git for-each-ref --format=%(refname) refs/heads/{develop} refs/remotes/origin/{develop}", hide=True)
+    return develop if refs.stdout.strip() else None
 
 
 @task(
@@ -117,7 +128,7 @@ def verify(c: Context, group: str | None = None, branch: str | None = None):
     released number, or a hotfix branch onto a version that has already shipped, is caught there and
     not by the release that follows. The rules are the table in contributing/versioning.md."""
     name = branch or current_branch(c)
-    trunk, develop = trunk_branch(), develop_branch()
+    trunk, develop = trunk_branch(), _develop_or_none(c)
     problems = check(
         name,
         current_version(c, group=group),

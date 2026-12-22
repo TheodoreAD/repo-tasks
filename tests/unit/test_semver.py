@@ -2,9 +2,10 @@
 rule that is wrong fails here and not in a release. The readers that feed it are tested in test_tags.py."""
 
 import pytest
-from invoke import MockContext
+from invoke import MockContext, Result
 
 from repo_tasks import semver
+from repo_tasks.semver import _develop_or_none
 from repo_tasks.version import Version
 
 V = Version.parse
@@ -96,6 +97,25 @@ def test_a_version_this_package_does_not_write_is_reported_by_name():
     assert "unsupported version" in _check("develop", "1.4")[0]
 
 
+def test_in_a_trunk_based_repository_topic_branches_hold_the_released_version():
+    """No develop branch exists, so a feature branch off the trunk carries the last release, as it must."""
+    assert semver.check("feature/x", "1.3.0", "main", None, _released("1.3.0"), V("1.3.0")) == []
+    assert "not final" in semver.check("main", "1.4.0.dev0", "main", None, _released("1.3.0"), V("1.3.0"))[0]
+
+
+def test_a_repository_with_no_develop_branch_has_no_development_rule(facts, monkeypatch):
+    monkeypatch.setattr(semver, "_develop_or_none", lambda c: None)
+    facts["branch"] = "feature/x"
+    facts["version"] = "1.3.0"
+    semver.verify.body(MockContext())
+
+
+@pytest.mark.parametrize(("refs", "expected"), [("refs/remotes/origin/develop\n", "develop"), ("", None)])
+def test_the_development_branch_is_looked_for_here_and_on_origin(refs, expected):
+    command = "git for-each-ref --format=%(refname) refs/heads/develop refs/remotes/origin/develop"
+    assert _develop_or_none(MockContext(run={command: Result(stdout=refs, exited=0)})) == expected
+
+
 def test_on_a_trunk_only_repository_the_trunk_is_never_asked_to_be_a_development_version():
     # trunkflow has no develop: the same branch is trunk and develop, and the trunk rule wins
     assert _check("main", "1.3.0", develop="main") == []
@@ -112,6 +132,7 @@ def facts(monkeypatch):
     test's choosing, and record what `set_version` is asked to write."""
     state = {"branch": "develop", "version": "1.4.0.dev0", "written": []}
     monkeypatch.setattr(semver, "current_branch", lambda c: state["branch"])
+    monkeypatch.setattr(semver, "_develop_or_none", lambda c: "develop")
     monkeypatch.setattr(semver, "current_version", lambda c, group=None: state["version"])
     monkeypatch.setattr(semver, "released_versions", lambda c: [V("1.3.0")])
     monkeypatch.setattr(semver, "latest_release", lambda c, ref=None: V("1.3.0"))
