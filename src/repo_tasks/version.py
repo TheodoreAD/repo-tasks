@@ -235,7 +235,10 @@ class _FileEntry:
     semver: bool  # this file spells the version as SemVer (Chart.yaml); PEP 440 otherwise
 
     def toml(self) -> str:
-        entry = f'\n[[tool.bumpversion.files]]\nfilename = "{self.filename.as_posix()}"\n'
+        # Absolute, because bump-my-version 1.8 reads a relative `filename` from the directory of the config file,
+        # which here is a temporary one, and fails with "File not found: <tmp>/pyproject.toml" (found releasing a
+        # consumer, 2026-12-22; the lock here held 1.5.1, which read it from the working directory).
+        entry = f'\n[[tool.bumpversion.files]]\nfilename = "{self.filename.absolute().as_posix()}"\n'
         # The uv.lock search is multi-line: a basic (double-quoted) TOML string keeps the `\n`
         # a real newline, where a literal (single-quoted) one would hand bump-my-version a
         # backslash and an `n`. Everything else contains double quotes and is literal-quoted.

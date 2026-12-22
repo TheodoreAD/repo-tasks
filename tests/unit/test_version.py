@@ -11,11 +11,17 @@ from invoke import MockContext, Result
 from repo_tasks import projects, version
 
 
+def _absolute(name: str) -> str:
+    """How a file the config names is spelled in it: absolute, since the config is a temporary file and bump-my-version
+    1.8 reads a relative name from that file's directory."""
+    return Path(name).absolute().as_posix()
+
+
 def test_bumpversion_config_targets_the_project_pyproject_and_current_version():
     project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
     config = version._bumpversion_config(project, charts=[], tag=True)  # testing the one piece of real logic directly
     assert 'current_version = "0.1.0"' in config
-    assert 'filename = "pyproject.toml"' in config
+    assert f'filename = "{_absolute("pyproject.toml")}"' in config
     assert 'tag_name = "v{new_version}"' in config
     assert "Chart.yaml" not in config
 
@@ -31,7 +37,7 @@ def test_bumpversion_config_bumps_chart_version_and_quoted_app_version():
     project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
     chart = projects.HelmChart(name="sample-chart", path=Path("chart"), registry=None, group="sample")
     config = version._bumpversion_config(project, charts=[chart], tag=True)
-    assert config.count('filename = "chart/Chart.yaml"') == 2
+    assert config.count(f'filename = "{_absolute("chart/Chart.yaml")}"') == 2
     assert "search = 'version: {current_version}'" in config
     assert "search = 'appVersion: \"{current_version}\"'" in config
 
@@ -49,14 +55,14 @@ def test_bumpversion_config_rewrites_the_lock_anchored_on_the_project_name_and_c
     # runs before the commit so a misfire fails the bump rather than shipping a stale lock.
     project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
     config = version._bumpversion_config(project, charts=[], tag=True, lock_path=Path("uv.lock"))
-    assert 'filename = "uv.lock"' in config
+    assert f'filename = "{_absolute("uv.lock")}"' in config
     assert 'search = "name = \\"sample\\"\\nversion = \\"{current_version}\\""' in config
     assert 'replace = "name = \\"sample\\"\\nversion = \\"{new_version}\\""' in config
     assert 'pre_commit_hooks = ["uv lock --check"]' in config
     # The generated file is TOML bump-my-version has to parse: the `\n` must survive as a real
     # newline, which only a basic (double-quoted) string gives.
     files: list[dict[str, str]] = tomllib.loads(config)["tool"]["bumpversion"]["files"]  # pyright: ignore[reportAny]
-    lock_entry = next(f for f in files if f["filename"] == "uv.lock")
+    lock_entry = next(f for f in files if f["filename"] == _absolute("uv.lock"))
     assert lock_entry["search"] == 'name = "sample"\nversion = "{current_version}"'
 
 
