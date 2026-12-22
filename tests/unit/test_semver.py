@@ -170,6 +170,24 @@ def test_verify_can_check_as_another_branch(facts):
         semver.verify.body(MockContext())
 
 
+@pytest.mark.parametrize(
+    ("known", "expected"),
+    [
+        (["feature/x"], "feature/x"),  # a local branch is read as it is
+        (["origin/feature/x"], "origin/feature/x"),  # a remote-only one through origin
+        ([], "HEAD"),  # a pull request's detached checkout names its head branch and holds no ref for it
+    ],
+)
+def test_the_tags_a_branch_contains_are_read_from_the_best_ref_there_is(known, expected):
+    c = MockContext(
+        run={
+            f'git rev-parse --verify --quiet "{ref}"': Result(exited=0 if ref in known else 1)
+            for ref in ("feature/x", "origin/feature/x")
+        }
+    )
+    assert semver._history_of(c, "feature/x") == expected
+
+
 def test_set_next_moves_a_released_number_to_the_next_development_version(facts):
     facts["version"] = "1.3.0"
     semver.set_next.body(MockContext())

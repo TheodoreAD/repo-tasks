@@ -143,6 +143,16 @@ def _develop_or_none(c: Context) -> str | None:
     return develop if refs.stdout.strip() else None
 
 
+def _history_of(c: Context, name: str) -> str:
+    """The ref whose tags are the releases a branch contains: the branch itself, here or on origin, and the checked-out
+    commit when there is neither. CI checks a pull request out as a detached merge commit, where the head branch is
+    only a name, and `git tag --merged <name>` on a name git cannot resolve exits 128."""
+    for ref in (name, f"origin/{name}"):
+        if c.run(f'git rev-parse --verify --quiet "{ref}"', hide=True, warn=True).ok:
+            return ref
+    return "HEAD"
+
+
 @task(
     help={
         "group": "Version group to check (default: the repo's own root project)",
@@ -164,7 +174,7 @@ def verify(c: Context, group: str | None = None, branch: str | None = None):
         trunk,
         develop,
         released_versions(c),
-        latest_release(c, ref="HEAD") if branch is None else latest_release(c, ref=name),
+        latest_release(c, ref="HEAD") if branch is None else latest_release(c, ref=_history_of(c, name)),
     )
     if problems:
         raise ValueError("\n".join(problems))
