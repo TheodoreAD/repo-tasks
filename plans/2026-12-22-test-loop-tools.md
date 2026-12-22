@@ -112,6 +112,14 @@ results in `contributing/related-tests.md`.
 - [DECISION: the report's thresholds are the contract's, 250 and 20, not settings.]
 - Not verified: the driver's diffs after `71a7094`; the time longest-first saves under xdist.
 
+After the driver's comparison at `e6fbf07` (nothing missed on ten diffs), two more, both built:
+`.txt` is read as data again (`20c7864`), and per-test-file facts are cached (the commit after it):
+warm selection on a generated 600-file repo 1.39 to 0.39 CPU s, cold 2.31 to 1.61.
+
+- [DECISION: `.txt` is never a document, over a `[test] data` key, which a repo would have to know
+  about before it stopped losing tests. Replaces the `.txt` part of the decision above.]
+- Not verified: both on the game repo.
+
 ## Left
 
 - The joint check, run by the driver.
