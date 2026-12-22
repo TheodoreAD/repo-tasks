@@ -647,9 +647,20 @@ def test_finalize_refuses_an_unmerged_pr_before_touching_main(state):
 # ---------------------------------------------------------------------------
 
 
+def test_support_start_refuses_a_base_the_trunk_does_not_contain():
+    """A line cut from something that never shipped would patch code no one released."""
+    c = MockContext(run={"git merge-base --is-ancestor feature-tip main": Result(exited=1)})
+    with pytest.raises(ValueError, match="feature-tip is not on main"):
+        gitflow.support_start.body(c, version="1.4.x", base="feature-tip")
+    assert not any(call[0][0].startswith("git checkout") for call in c.run.call_args_list)
+
+
 def test_support_start_branches_off_the_given_base(c, capsys):
     gitflow.support_start.body(c, version="1.4.x", base="v1.4.0")
-    c.run.assert_called_once_with("git checkout -b support/1.4.x v1.4.0", echo=True)
+    assert [call[0][0] for call in c.run.call_args_list] == [
+        "git merge-base --is-ancestor v1.4.0 main",  # the base is something the trunk contains
+        "git checkout -b support/1.4.x v1.4.0",
+    ]
     out = capsys.readouterr().out
     assert "support/1.4.x" in out
     assert "never merges back" in out

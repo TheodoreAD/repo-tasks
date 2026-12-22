@@ -504,11 +504,21 @@ def support_start(c: Context, version: str, base: str):
     the <base> arg must be a commit on master") — start only, no finish/merge-back task, because
     there isn't one: a support branch is a long-lived, permanently diverging line, not a
     short-lived branch that reconverges with develop/main. Branch creation itself is always local,
-    same as release_start/hotfix_start — nothing to protect yet."""
+    same as release_start/hotfix_start — nothing to protect yet.
+
+    The base must be on the trunk, which is what nvie's tool requires too and nothing here checked: a
+    line cut from a branch that was never released would patch code no one shipped."""
+    trunk = trunk_branch()
+    if not c.run(f"git merge-base --is-ancestor {quote(base)} {trunk}", hide=True, warn=True).ok:
+        raise ValueError(
+            f"{base} is not on {trunk}, so it is not something that shipped — a support line is cut from a "
+            f"release: pass a tag (`git tag --list 'v*'`) or a commit that {trunk} contains"
+        )
     c.run(f"git checkout -b support/{version} {base}", echo=True)
     next_steps(
         f"support/{version} created — protect it exactly like main: it ships to prod just the same.",
-        f"To patch it: inv gitflow.support-hotfix-start --support={version} --bump=patch",
+        f"To patch it: inv gitflow.support-hotfix-start --support={version} --bump=patch "
+        "(inv trunkflow.support-hotfix-start in a trunk repository)",
         "This branch never merges back into develop/main — that would pull old-line code forward into new development.",
     )
 

@@ -564,3 +564,72 @@ def test_the_next_trunk_release_follows_the_first(lab):
         assert repo.hub_merge(current_branch(repo.c), "main", "squash")
         trunkflow.finalize.body(repo.c)
         assert repo.tags()[-1] == expected
+
+
+# ---------------------------------------------------------------------------
+# Support lines: patching an old release while the mainline moves on
+# ---------------------------------------------------------------------------
+
+
+def _support_patch(repo: Lab, support: str, tasks) -> str:
+    """Cut support/<support> from v0.1.0, patch it once and tag it; `tasks` is the module that owns the
+    support tasks in this kind of repository (gitflow, or trunkflow for a trunk)."""
+    repo.on("main")
+    tasks.support_start.body(repo.c, version=support, base="v0.1.0")
+    _git(repo.dev, "push", "-q", "-u", "origin", f"support/{support}")  # a support line is protected like main
+    tasks.support_hotfix_start.body(repo.c, support=support, bump="patch")
+    branch = current_branch(repo.c)
+    _write(repo.dev / "src" / "app.py", "VALUE = 101\n")
+    _git(repo.dev, "commit", "-qam", "the patch for the old line")
+    tasks.support_hotfix_finish.body(repo.c, support=support)
+    assert repo.hub_merge(branch, f"support/{support}", "merge")
+    tasks.support_hotfix_finalize.body(repo.c, support=support)
+    return f"v{branch.rsplit('/', maxsplit=1)[1]}"
+
+
+def test_a_support_patch_is_tagged_on_its_line_and_touches_neither_main_nor_develop(lab):
+    repo = lab()
+    repo.release()  # v0.1.0, develop now on 0.2.0.dev0
+    tag = _support_patch(repo, "0.1.x", gitflow)
+    assert tag == "v0.1.1"
+    assert repo.tags() == ["v0.1.0", "v0.1.1"]
+    assert repo.version("origin/support/0.1.x") == "0.1.1"
+    assert repo.version("origin/main") == "0.1.0"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    assert repo.read("origin/main", "src/app.py") == "VALUE = 1\n"  # the patch never reconverges
+    repo.verify("support/0.1.x")
+    repo.verify("develop")
+
+
+def test_a_release_after_a_support_patch_still_counts_from_the_mainline(lab):
+    """The support tag is the highest on the machine for a while; the next release must not take it as
+    the mainline's last one and refuse or mislabel itself."""
+    repo = lab()
+    repo.release()
+    _support_patch(repo, "0.1.x", gitflow)
+    assert repo.release() == "v0.2.0"
+    assert repo.version("origin/develop") == "0.3.0.dev0"
+    repo.verify("main")
+
+
+def test_a_trunk_repository_patches_an_old_release_through_its_own_namespace(lab):
+    repo = lab(trunk_only=True)
+    repo.on("main")
+    trunkflow.cut.body(repo.c, pr=True)
+    assert repo.hub_merge("release/0.2.0", "main", "squash")
+    trunkflow.finalize.body(repo.c)
+    assert _support_patch(repo, "0.1.x", trunkflow) == "v0.1.1"
+    assert repo.version("origin/main") == "0.2.0"
+    repo.verify("support/0.1.x")
+    repo.verify("main")
+
+
+def test_a_support_line_cannot_start_from_something_the_trunk_does_not_contain(lab):
+    repo = lab()
+    repo.on("develop")
+    _git(repo.dev, "checkout", "-qb", "feature/unreleased")
+    _write(repo.dev / "src" / "new.py", "x = 1\n")
+    _git(repo.dev, "add", "-A")
+    _git(repo.dev, "commit", "-qm", "never released")
+    with pytest.raises(ValueError, match="not on main"):
+        gitflow.support_start.body(repo.c, version="0.0.x", base="feature/unreleased")
