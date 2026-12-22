@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_tasks import gitflow
+from repo_tasks import gitflow, semver
 from repo_tasks.version import Version
 
 _TWIN = os.environ.get("REPO_TASKS_GITFLOW_TWIN", "")
@@ -44,7 +44,11 @@ pytestmark = [
 
 
 def _run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(list(args), cwd=root, check=check, capture_output=True, text=True)
+    result = subprocess.run(list(args), cwd=root, check=False, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        # CalledProcessError keeps the output but pytest does not show it; the reason is the point.
+        raise AssertionError(f"{' '.join(args)} exited {result.returncode}:\n{result.stdout}\n{result.stderr}")
+    return result
 
 
 def _git(root: Path, *args: str) -> str:
@@ -343,3 +347,81 @@ def test_start_refuses_a_base_behind_origin(c, twin):
     with pytest.raises(ValueError, match=r"develop is \d+ commit\(s\) behind origin/develop"):
         gitflow.release_start.body(c, bump="minor")
     assert _git(twin, "branch", "--list", "release/*") == ""
+
+
+def _unpatched_release(root: Path) -> str:
+    """The newest final release on main, other than the latest, whose next patch has no tag yet: a
+    support line cut from it ships `v<that patch>` for the first time. The twin accumulates tags, and a
+    tag is never reused. Newest rather than oldest because the twin's earliest history was authored
+    before the commit identity was fixed, and GitHub refuses a new branch whose history it would
+    publish under a private address (GH007); anything from today on is clean."""
+    _ = _git(root, "fetch", "origin", "--tags")
+    finals = [t for t in _git(root, "tag", "--list", "v[0-9]*").split() if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+    finals.sort(key=lambda t: tuple(int(p) for p in t.removeprefix("v").split(".")), reverse=True)
+    existing = set(finals)
+    for tag in finals[1:]:
+        major, minor, patch = (int(p) for p in tag.removeprefix("v").split("."))
+        on_main = _run(root, "git", "merge-base", "--is-ancestor", tag, "origin/main", check=False).returncode == 0
+        if on_main and f"v{major}.{minor}.{patch + 1}" not in existing:
+            return tag
+    pytest.skip("every release on the twin already has its next patch tagged")
+    return ""
+
+
+def test_a_support_line_patch_round_trips_through_a_pr(c, twin):
+    """support_start, a patch PR into support/<line>, merged, support_hotfix_finalize: the one flow in
+    this file that never touches develop. The twin has no ruleset on support/*, so the PR is merged
+    the way any unprotected branch is."""
+    base = _unpatched_release(twin)
+    line = f"twin-{uuid.uuid4().hex[:8]}"
+    _checkout_latest(twin, "main")
+    gitflow.support_start.body(c, version=line, base=base)
+    _ = _git(twin, "push", "-u", "origin", f"support/{line}")  # the PR needs a base on origin
+
+    gitflow.support_hotfix_start.body(c, support=line, bump="patch")
+    patch = _git(twin, "branch", "--show-current")
+    version = patch.removeprefix(f"support-hotfix/{line}/")
+    _ = _git(twin, "commit", "--allow-empty", "-m", f"twin test: patch {version} on {line}")
+    gitflow.support_hotfix_finish.body(c, support=line)
+    assert _pr_base(twin, patch) == f"support/{line}"
+    _merge(twin, patch, "squash")
+    # Another pull request lands on the line before finalize runs, so its tip is no longer the patch.
+    _ = _git(twin, "checkout", f"support/{line}")
+    _ = _git(twin, "pull", "--ff-only", "origin", f"support/{line}")
+    later = f"feature/{line}-later"
+    _ = _git(twin, "checkout", "-b", later)
+    _ = _git(twin, "commit", "--allow-empty", "-m", f"twin test: work merged after the patch on {line}")
+    _ = _git(twin, "push", "-u", "origin", later)
+    _ = _run(
+        twin,
+        "gh",
+        "pr",
+        "create",
+        "--base",
+        f"support/{line}",
+        "--head",
+        later,
+        "--title",
+        later,
+        "--body",
+        "twin test",
+    )
+    _merge(twin, later, "squash")
+    _ = _git(twin, "checkout", patch)
+    gitflow.support_hotfix_finalize.body(c, support=line)
+
+    patch_commit = _run(
+        twin, "gh", "pr", "view", patch, "--json", "mergeCommit", "--jq", ".mergeCommit.oid"
+    ).stdout.strip()
+    assert _remote_sha(twin, f"refs/tags/v{version}") == patch_commit  # the patch's own commit,
+    assert _remote_sha(twin, f"refs/tags/v{version}") != _remote_sha(twin, f"refs/heads/support/{line}")  # not the tip
+    assert _version_on(twin, f"support/{line}") == version
+    # A patch on an old line must never reach the lines that moved on.
+    assert _run(twin, "git", "merge-base", "--is-ancestor", f"v{version}", "origin/main", check=False).returncode != 0
+    assert (
+        _run(twin, "git", "merge-base", "--is-ancestor", f"v{version}", "origin/develop", check=False).returncode != 0
+    )
+    _assert_deleted(twin, patch)
+    _ = _git(twin, "checkout", f"support/{line}")
+    semver.verify.body(c)
+    _delete_remote_branches(twin, f"support/{line}", later)

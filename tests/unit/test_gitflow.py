@@ -749,6 +749,7 @@ def test_support_start_branches_off_the_given_base(c, capsys):
     assert "support/1.4.x" in out
     assert "never merges back" in out
     assert "support-hotfix-start" in out  # points at the actual patch flow, not "commit directly"
+    assert "Push support/1.4.x to origin" in out  # a patch's PR needs the branch on origin
 
 
 # ---------------------------------------------------------------------------
@@ -826,8 +827,9 @@ def test_support_hotfix_finish_local_pushes_when_requested():
     ]
 
 
-def test_support_hotfix_finalize_tags_the_support_branch_with_no_second_pr():
+def test_support_hotfix_finalize_tags_the_patch_pull_requests_own_commit_with_no_second_pr(monkeypatch):
     branch = "support-hotfix/1.4.x/0.1.1"
+    monkeypatch.setattr(gitflow.pullrequest, "merge_commit", lambda c, name: "abc1234" if name == branch else "")
     c = MockContext(
         run={
             **_rev_parse(branch),
@@ -835,7 +837,7 @@ def test_support_hotfix_finalize_tags_the_support_branch_with_no_second_pr():
             "git fetch origin support/1.4.x": Result(exited=0),
             "git checkout support/1.4.x": Result(exited=0),
             "git merge --ff-only origin/support/1.4.x": Result(exited=0),
-            "git tag v0.1.1": Result(exited=0),
+            "git tag v0.1.1 abc1234": Result(exited=0),
             **_ok("git push origin v0.1.1", f"git branch -D {branch}", f"git push origin --delete {branch}"),
             f"git ls-remote --heads origin {branch}": Result(stdout=_heads(branch), exited=0),
         }
@@ -848,7 +850,7 @@ def test_support_hotfix_finalize_tags_the_support_branch_with_no_second_pr():
         "git fetch origin support/1.4.x",
         "git checkout support/1.4.x",
         "git merge --ff-only origin/support/1.4.x",
-        "git tag v0.1.1",
+        "git tag v0.1.1 abc1234",  # the patch PR's commit, not whatever the line's tip is by now
         "git push origin v0.1.1",
         f"git branch -D {branch}",
         f"git ls-remote --heads origin {branch}",

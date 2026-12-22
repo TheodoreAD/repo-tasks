@@ -563,6 +563,7 @@ def support_start(c: Context, version: str, base: str):
         )
     c.run(f"git checkout -b support/{version} {base}", echo=True)
     next_steps(
+        f"Push support/{version} to origin first: a patch's pull request needs it there as its base.",
         f"support/{version} created — protect it exactly like main: it ships to prod just the same.",
         f"To patch it: inv gitflow.support-hotfix-start --support={version} --bump=patch "
         "(inv trunkflow.support-hotfix-start in a trunk repository)",
@@ -650,10 +651,13 @@ def support_hotfix_finalize(c: Context, support: str):
     target = f"support/{support}"
 
     pullrequest.require_merged(c, branch, target)
+    # The patch pull request's own commit, not the line's tip: a second patch may have merged since, and
+    # a tag on the tip would ship what was never reviewed for this one (the same rule as trunkflow.finalize).
+    oid = pullrequest.merge_commit(c, branch)
     c.run(f"git fetch origin {target}", echo=True)
     c.run(f"git checkout {target}", echo=True)
     c.run(f"git merge --ff-only origin/{target}", echo=True)
-    c.run(f"git tag {tag}", echo=True)
+    c.run(f"git tag {tag} {oid}", echo=True)
     c.run(f"git push origin {tag}", echo=True)
     pullrequest.delete_finished_branch(c, branch)
     next_steps(f"{tag} tagged on {target} — this support patch is fully finished, nothing else to run.")
