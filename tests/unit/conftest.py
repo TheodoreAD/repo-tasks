@@ -66,7 +66,10 @@ def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.
     for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
         monkeypatch.delenv(name, raising=False)
     for name in os.environ:
-        if name.startswith(("REPO_TASKS_LEDGER", "REPO_TASKS_MAX_WORKERS")):
+        if name.startswith(("REPO_TASKS_LEDGER", "REPO_TASKS_MAX_WORKERS")) or name in (
+            "REPO_TASKS_PR_SCRIBE",
+            "REPO_TASKS_RELEASE_HERALD",
+        ):
             monkeypatch.delenv(name)
     return home
 

@@ -8,11 +8,13 @@ branch model: each takes the branch, base and tag it is told about.
 """
 
 import re
+import tempfile
 from pathlib import Path
 
 from invoke import Context
 
 from .shell import quote, text_option
+from .skillscripts import command, run
 
 
 def open_pr(c: Context, branch: str, base: str, title: str, body: str) -> str:
@@ -38,6 +40,56 @@ def existing_pr(c: Context, branch: str) -> str:
     result = c.run(f"gh pr list --head {quote(branch)} --state open --json url --jq .[0].url", hide=True, warn=True)
     url = result.stdout.strip() if result.ok else ""
     return "" if url == "null" else url
+
+
+def number_in(url: str) -> int | None:
+    """The number of the pull request a URL names, which is how pr-scribe and release-herald ask for
+    one; None for text that holds no such URL."""
+    found = re.search(r"/pull/(\d+)", url)
+    return int(found[1]) if found else None
+
+
+def number_of(c: Context, branch: str) -> int | None:
+    """The number of the pull request whose head is `branch`, open or merged, or None. Never a reason to
+    stop: it is only asked for to print a command that names it."""
+    result = c.run(f"gh pr view {quote(branch)} --json number --jq .number", hide=True, warn=True)
+    text = result.stdout.strip()
+    return int(text) if result.ok and text.isdigit() else None
+
+
+def describe_back_merge(c: Context, scribe: Path, base: str, head: str, title: str) -> str | None:
+    """The description pr-scribe writes for a merge of what shipped back into `base`, or None when it
+    could not write one or its own `check` refused it.
+
+    None rather than an error, because of when this runs: the release's tag is already public, so the
+    pull request has to open whatever happens to its text. The caller prints the command that writes
+    it later."""
+    with tempfile.TemporaryDirectory(prefix="repo-tasks-pr-") as directory:
+        path = Path(directory) / "description.md"
+        written = run(c, scribe, *_back_merge_args(base, head, title, path))
+        if not written.ok or not run(c, scribe, "check", path.as_posix()).ok:
+            return None
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+
+def _back_merge_args(base: str, head: str, title: str, out: Path) -> tuple[str, ...]:
+    return (
+        *("describe", "--kind", "back-merge", "--base", base, "--head", head),
+        *("--title", title, "--out", out.as_posix()),
+    )
+
+
+def back_merge_repair(scribe: Path, base: str, head: str, title: str, number: int | None) -> tuple[str, str]:
+    """The two commands that give a pull request the description `describe_back_merge` could not: write
+    it to a file, and once its findings are fixed there, put it on the pull request."""
+    out = Path(tempfile.gettempdir()) / f"{head.replace('/', '-')}.md"
+    return (
+        command(scribe, *_back_merge_args(base, head, title, out)),
+        command(scribe, "update", str(number) if number else "<number>", out.as_posix()),
+    )
 
 
 def require_merged(c: Context, branch: str, base: str) -> None:

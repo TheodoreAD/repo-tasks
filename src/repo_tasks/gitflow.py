@@ -26,6 +26,8 @@ reason — a reader on `master` should not have to translate.
 Every command that stops short of "the whole flow is done" — a PR was opened, a guard clause
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
+from dataclasses import dataclass
+
 from invoke import Context, task
 
 from . import pullrequest
@@ -33,6 +35,7 @@ from .nextsteps import next_steps
 from .projects import current_branch, develop_branch, require_clean_tree, trunk_branch
 from .requirements import GH, NETWORK, requires
 from .shell import quote
+from .skillscripts import PR_SCRIBE, RELEASE_HERALD, command, find, say_skipped
 from .syncback import merge_into, settle_version
 from .tags import floor_part, impact_since, latest_release
 from .version import Version, bump_version, current_version, next_version, set_version
@@ -470,19 +473,67 @@ def _publish_tag(c: Context, tag: str, trunk: str) -> None:
     c.run(f"git push origin {tag}", echo=True)
 
 
-def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None) -> str:
+@dataclass(frozen=True)
+class _Sync:
+    """The pull request that carries a release back: its URL, and the commands that write its
+    description when pr-scribe is installed and could not (empty when there is nothing to repair)."""
+
+    url: str
+    repair: tuple[str, ...] = ()
+
+
+def _open_sync(c: Context, tag: str, trunk: str, target: str, group: str | None) -> _Sync:
     """Cut `sync/<tag>` from the target with the tag merged in, push it and open the pull request. Cut
     from the *target* and merge the tag into it: what the pull request proposes is "this branch, plus
     what shipped", with its version settled, instead of "replace the target with the trunk". Returns the
-    pull request's URL, the existing one when an earlier run got that far."""
+    existing pull request when an earlier run got that far.
+
+    pr-scribe writes the description when it is installed: what the merge changed beyond its two
+    parents is the one thing nobody has reviewed, and the one-line body cannot say it."""
     sync_branch = f"sync/{tag}"
     existing = pullrequest.existing_pr(c, sync_branch)
     if existing:
         print(f"[gitflow] the sync pull request is already open: {existing}")
-        return existing
+        return _Sync(existing)
     held = merge_into(c, tag, target, sync_branch, target == develop_branch(), group)
+    title = f"Merge {tag} into {target}"
     body = f"Merging {tag} ({trunk}) into {target}. {target} now holds {held}. Merge this with a merge commit."
-    return pullrequest.open_pr(c, sync_branch, target, f"Sync {tag} into {target}", body)
+    scribe = find(PR_SCRIBE)
+    if scribe is None:
+        say_skipped(PR_SCRIBE, "the sync pull request opens with a one-line description")
+        return _Sync(pullrequest.open_pr(c, sync_branch, target, title, body))
+    base = f"origin/{target}"
+    described = pullrequest.describe_back_merge(c, scribe, base, sync_branch, title)
+    url = pullrequest.open_pr(c, sync_branch, target, title, described or body)
+    if described:
+        return _Sync(url)
+    return _Sync(url, pullrequest.back_merge_repair(scribe, base, sync_branch, title, pullrequest.number_in(url)))
+
+
+def _after_sync(kind: str, tag: str, sync: _Sync, released: int | None) -> list[str]:
+    """What is left once the sync pull request is open, in the order it has to happen: its description
+    if that failed, its merge, and the release's notes. `released` is the number of the pull request
+    that shipped, where release-herald keeps the proposed notes; None without the skill."""
+    steps = [f"PR opened: {sync.url}"]
+    if sync.repair:
+        write, put = sync.repair
+        steps.append(f"pr-scribe could not write its description, so it has one line. Write it: {write}")
+        steps.append(f"Then fix what `check` names in that file, and put it on the pull request: {put}")
+    scribe, number = find(PR_SCRIBE), pullrequest.number_in(sync.url)
+    merge = (
+        command(scribe, "merge", str(number), "--wait", "600")
+        if scribe is not None and number is not None
+        else f"gh pr merge {sync.url} --merge"
+    )
+    steps.append(f"Once it's approved, merge it with a merge commit, which finishes the {kind}: {merge}")
+    herald = find(RELEASE_HERALD)
+    publish = (
+        command(herald, "publish", "--tag", tag, "--notes-from-pr", str(released))
+        if herald is not None and released is not None
+        else f"inv release.create --tag {tag} --draft"
+    )
+    steps.append(f"Then draft the GitHub release, if one is wanted: {publish}")
+    return steps
 
 
 def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: bool = False) -> None:
@@ -507,7 +558,7 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     # The tag is public from here on, so a failure below is a half-finished release that this task is run
     # again to finish: the checkout goes back to the branch it needs to be on, and the sync resumes.
     try:
-        url = _open_sync(c, tag, trunk, target, group)
+        sync = _open_sync(c, tag, trunk, target, group)
     except Exception:
         # Only a failure that stranded the checkout on the sync branch needs moving: a conflict has already put
         # it back where it was, and says so, and a second move would contradict that message.
@@ -517,12 +568,14 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
             f"[gitflow] {tag} is published but its sync into {target} is not open. Fix the cause above and re-run this"
         )
         raise
+    if find(RELEASE_HERALD) is None:
+        say_skipped(RELEASE_HERALD, "the release notes are GitHub's own list of what merged")
+        released = None
+    else:
+        released = pullrequest.number_of(c, branch)
     # Last, so a failure anywhere above leaves the branch where it was for whoever investigates.
     pullrequest.delete_finished_branch(c, branch)
-    next_steps(
-        f"PR opened: {url}",
-        f"Once it's approved and merged on GitHub, the {kind} is fully finished — nothing else to run.",
-    )
+    next_steps(*_after_sync(kind, tag, sync, released))
 
 
 @requires(GH, NETWORK)

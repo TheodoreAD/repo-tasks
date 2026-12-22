@@ -40,6 +40,13 @@ def quote(value: str) -> str:
     return _CMD_METACHARACTERS.sub(r"^\1", f'"{escaped}"')
 
 
+def quote_program(path: str) -> str:
+    """The path of the program a command line starts with. Not `quote` on Windows: cmd.exe finds the
+    program by its own quoting rules, and a caret-escaped quote is not a quote to it, so a path with a
+    space (`C:\\Program Files\\...`) would end at the space. Plain double quotes are what it reads."""
+    return f'"{path}"' if WINDOWS else shlex.quote(path)
+
+
 @contextmanager
 def text_option(flag: str, file_flag: str, text: str) -> Generator[str]:
     """The option carrying free text: `flag <text>`, or `file_flag <path>` to a temporary file where

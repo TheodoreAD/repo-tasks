@@ -22,6 +22,13 @@ def posix_shell(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_skills(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests pin what a repository without the skills gets, whatever this clone has installed. What
+    each skill adds is driven through a real script in tests/integration/test_gitflow_lab.py."""
+    monkeypatch.setattr(gitflow, "find", lambda script: None)
+
+
+@pytest.fixture(autouse=True)
 def syncback_calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[object, ...]]]:
     """What the two real-git steps of a finish were asked to do, recorded instead of run. They shell
     out for real, so their behaviour is tested against local repositories in
@@ -580,7 +587,7 @@ def _finalize_context(
             f"git checkout {current_branch}": Result(exited=0),
             LS_REMOTE_RELEASES: Result(stdout=_heads(open_release_branch) if open_release_branch else "", exited=0),
             **_ok(f"git push -u origin {sync_branch}"),
-            **_gh_pr(target, sync_branch, f"Sync {tag} into {target}", body),
+            **_gh_pr(target, sync_branch, f"Merge {tag} into {target}", body),
             **_ok(f"git branch -D {current_branch}", f"git push origin --delete {current_branch}"),
             f"git ls-remote --heads origin {current_branch}": Result(
                 stdout=_heads(current_branch) if still_on_origin else "", exited=0
@@ -610,7 +617,7 @@ def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch
         _gh_pr_command(
             "develop",
             "sync/v0.2.0",
-            "Sync v0.2.0 into develop",
+            "Merge v0.2.0 into develop",
             "Merging v0.2.0 (main) into develop. develop now holds 0.3.0.dev0. Merge this with a merge commit.",
         ),
         # -D: after a squash merge git sees no ancestry, and the PR state already proved it merged.
@@ -623,6 +630,11 @@ def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch
     assert LS_REMOTE_RELEASES not in call_strings
     out = capsys.readouterr().out
     assert PR_URL in out
+    assert "pr-scribe skill is not installed" in out  # what was left out, in one line per skill
+    assert "release-herald skill is not installed" in out
+    # The last two steps, in order, without either skill: the sync's merge, then the release's notes.
+    assert out.splitlines()[-2].endswith(f"gh pr merge {PR_URL} --merge")
+    assert out.splitlines()[-1].endswith("inv release.create --tag v0.2.0 --draft")
 
 
 def test_finalize_skips_the_remote_delete_when_github_already_removed_the_branch():

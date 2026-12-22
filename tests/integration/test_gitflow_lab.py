@@ -12,7 +12,9 @@ strategy lab measured") asked, so the table cannot rot: what does the next relea
 one was merged this way, with develop having moved that way. Needs `git` and `bump-my-version` only, so it never skips.
 """
 
+import shlex
 import subprocess
+import sys
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +24,7 @@ from invoke import Config, Context
 
 from repo_tasks import gitflow, pullrequest, semver, syncback, trunkflow
 from repo_tasks.projects import current_branch
+from repo_tasks.skillscripts import PR_SCRIBE, RELEASE_HERALD
 from repo_tasks.version import set_version
 
 README = "".join(f"line {n}\n" for n in range(1, 6))
@@ -51,7 +54,7 @@ class Lab:
             for key, value in (("user.name", "Lab"), ("user.email", "lab@example.invalid"), ("core.autocrlf", "false")):
                 _git(path, "config", key, value)
         self.merge_oids: dict[str, str] = {}
-        self.opened: set[str] = set()
+        self.opened: dict[str, tuple[str, str]] = {}  # head branch -> (title, body)
         # main's first commit: all of the project, or hekate's shape, a README and nothing else
         _write(self.dev / "README.md", README)
         if trunk_only:
@@ -78,9 +81,10 @@ class Lab:
         monkeypatch.setattr(
             pullrequest,
             "existing_pr",
-            lambda c, branch: f"https://example.invalid/pull/{branch}" if branch in self.opened else "",
+            lambda c, branch: self.url(branch) if branch in self.opened else "",
         )
         monkeypatch.setattr(pullrequest, "merge_commit", lambda c, branch: self.merge_oids[branch])
+        monkeypatch.setattr(pullrequest, "number_of", lambda c, branch: self.number(branch))
 
     def _start_develop(self) -> None:
         _git(self.dev, "checkout", "-qb", "develop")
@@ -96,8 +100,15 @@ class Lab:
 
     def _open_pr(self, c: Context, branch: str, base: str, title: str, body: str) -> str:
         _git(self.dev, "push", "-q", "-u", "origin", branch)
-        self.opened.add(branch)
-        return f"https://example.invalid/pull/{branch}"
+        self.opened[branch] = (title, body)
+        return self.url(branch)
+
+    def number(self, branch: str) -> int:
+        """Pull requests are numbered in the order they were opened, from 1."""
+        return list(self.opened).index(branch) + 1
+
+    def url(self, branch: str) -> str:
+        return f"https://example.invalid/pull/{self.number(branch)}"
 
     # -- what GitHub does ---------------------------------------------------------------------
 
@@ -211,7 +222,9 @@ class Lab:
 
 
 @pytest.fixture
-def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Lab]:
+def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_skill) -> Callable[..., Lab]:
+    """ake_skill: the lab runs with neither skill, whatever this machine has, unless a test installs one."""
+
     def make(main_shape: str = "bare", trunk_only: bool = False) -> Lab:
         return Lab(tmp_path, monkeypatch, main_shape, trunk_only)
 
@@ -558,6 +571,70 @@ def test_release_candidates_are_tagged_on_the_branch_and_the_final_follows_them(
     assert repo.version("origin/main") == "0.1.0"
     assert repo.tags() == ["v0.1.0", "v0.1.0rc2", "v0.1.0rc3"]
     repo.verify("develop")  # the rc tags are not final releases and do not count as one
+
+
+# ---------------------------------------------------------------------------
+# The sync pull request's description, and what finalize prints last
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["release", "hotfix"])
+def test_the_sync_carries_pr_scribes_description_and_the_last_steps_name_both_skills(lab, fake_skill, capsys, kind):
+    repo = lab()
+    if kind == "hotfix":
+        repo.release()
+    scribe = fake_skill(PR_SCRIBE)
+    fake_skill(RELEASE_HERALD)
+    tag = "v0.1.0" if kind == "release" else "v0.1.1"
+    if kind == "release":
+        branch = _finished_release(repo)
+        gitflow.release_finalize.body(repo.c)
+    else:
+        branch = f"hotfix/{_hotfix(repo).removeprefix('v')}"
+    describe, check = scribe.calls
+    assert describe[:-1] == [
+        *("describe", "--kind", "back-merge", "--base", "origin/develop", "--head", f"sync/{tag}"),
+        *("--title", f"Merge {tag} into develop", "--out"),
+    ]
+    assert check == ["check", describe[-1]]
+    title, body = repo.opened[f"sync/{tag}"]
+    assert title == f"Merge {tag} into develop"
+    assert body.startswith("<!-- prs:v1 -->")
+    assert "\u2192 described" in body  # the file is read as UTF-8 on every OS
+    *_, merge, publish = capsys.readouterr().out.splitlines()
+    assert merge.endswith(f"pr_scribe.py merge {repo.number(f'sync/{tag}')} --wait 600")
+    # The notes are the ones proposed on the pull request that shipped, not on the sync.
+    assert publish.endswith(f"herald.py publish --tag {tag} --notes-from-pr {repo.number(branch)}")
+
+
+@pytest.mark.parametrize("fails", ["describe", "check"])
+def test_a_description_that_cannot_be_written_does_not_stop_the_sync_and_the_repair_is_printed(
+    lab, fake_skill, capsys, fails
+):
+    """The tag is public by then, so the pull request opens with the one-line body, and the printed
+    commands are ones that work: the first writes the file, the second puts it on the pull request."""
+    repo = lab()
+    scribe = fake_skill(PR_SCRIBE)
+    scribe.exits(**{fails: 1})
+    _finished_release(repo)
+    gitflow.release_finalize.body(repo.c)
+    title, body = repo.opened["sync/v0.1.0"]
+    assert (title, body.split(". ")[0]) == ("Merge v0.1.0 into develop", "Merging v0.1.0 (main) into develop")
+    out = capsys.readouterr().out
+    write = next(line for line in out.splitlines() if "Write it: " in line).split("Write it: ")[1]
+    put = next(line for line in out.splitlines() if "put it on the pull request: " in line).split("request: ")[1]
+    assert shlex.split(put)[2:4] == ["update", str(repo.number("sync/v0.1.0"))]
+    scribe.exits()
+    before = len(scribe.calls)
+    for line in (write, put):
+        subprocess.run([sys.executable, *shlex.split(line)[1:]], cwd=repo.dev, check=True, capture_output=True)
+    described, updated = scribe.calls[before:]
+    written = Path(described[-1])
+    assert updated[-1] == described[-1]
+    assert written.read_text(encoding="utf-8").startswith("<!-- prs:v1 -->")
+    written.unlink()
+    assert repo.hub_merge("sync/v0.1.0", "develop", "merge")
+    repo.verify("develop")
 
 
 # ---------------------------------------------------------------------------

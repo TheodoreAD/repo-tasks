@@ -33,6 +33,7 @@ from testcontainers.core.container import DockerContainer
 
 from repo_tasks import docker as docker_tasks
 from repo_tasks.projects import DockerImage
+from repo_tasks.skillscripts import PR_SCRIBE, RELEASE_HERALD, SkillScript
 
 _REPO_ROOT = Path(__file__).parent.parent.parent
 
@@ -266,3 +267,76 @@ def clean_os_container(docker_registry):
         )
         assert copy.exit_code == 0, copy.output.decode()
         yield container
+
+
+_SKILL_SCRIPT = """\
+import json, pathlib, sys
+
+here = pathlib.Path(__file__)
+args = sys.argv[1:]
+
+
+def value(flag):
+    return args[args.index(flag) + 1] if flag in args else ""
+
+
+with here.with_suffix(".log").open("a", encoding="utf-8") as log:
+    log.write(json.dumps(args) + "\\n")
+code = json.loads(here.with_suffix(".exits").read_text(encoding="utf-8")).get(args[0], 0)
+if args[0] == "describe" and code == 0:
+    text = f"<!-- prs:v1 -->\\n# {value('--title')}\\n\\n{value('--head')} into {value('--base')} \\u2192 described\\n"
+    pathlib.Path(value("--out")).write_text(text, encoding="utf-8")
+if args[0] == "seal" and code == 0:
+    path = pathlib.Path(args[1])
+    path.write_text(path.read_text(encoding="utf-8") + "sealed\\n", encoding="utf-8")
+print(f"fake {args[0]}: exit {code}")
+sys.exit(code)
+"""
+
+
+@final
+class FakeSkill:
+    """A stand-in for a skill's script (`pr_scribe.py`, `herald.py`): a real file a task runs, which
+    records what it was asked and exits the way a test says.
+
+    It keeps the parts of the contract a task depends on and nothing else: `describe --out F` writes a
+    file that starts like a pr-scribe description, `seal F` marks it, and every other command only
+    answers. What the real scripts write is their own repository's to test."""
+
+    def __init__(self, directory: Path, name: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        self.path: Path = directory / name
+        _ = self.path.write_text(_SKILL_SCRIPT, encoding="utf-8")
+        self.exits()
+
+    def exits(self, **codes: int) -> None:
+        """What each named command exits with from now on; every other one exits 0."""
+        _ = self.path.with_suffix(".exits").write_text(json.dumps(codes), encoding="utf-8")
+
+    @property
+    def calls(self) -> list[list[str]]:
+        """Every call so far, as the arguments the script received."""
+        log = self.path.with_suffix(".log")
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    @property
+    def commands(self) -> list[str]:
+        return [call[0] for call in self.calls]
+
+
+@pytest.fixture
+def fake_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Install a skill's fake script with `fake_skill(PR_SCRIBE)`, which hands it back. Until a test asks,
+    neither skill is there, whatever this machine has installed."""
+    folder = tmp_path / "skills"
+    for script in (PR_SCRIBE, RELEASE_HERALD):
+        monkeypatch.setenv(script.variable, str(folder / "none"))
+
+    def install(script: SkillScript) -> FakeSkill:
+        fake = FakeSkill(folder / script.skill, script.file)
+        monkeypatch.setenv(script.variable, str(fake.path))
+        return fake
+
+    return install
