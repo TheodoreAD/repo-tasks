@@ -52,7 +52,7 @@ def test_a_chain_is_not_a_cycle(tree):
 def test_the_report_names_the_cycle_the_reach_the_selection_and_the_longest_definitions(tree):
     text = "\n".join(imports.report_lines(tree))
     assert "5 modules, 1 test files" in text
-    assert "| 3 | `src/pkg/a.py`, `src/pkg/b.py`, `src/pkg/c.py` |" in text
+    assert "| 3 | `src/pkg` | `src/pkg/a.py`, `src/pkg/b.py`, `src/pkg/c.py` |" in text
     assert "| `src/pkg/c.py` | 1 |" in text
     assert "(scope safe)" in text
     assert "| `src/pkg/c.py` | 8 | `Big` 3 | `long` 2 |" in text
@@ -82,3 +82,30 @@ def test_write_refuses_a_doc_with_no_markers(tree):
     (tree / "graph.md").write_text("# Graph\n", encoding="utf-8")
     with pytest.raises(Exit, match="needs the lines"):
         imports.report.body(Context(), write="graph.md")
+
+
+def test_the_report_counts_lazy_and_type_edges_and_says_what_a_cycle_couples(tmp_path):
+    files = {
+        "src/pkg/__init__.py": "",
+        "src/pkg/a.py": "from pkg import b\n\n\ndef f():\n    from pkg import c\n",
+        "src/pkg/b.py": "from pkg.sub import d\n",
+        "src/pkg/c.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from pkg import a\n",
+        "src/pkg/sub/__init__.py": "",
+        "src/pkg/sub/d.py": "from pkg import a\n",
+        "tests/unit/test_a.py": "from pkg import a\n",
+    }
+    for relative, text in files.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(text, encoding="utf-8")
+    text = "\n".join(imports.report_lines(tmp_path))
+    assert "(1 only inside a function), 1 more only for type checkers." in text
+    assert "`src/pkg`, `src/pkg/sub`" in text
+    assert "0 modules select 250 test files or more" in text
+
+
+def test_timing_imports_each_module_and_says_which_one_fails(tmp_path):
+    files = {"src/pkg/__init__.py": "", "src/pkg/ok.py": "X = 1\n", "src/pkg/bad.py": "raise SystemExit(1)\n"}
+    for relative, text in files.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(text, encoding="utf-8")
+    assert imports.load_seconds(tmp_path, "src/pkg/bad.py") is None

@@ -12,11 +12,14 @@ separate on purpose:
 ## The report
 
 Fan-in and fan-out, cycles, the modules most tests reach, how many test files a change to each
-module selects, and the largest modules with their longest class and function. `--write <doc>`
-rewrites the block between `<!-- imports-report:start -->` and `<!-- imports-report:end -->`, so
-growth shows in `git log` of that file.
+module selects (with the heavy ones skipped), and the largest modules with their longest class and
+function. It also gives what each module imports transitively, the folders a cycle spans, how many
+edges are lazy or type-only, and how many modules select 250 test files or more and 20 or fewer.
+`--write <doc>` rewrites the block between `<!-- imports-report:start -->` and
+`<!-- imports-report:end -->`, so growth shows in `git log` of that file.
 
-- It reads with `ast` and runs nothing, so it works on a tree that does not import.
+- It reads with `ast` and runs nothing, so it works on a tree that does not import. `--timing` is
+  the exception: it times a fresh interpreter importing each module that pulls in the most.
 - An edge is an import that runs, including one inside a function. An import under `TYPE_CHECKING`
   is left out: it costs nothing and couples nothing at runtime.
 - `from a import b` is an edge to `a.b` alone where that is a module. The package's `__init__` runs
