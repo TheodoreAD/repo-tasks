@@ -209,12 +209,22 @@ def module_names(path: str) -> tuple[list[str], str]:
     return [".".join(parts[start:]) for start in range(len(parts))], ".".join(package)
 
 
-def _imported(tree: ast.AST, package: str) -> set[str]:
+def _at_import(tree: ast.AST) -> Iterable[ast.AST]:
+    """The nodes that run when the module is imported: everything but what is inside a function."""
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _imported(nodes: Iterable[ast.AST], package: str) -> set[str]:
     """Every dotted name a module imports, wherever in it — inside a function or under
     `TYPE_CHECKING` counts too, since either can run. `from a import b` yields both `a` and `a.b`,
     because `b` may be a module or a name inside `a`."""
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -270,9 +280,21 @@ def _write_cache(path: Path, version: str, files: Mapping[str, list[object]]) ->
             partial.unlink()
 
 
-def _all_imports(root: Path, packages: Mapping[str, str]) -> dict[str, list[str] | None]:
+def _parse_imports(content: bytes, package: str, is_init: bool) -> list[list[str] | None]:
+    """[every dotted name the file imports, and for a package's `__init__` those it imports outside
+    a function]; both None where the file does not parse."""
+    try:
+        tree = ast.parse(content.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        return [None, None]
+    eager = sorted(_imported(_at_import(tree), package)) if is_init else None
+    return [sorted(_imported(ast.walk(tree), package)), eager]
+
+
+def _all_imports(root: Path, packages: Mapping[str, str], eager_inits: bool) -> dict[str, list[str] | None]:
     """path -> the dotted names it imports, None where it does not parse; from the cache where the
-    content is the cached one's."""
+    content is the cached one's. With `eager_inits`, an `__init__.py`'s imports made inside a
+    function are left out."""
     cache = _cache_file(root)
     version = _cache_version()
     old = _read_cache(cache, version)
@@ -285,22 +307,19 @@ def _all_imports(root: Path, packages: Mapping[str, str]) -> dict[str, list[str]
             found[path] = None
             continue
         digest = hashlib.sha1(content, usedforsecurity=False).hexdigest()
-        entry = old.get(path)
-        if entry and entry[0] == digest:
-            names = cast("list[str] | None", entry[1])
-        else:
-            try:
-                names = sorted(_imported(ast.parse(content.decode("utf-8")), package))
-            except (SyntaxError, UnicodeDecodeError, ValueError):
-                names = None
-        found[path] = names
-        new[path] = [digest, names]
+        entry: list[object] = old.get(path) or []
+        if not entry or entry[0] != digest:
+            is_init = PurePosixPath(path).name == "__init__.py"
+            entry = [digest, *_parse_imports(content, package, is_init)]
+        names, eager = cast("list[list[str] | None]", entry[1:])
+        found[path] = eager if eager_inits and eager is not None else names
+        new[path] = entry
     if new != old:
         _write_cache(cache, version, new)
     return found
 
 
-def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
+def _build_graph(root: Path, gone: Sequence[str] = (), *, eager_inits: bool = False) -> _Graph:
     """`gone` is deleted Python files to keep as nodes, so whatever still imports one is found: that
     is the import which now fails."""
     files = sorted({*python_files(root), *gone})
@@ -313,7 +332,8 @@ def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
             index.setdefault(name, set()).add(path)
     importers: dict[str, set[str]] = {path: set() for path in files}
     broken: list[str] = []
-    parsed = _all_imports(root, {path: package_of[path] for path in files if path not in gone})
+    packages = {path: package_of[path] for path in files if path not in gone}
+    parsed = _all_imports(root, packages, eager_inits)
     for path, imported in parsed.items():
         if imported is None:
             # Only a hole in the graph of src/ and tests/ is a reason to run everything: Python
@@ -942,7 +962,7 @@ class Selector:
     ) -> None:
         self.root = root
         self.tier = tier_tests(root, rules.tiers)
-        graph = _build_graph(root, gone)
+        graph = _build_graph(root, gone, eager_inits=scope != "safe")
         self._tree = _Tree(
             root=root,
             graph=graph,
@@ -1174,7 +1194,8 @@ def _outside_title(selection: Selection) -> str:
 
 _MISSES = {
     "merge": (
-        "scope merge: imports only as deep as [test.depth] says, none of three or more through a [test] hub "
+        "scope merge: imports only as deep as [test.depth] says, "
+        "no import a package's __init__.py makes inside a function, none of three or more through a [test] hub "
         "module, a test helper only to the tests taking a changed name, and no change runs every test; "
         "`inv quality.check` covers the rest before a push"
     ),

@@ -74,6 +74,11 @@ adds tests, and the answer without it was a silent miss.]
   `tests/`, where a test has to name what it takes; a production module is reached through objects
   nobody names. Where it cannot be told (a star import, the module passed around, another helper
   passing the name on, a top-level statement defining no name), every user is followed as before.
+- **A package's `__init__.py` brings only what it imports outside a function.** Importing `a.b.c`
+  runs `a/__init__.py`, so a test is tied to that file's imports; an `__init__` that imports its
+  modules inside functions then ties every importer of the package to all of them. In the game repo
+  one lazy `__init__` added 92 test files to a merge. The accepted miss is a test that calls such a
+  function, which the full gate runs.
 - **A data file's id counts as a mention**: the id in quotes or `folder/id`, four characters or
   more, and never the bare word. The file name and the path count in every scope, as before. A file
   called `drawn.yaml` picked 143 test files for the word "drawn" in the game repo, which is why.

@@ -973,6 +973,24 @@ def test_a_changed_helper_reaches_the_takers_of_what_changed_in_a_narrowed_scope
         assert note == "takes a changed name of tests/unit/builders.py"
 
 
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [("safe", ("tests/unit/test_eager.py", "tests/unit/test_lazy.py")), ("merge", ("tests/unit/test_eager.py",))],
+)
+def test_a_narrowed_scope_skips_what_a_package_init_imports_inside_a_function(tmp_path, scope, expected):
+    _write(
+        tmp_path,
+        {
+            "src/pkg/__init__.py": "def run():\n    from pkg import slow\n",
+            "src/pkg/slow.py": "S = 1\n",
+            "src/pkg/fast.py": "F = 1\n",
+            "tests/unit/test_eager.py": "from pkg import slow\n",
+            "tests/unit/test_lazy.py": "from pkg import fast\n",
+        },
+    )
+    assert select(tmp_path, ["src/pkg/slow.py"], scope=scope).tests == expected
+
+
 def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):
     before = "def room():\n    return 1\n"
     _write(
