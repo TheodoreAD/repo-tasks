@@ -62,6 +62,19 @@ def _release_line(
     return problems
 
 
+def _support_line(have: Version, current: str, branch: str, reachable_latest: Version | None) -> list[str]:
+    """A support line only ever holds shipped patches: a final version, never below the latest release
+    it contains. (Its hotfix branches are checked like any other release line.)"""
+    problems: list[str] = []
+    if not have.is_final:
+        problems.append(f"{branch} holds {current!r}, which is not final — a support line holds shipped patches only")
+    if reachable_latest is not None and have.key() < reachable_latest.key():
+        problems.append(
+            f"{branch} holds {current!r}, which is below the latest release it contains (v{reachable_latest.pep440()})"
+        )
+    return problems
+
+
 def _topic(have: Version, current: str, branch: str, trunk: str, develop: str, tagged: set[str]) -> list[str]:
     """Any other branch (a feature, a topic) is not a release line, so it must not hold a version that
     has been tagged: that is a released number carried by unreleased work."""
@@ -71,6 +84,23 @@ def _topic(have: Version, current: str, branch: str, trunk: str, develop: str, t
             f"hold what {develop} holds. A merge of {trunk} probably carried it in"
         ]
     return []
+
+
+def _by_kind(branch: str, have: Version, current: str, reachable_latest: Version | None) -> list[str] | None:
+    """The rule for a branch whose name says what it is (a release, a hotfix, a support line or one of
+    its patches, a sync), or None for a branch that does not: a feature or topic branch."""
+    for prefix in _RELEASE_LINES:
+        if branch.startswith(prefix):
+            named = _branch_version(branch, prefix)
+            return _release_line(have, current, branch, named, reachable_latest) if named is not None else []
+    if branch.startswith("support-hotfix/"):  # support-hotfix/<line>/<version>
+        named = _branch_version(branch.rsplit("/", maxsplit=1)[1], "")
+        return _release_line(have, current, branch, named, reachable_latest) if named is not None else []
+    if branch.startswith("support/"):
+        return _support_line(have, current, branch, reachable_latest)
+    if branch.startswith("sync/"):
+        return []
+    return None
 
 
 def check(
@@ -95,12 +125,9 @@ def check(
         return _develop(have, current, develop, released[-1] if released else None)
     if branch == trunk:
         return _trunk(have, current, trunk, reachable_latest)
-    for prefix in _RELEASE_LINES:
-        if branch.startswith(prefix):
-            named = _branch_version(branch, prefix)
-            return _release_line(have, current, branch, named, reachable_latest) if named is not None else []
-    if branch.startswith(("support/", "support-hotfix/", "sync/")):
-        return []
+    by_kind = _by_kind(branch, have, current, reachable_latest)
+    if by_kind is not None:
+        return by_kind
     if develop is None:
         return []
     return _topic(have, current, branch, trunk, develop, {v.pep440() for v in released})

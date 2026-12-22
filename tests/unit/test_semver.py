@@ -78,10 +78,22 @@ def test_a_hotfix_is_checked_like_a_release_line():
     assert "named for 1.3.1" in _check("hotfix/1.3.1", "1.3.2")[0]
 
 
-def test_support_and_sync_branches_have_no_version_rule_of_their_own():
-    assert _check("support/1.2", "1.2.5") == []
+def test_a_sync_branch_has_no_version_rule_of_its_own():
     assert _check("sync/v1.4.0", "1.5.0.dev0") == []
-    assert _check("support-hotfix/1.2/1.2.6", "1.2.6") == []
+
+
+def test_a_support_line_holds_shipped_patches_and_never_goes_backwards():
+    line = {"released": ("1.2.4", "1.2.5", "1.3.0"), "reachable": "1.2.5"}
+    assert _check("support/1.2.x", "1.2.5", **line) == []
+    assert "not final" in _check("support/1.2.x", "1.2.6rc1", **line)[0]
+    assert "below the latest release it contains (v1.2.5)" in _check("support/1.2.x", "1.2.4", **line)[0]
+
+
+def test_a_support_patch_is_named_for_the_version_it_ships_and_is_above_the_line():
+    line = {"released": ("1.2.4", "1.2.5", "1.3.0"), "reachable": "1.2.5"}
+    assert _check("support-hotfix/1.2.x/1.2.6", "1.2.6", **line) == []
+    assert "named for 1.2.6" in _check("support-hotfix/1.2.x/1.2.6", "1.2.7", **line)[0]
+    assert "not above v1.2.5" in _check("support-hotfix/1.2.x/1.2.5", "1.2.5", **line)[0]
 
 
 def test_a_feature_branch_may_not_carry_a_number_a_tag_already_names():
