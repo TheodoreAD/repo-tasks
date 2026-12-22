@@ -21,7 +21,9 @@ else does), and a run that cannot use it carries on without.
   (a pid reused by something else), is reaped by the next run that looks, and so is a file that was
   never finished being written. A run that waits longer than `REPO_TASKS_LEDGER_TIMEOUT` seconds
   (default 1800) says so and **runs anyway**: it is a courtesy between sessions, and a gate must not
-  fail for a reason that is not about the code.
+  fail for a reason that is not about the code. A repo that would rather stop says
+  `[ledger] on-timeout = "fail"` in `repo-tasks.toml` (or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`), and
+  the run exits 3.
 - **First in line.** A run that others wait behind (a merge) asks with `first=True`: it is queued
   ahead of every other waiter and does not start on less than a quarter of the budget.
 - **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
@@ -54,11 +56,18 @@ from collections.abc import Callable, Generator, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from invoke import Exit
+
+from .projects import ledger_on_timeout
+
 ENABLE_ENV = "REPO_TASKS_LEDGER"
 CAPACITY_ENV = "REPO_TASKS_LEDGER_CAPACITY"
 TIMEOUT_ENV = "REPO_TASKS_LEDGER_TIMEOUT"
 DIR_ENV = "REPO_TASKS_LEDGER_DIR"
 MAX_WORKERS_ENV = "REPO_TASKS_MAX_WORKERS"
+ON_TIMEOUT_ENV = "REPO_TASKS_LEDGER_ON_TIMEOUT"
+# The exit code of a run that stopped for want of a slot, apart from a failing check's 1.
+TIMEOUT_EXIT = 3
 HELD_ENV = "REPO_TASKS_LEDGER_HELD"
 WORKERS_ENV = "REPO_TASKS_LEDGER_WORKERS"
 
@@ -81,6 +90,21 @@ POLL = 1.0
 REPORT_EVERY = 20.0
 _CAPACITY_FILE = "capacity"
 _TRUE = frozenset({"1", "true", "yes", "on"})
+
+
+class SlotTimeoutError(Exit):
+    """No slot became free in time, and this run is one that stops then."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, code=TIMEOUT_EXIT)
+
+
+def fails_on_timeout(env: MutableMapping[str, str], root: Path | None = None) -> bool:
+    """Whether a run that waited its whole timeout stops instead of going ahead:
+    `REPO_TASKS_LEDGER_ON_TIMEOUT` if set, else the repo's `[ledger] on-timeout`."""
+    if chosen := env.get(ON_TIMEOUT_ENV, "").strip().lower():
+        return chosen == "fail"
+    return ledger_on_timeout(root or Path()) == "fail"
 
 
 @dataclass(frozen=True)
@@ -416,6 +440,7 @@ def _take(
     sleep: Callable[[float], object],
     out: Callable[[str], object],
     first: bool,
+    fail: bool,
 ) -> Grant | None:
     """Wait for a slot: queue up, then try each `poll` seconds until one is granted or `timeout`
     passes on the ledger's own clock. Returns None, having said why, when it cannot or does not
@@ -438,6 +463,8 @@ def _take(
                 return grant
             waited = ledger.now() - started
             if waited > timeout:
+                if fail:
+                    raise SlotTimeoutError(f"[ledger] no slot in {timeout:.0f} s; not running [{label}]")
                 out(f"[ledger] no slot in {timeout:.0f} s; running anyway, the ledger is advisory [{label}]")
                 return None
             if waited - last_report >= REPORT_EVERY:
@@ -461,6 +488,7 @@ def hold(
     out: Callable[[str], object] = print,
     environ: MutableMapping[str, str] | None = None,
     first: bool = False,
+    fail: bool | None = None,
 ) -> Generator[Grant | None]:
     """Hold a slot for the body, waiting for one first. Yields the grant, or None when the run goes
     ahead without one: nested inside a holder, past the timeout, or with the directory unusable.
@@ -475,7 +503,8 @@ def hold(
         return
     wait = timeout if timeout is not None else float(_positive(env.get(TIMEOUT_ENV)) or DEFAULT_TIMEOUT)
     wished = want or ledger.worker_cap()
-    grant = _take(ledger, label, wished, timeout=wait, poll=poll, sleep=sleep, out=out, first=first)
+    stops = fails_on_timeout(env) if fail is None else fail
+    grant = _take(ledger, label, wished, timeout=wait, poll=poll, sleep=sleep, out=out, first=first, fail=stops)
     previous = {name: env.get(name) for name in (HELD_ENV, WORKERS_ENV)}
     if grant is not None:
         env[HELD_ENV] = str(os.getpid())
