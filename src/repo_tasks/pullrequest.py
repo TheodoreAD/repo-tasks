@@ -72,17 +72,22 @@ def require_tag_absent(c: Context, tag: str) -> None:
         )
 
 
-# What a reviewer reads before the description stops being read. Measured on 38 descriptions written by
-# the replay of one repository: a short one was 175 words, and the long ones, 1,000 to 2,650, were one
-# summary holding every commit's reasoning. The reasoning belongs in the commits, which `git log` keeps.
-REVIEWABLE_WORDS = 300
+# What a reviewer reads before the description stops being read. Measured on 38 descriptions written by the
+# replay of one repository: the structure of a description alone (the sections that say nothing is breaking,
+# nothing to do and nothing to skip, plus a table) is about 250 words, a lean one with a short summary and a
+# list of its commits is about 360, and the long ones, 1,000 to 2,650, were one summary holding every commit's
+# reasoning. 500 leaves the first two alone and warns on the third, whose reasoning belongs in the commits,
+# which `git log` keeps.
+REVIEWABLE_WORDS = 500
 
 _HIDDEN = re.compile(r"<!--.*?-->", re.DOTALL)
+_WORD = re.compile(r"[A-Za-z0-9][\w'.-]*")
 
 
 def visible_words(text: str) -> int:
-    """The words of a description a person sees: hidden comments (a format's tags and data) are not."""
-    return len(_HIDDEN.sub("", text).split())
+    """The words of a description a person sees: hidden comments (a format's tags and data) are not counted,
+    and neither is a table's punctuation, which `split()` would count as a word each."""
+    return len(_WORD.findall(_HIDDEN.sub("", text)))
 
 
 def pr_text(title: str | None, body_file: str | None, default_title: str, default_body: str) -> tuple[str, str]:

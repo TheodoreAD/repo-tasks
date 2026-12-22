@@ -8,11 +8,11 @@ reader inherits detail that was only ever the previous reader's.
 
 ## The three artefacts
 
-| **Artefact**      | **Reader**                                  | **Reads it when**                   | **Holds**                                                                                            | **Budget**                                 |
-| ----------------- | ------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| **Commit**        | whoever runs `git log` or `git blame` later | years on, to learn why a line is so | what changed, by name; what it is for, what it beat, what it cost; trailers                          | a body of a few short paragraphs           |
-| **Pull request**  | the reviewer, once, before it merges        | now                                 | what changed and why in a paragraph; the break and the action a consumer takes; where to look; proof | about 300 visible words                    |
-| **Release notes** | a person who uses the thing, and an agent   | when deciding to upgrade            | what they must do; what is new; every change, grouped and ranked                                     | sized by the version delta (patch: a line) |
+| **Artefact**      | **Reader**                                  | **Reads it when**                   | **Holds**                                                                                            | **Budget**                                                                |
+| ----------------- | ------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Commit**        | whoever runs `git log` or `git blame` later | years on, to learn why a line is so | what changed, by name; what it is for, what it beat, what it cost; trailers                          | a body of a few short paragraphs                                          |
+| **Pull request**  | the reviewer, once, before it merges        | now                                 | what changed and why in a paragraph; the break and the action a consumer takes; where to look; proof | about 500 visible words, of which the format's own sections are about 250 |
+| **Release notes** | a person who uses the thing, and an agent   | when deciding to upgrade            | what they must do; what is new; every change, grouped and ranked                                     | sized by the version delta (patch: a line)                                |
 
 ## What moves forward, and what stops
 
@@ -33,8 +33,10 @@ not describe the review it went through.
 A repository's history was replayed as pull requests, 38 of them, one per bundle of commits, and the
 descriptions were read as a reviewer would.
 
-- **Size.** 135 to 406 lines each, 175 to 2,650 words a reader sees. The short ones were one commit
-  each; every long one was a bundle whose summary pasted the reasoning of each commit under it.
+- **Size.** 135 to 406 lines each, 175 to 2,650 words a reader sees. The format's own sections, with
+  nothing to declare, are about 250 words, so a lean description with a short summary and a list of
+  its commits is about 360. The short ones were one commit each; every long one was a bundle whose
+  summary pasted the reasoning of each commit under it.
 - **Where the words were.** In the largest, 2,220 of 2,650 words were the summary. The sections that
   carry a decision (breaking, actions, review, verification) were 12 to 75 words each.
 - **Empty sections.** A description with nothing breaking, no action, nothing to skip and nothing
@@ -49,7 +51,7 @@ line.
 - `--title` and `--body-file` carry the text a skill or a person wrote; the default is a one-line
   placeholder, which is never the right description.
 - `pullrequest.pr_text` says once, and opens the pull request anyway, when the words a person sees
-  exceed `REVIEWABLE_WORDS` (300). Hidden comments, which hold a format's tags and data, do not
+  exceed `REVIEWABLE_WORDS` (500). Hidden comments, which hold a format's tags and data, do not
   count. It warns rather than refuses: a refusal is what teaches a wrapper to skip the check.
 - A squash merge's message is built by the skill that wrote the description, not by these tasks, and
   the release notes by `release-herald`. The two are the places the rows of the table above are

@@ -73,6 +73,11 @@ def test_visible_words_do_not_count_a_formats_hidden_comments():
     assert pullrequest.visible_words(text) == 4
 
 
+def test_a_tables_punctuation_is_not_counted_as_words():
+    table = "| Kind | Reaches |\n| --- | --- |\n| **code** | shipped |"
+    assert pullrequest.visible_words(table) == 4
+
+
 def test_a_description_over_the_reviewable_length_is_opened_but_says_so(tmp_path, capsys):
     body = tmp_path / "long.md"
     body.write_text("word " * (pullrequest.REVIEWABLE_WORDS + 50), encoding="utf-8")
