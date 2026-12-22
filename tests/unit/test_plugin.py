@@ -17,6 +17,7 @@ class _Config:
         self._collect_only = collect_only
 
     rootpath = Path()
+    pluginmanager = SimpleNamespace(register=lambda plugin, name: None)
 
     def getoption(self, name: str) -> bool:
         return self._collect_only
