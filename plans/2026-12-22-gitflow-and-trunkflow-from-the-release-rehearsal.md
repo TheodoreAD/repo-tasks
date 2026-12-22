@@ -181,12 +181,16 @@ release, and `set_dev` already stamps anything built after it. That choice is re
 Each is its own commit in repo-tasks, through its gate, and each ends with the lab or the throwaway
 repository showing it work. Tick them here as they land.
 
-- [ ] **M1 Version model**: `Version` ordering, a committed `.devN`, `next_version` for the dev and
-      outright transitions, the bump config's dev part, the integration pin extended.
-- [ ] **M2 `version.verify`** and `version.set-next`.
-- [ ] **M3 Gitflow**: release start guards (dev base, impact floor), squash detection at finalize,
-      the sync branch cut from `develop` with version-aware conflict resolution and the next-dev
-      commit, `--title` and `--body-file` on every finish.
+- [x] **M1 Version model** (`4e086f9`): `Version` ordering, a committed `.devN`, `next_development`,
+      `later`, `set_version` stating a version outright, the bump config's dev part, the integration
+      pin extended. The ordering is checked pair by pair against `packaging`.
+- [x] **M2 `semver.verify` and `semver.set-next`** (`2c2c4cf`), with `tags.py` reading releases and
+      `Impact:` trailers. They are in a `semver` collection and not `version`, which was already
+      about writing a version.
+- [x] **M3 Gitflow**: release start guards (dev base, impact floor, trunk contained in develop),
+      squash detection at finalize with `--allow-squash`, the sync branch cut from the target with
+      version-aware conflict resolution and the next-dev commit (`syncback.py`), `--title` and
+      `--body-file` on every finish. Proved by `tests/integration/test_gitflow_lab.py`, real git.
 - [ ] **M4 Trunkflow for a protected trunk**: `cut --pr` and `finalize`.
 - [ ] **M5 Support lines** reachable from a trunk repository, with the semver guards.
 - [ ] **M6 The lab as unit tests**, one per cell of the table, plus the version transitions.
@@ -196,6 +200,28 @@ repository showing it work. Tick them here as they land.
 - [ ] **M8 Exercised on a throwaway repository** with the real tasks: feature, release with
       candidates, hotfix alone and into an open release, support, a squashed release, a careless
       merge, trunk with a protected `main`. Whatever breaks is fixed and recorded.
+
+## What the real-git lab found (M3)
+
+Each of these was a prediction that the lab confirmed or corrected, and each is now a test.
+
+1. **A squashed sync pull request breaks the next release**, not only a squashed release. The
+   trunk's tip is then not an ancestor of develop, so release two meets a merge base that predates
+   release one and conflicts on the version line. It is caught at the next `release_start` (develop
+   must contain the trunk), which also catches an unmerged sync and a hotfix that never reached
+   develop. The repair is a plain `git merge --no-ff origin/<trunk>` on develop: it conflicts on the
+   version line alone, which `resolve_version_conflicts` settles.
+2. **A squashed release is survivable.** With `--allow-squash` the sync conflicts only on the
+   version line when develop did not re-edit what the squash carried, the later version wins, the
+   sync is merged with a merge commit, and the release after it is clean. When develop did re-edit a
+   carried line the sync stops, puts the checkout back and prints the recovery.
+3. **Both the release and the sync must be merge commits**, so a repository that squashes features
+   needs `develop` to allow both methods and the merge of a `release/*`, `hotfix/*` or `sync/*` head
+   to pick the merge commit. The ruleset alone cannot tell them apart (per target branch, not per
+   head), so that choice belongs to whoever merges: the `pr-scribe` filed plan for the method.
+4. **The sync conflict message was wrong** about what had changed when the tag was already pushed.
+5. **The first release of a repository** is its development base, or the next major with
+   `--bump=major`; `patch` and `minor` give the base. A patch before any release is meaningless.
 
 ## Open questions
 
