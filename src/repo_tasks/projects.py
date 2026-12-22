@@ -345,9 +345,11 @@ def _count(value: object, key: str) -> int:
 def _coupling(value: object) -> Coupling:
     entry = cast(dict[str, object], value) if isinstance(value, dict) else {}
     changed, why = entry.get("changed"), entry.get("why")
-    if not (isinstance(changed, str) and changed and isinstance(why, str) and why):
+    listed = isinstance(changed, list) and bool(cast(list[object], changed))
+    if not (((isinstance(changed, str) and changed) or listed) and isinstance(why, str) and why):
         raise Refusal(f"{_REPO_TASKS_TOML}: each [[test.couplings]] needs `changed`, `tests` and `why` ({value!r})")
-    return Coupling(changed, _strings(entry.get("tests"), "[[test.couplings]] tests"), why)
+    paths = changed if isinstance(changed, str) else _strings(cast(object, changed), "[[test.couplings]] changed")
+    return Coupling(paths, _strings(entry.get("tests"), "[[test.couplings]] tests"), why)
 
 
 _TEST_KEYS = frozenset(

@@ -76,11 +76,16 @@ _SKIPPED_ROOTS = frozenset({"build", "dist", "site", "htmlcov"})
 
 @dataclass(frozen=True)
 class Coupling:
-    """A link no import and no name shows: a change to `changed` feeds the `tests` globs."""
+    """A link no import and no name shows: a change to `changed`, one path glob or several, feeds the
+    `tests` globs."""
 
-    changed: str
+    changed: str | tuple[str, ...]
     tests: tuple[str, ...]
     why: str
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        return (self.changed,) if isinstance(self.changed, str) else self.changed
 
 
 @dataclass(frozen=True)
@@ -487,8 +492,9 @@ def rules_problems(root: Path, rules: Rules) -> list[str]:
         if name.replace("\\", "/").strip("/") not in present
     )
     problems.extend(
-        f'`[test] couplings` entry for "{coupling.changed}" in {where} names "{glob}", which matches no test file'
+        f'`[test] couplings` entry for "{named}" in {where} names "{glob}", which matches no test file'
         for coupling in rules.couplings
+        for named in [", ".join(coupling.paths)]
         for glob in coupling.tests
         if not _matching(tier, [glob])
     )
@@ -941,7 +947,7 @@ def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
         picks.own -= picks.weak
     # Added after the rest, so declaring a coupling never takes a test out of a selection.
     for coupling in tree.rules.couplings:
-        if _matching([path], [coupling.changed]):
+        if _matching([path], coupling.paths):
             for test in _matching(tree.tier, coupling.tests):
                 picks.why.setdefault(test, f"{_COUPLED}{path}: {coupling.why}")
                 picks.own.add(test)

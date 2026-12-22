@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from repo_tasks import projects
 from repo_tasks.related import (
     Coupling,
     Rules,
@@ -1078,6 +1079,14 @@ def test_a_narrowed_scope_reads_a_document_by_name_only_where_the_repo_says(tmp_
 def test_a_text_file_under_tests_is_data_and_not_a_document(tmp_path):
     _write(tmp_path, {"tests/unit/golden/out.txt": "x\n", "tests/unit/test_out.py": 'G = "golden/out.txt"\n'})
     assert select(tmp_path, ["tests/unit/golden/out.txt"], scope="merge").tests == ("tests/unit/test_out.py",)
+
+
+@pytest.mark.parametrize("changed", ["data/a.yaml", "data/b.yaml"])
+def test_one_coupling_may_list_several_changed_paths(tmp_path, changed):
+    toml = '[[test.couplings]]\nchanged = ["data/a.yaml", "data/b.yaml"]\ntests = ["tests/unit/test_x.py"]\nwhy = "w"\n'
+    _write(tmp_path, {"repo-tasks.toml": toml, changed: "x\n", "tests/unit/test_x.py": "X = 1\n"})
+    rules = projects.selection_rules(tmp_path)
+    assert select(tmp_path, [changed], scope="merge", rules=rules).tests == ("tests/unit/test_x.py",)
 
 
 def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_path):

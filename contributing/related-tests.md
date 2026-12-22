@@ -115,6 +115,9 @@ In the game repo these, with the cache, took one merge of 46 files from 357 test
   never fails a run. [DECISION: asked for, not on by default: it would print in every consumer's
   every run.]
 
+A coupling's `changed` is one path glob or a list of them, for the many rows that feed the same
+tests.
+
 A heavy entry may be a table, `{path = "...", seconds = 90, reason = "..."}`, in place of a string.
 The `pytest11` plugin then collects the files with seconds first, longest first, in every run, so a
 long file is not the tail the other workers wait for. A list recording none keeps pytest's order.
