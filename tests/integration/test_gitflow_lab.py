@@ -7,10 +7,9 @@ GitHub (it is the only thing that merges a pull request), and the developer's cl
 Only the two calls that need `gh` are replaced: whether the PR is merged is answered by the test, and
 opening one is a push.
 
-Every scenario answers a question the strategy table in
-`plans/2026-12-22-gitflow-and-trunkflow-from-the-release-rehearsal.md` asked, so the table cannot rot:
-what does the next release do after the last one was merged this way, with develop having moved that
-way. Needs `git` and `bump-my-version` only, so it never skips.
+Every scenario answers a question the strategy table in `contributing/release-flow.md` ("What the
+strategy lab measured") asked, so the table cannot rot: what does the next release do after the last
+one was merged this way, with develop having moved that way. Needs `git` and `bump-my-version` only, so it never skips.
 """
 
 import subprocess
