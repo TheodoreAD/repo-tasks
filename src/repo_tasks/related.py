@@ -28,12 +28,17 @@ is unattributable, and a non-Python file in that state falls back to everything.
 """
 
 import ast
+import contextlib
+import hashlib
+import json
 import os
 import re
+import sys
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 _SRC = "src"
 _TESTS = "tests"
@@ -239,6 +244,73 @@ def _prefixes(dotted: str) -> Iterable[str]:
     return (".".join(parts[: end + 1]) for end in range(len(parts)))
 
 
+def _cache_file(root: Path) -> Path:
+    """Where this checkout's parsed imports are kept: `$XDG_CACHE_HOME` or `~/.cache`, one file per
+    checkout, never inside the tree."""
+    base = os.environ.get("XDG_CACHE_HOME")
+    where = Path(base) if base else Path.home() / ".cache"
+    name = hashlib.sha1(str(root.resolve()).encode(), usedforsecurity=False).hexdigest()
+    return where / "repo-tasks" / "related" / f"{name}.json"
+
+
+def _cache_version() -> str:
+    """Changes with this module or the interpreter's grammar, which empties the cache, so what is
+    extracted can change freely."""
+    digest = hashlib.sha1(Path(__file__).read_bytes(), usedforsecurity=False).hexdigest()
+    return f"{sys.version_info.major}.{sys.version_info.minor}-{digest}"
+
+
+def _read_cache(path: Path, version: str) -> dict[str, list[object]]:
+    try:
+        data = cast(dict[str, object], json.loads(path.read_text(encoding="utf-8")))
+        return cast(dict[str, list[object]], data["files"]) if data["version"] == version else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def _write_cache(path: Path, version: str, files: Mapping[str, list[object]]) -> None:
+    """Whole or not at all: written beside it, then renamed over it, so two runs at once leave one of
+    their two versions and never a mix. A lost write only costs the next run its parsing."""
+    partial = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(json.dumps({"version": version, "files": files}), encoding="utf-8")
+        partial.replace(path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            partial.unlink()
+
+
+def _all_imports(root: Path, packages: Mapping[str, str]) -> dict[str, list[str] | None]:
+    """path -> the dotted names it imports, None where it does not parse; from the cache where the
+    content is the cached one's."""
+    cache = _cache_file(root)
+    version = _cache_version()
+    old = _read_cache(cache, version)
+    new: dict[str, list[object]] = {}
+    found: dict[str, list[str] | None] = {}
+    for path, package in packages.items():
+        try:
+            content = (root / path).read_bytes()
+        except OSError:
+            found[path] = None
+            continue
+        digest = hashlib.sha1(content, usedforsecurity=False).hexdigest()
+        entry = old.get(path)
+        if entry and entry[0] == digest:
+            names = cast("list[str] | None", entry[1])
+        else:
+            try:
+                names = sorted(_imported(ast.parse(content.decode("utf-8")), package))
+            except (SyntaxError, UnicodeDecodeError, ValueError):
+                names = None
+        found[path] = names
+        new[path] = [digest, names]
+    if new != old:
+        _write_cache(cache, version, new)
+    return found
+
+
 def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
     """`gone` is deleted Python files to keep as nodes, so whatever still imports one is found: that
     is the import which now fails."""
@@ -252,16 +324,15 @@ def _build_graph(root: Path, gone: Sequence[str] = ()) -> _Graph:
             index.setdefault(name, set()).add(path)
     importers: dict[str, set[str]] = {path: set() for path in files}
     broken: list[str] = []
-    for path in (path for path in files if path not in gone):
-        try:
-            tree = ast.parse((root / path).read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError, OSError):
+    parsed = _all_imports(root, {path: package_of[path] for path in files if path not in gone})
+    for path, imported in parsed.items():
+        if imported is None:
             # Only a hole in the graph of src/ and tests/ is a reason to run everything: Python
             # elsewhere (a template with placeholders in it, say) can be unparseable on purpose.
             if path.startswith((f"{_SRC}/", f"{_TESTS}/")):
                 broken.append(path)
             continue
-        for dotted in _imported(tree, package_of[path]):
+        for dotted in imported:
             for prefix in _prefixes(dotted):
                 for target in index.get(prefix, ()):
                     if target != path:

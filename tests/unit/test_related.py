@@ -876,3 +876,33 @@ def test_a_fixture_is_followed_one_hop_and_no_further(tmp_path):
     picked = select(tmp_path, ["src/pkg/deep.py"])
     assert picked.tests == ()
     assert picked.unattributed == ("src/pkg/deep.py",)
+
+
+# -- the cache, ids, hubs, helpers ----------------------------------------------------------------
+
+
+def _write(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def test_the_graph_is_cached_outside_the_tree_and_follows_a_changed_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    _write(repo, {"src/pkg/a.py": "A = 1\n", "src/pkg/b.py": "B = 1\n", "tests/unit/test_x.py": "from pkg import a\n"})
+    assert select(repo, ["src/pkg/b.py"]).tests == ()
+    assert len(list((tmp_path / "cache" / "repo-tasks" / "related").glob("*.json"))) == 1
+    assert sorted(path.name for path in repo.iterdir()) == ["src", "tests"]
+    (repo / "tests/unit/test_x.py").write_text("from pkg import b\n", encoding="utf-8")
+    assert select(repo, ["src/pkg/b.py"]).tests == ("tests/unit/test_x.py",)
+
+
+def test_a_damaged_cache_only_costs_the_parsing(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    repo = tmp_path / "repo"
+    _write(repo, {"src/pkg/a.py": "A = 1\n", "tests/unit/test_x.py": "from pkg import a\n"})
+    first = select(repo, ["src/pkg/a.py"])
+    next((tmp_path / "cache" / "repo-tasks" / "related").glob("*.json")).write_text("{", encoding="utf-8")
+    assert select(repo, ["src/pkg/a.py"]).tests == first.tests
