@@ -22,10 +22,18 @@ else does), and a run that cannot use it carries on without.
   never finished being written. A run that waits longer than `REPO_TASKS_LEDGER_TIMEOUT` seconds
   (default 1800) says so and **runs anyway**: it is a courtesy between sessions, and a gate must not
   fail for a reason that is not about the code.
+- **First in line.** A run that others wait behind (a merge) asks with `first=True`: it is queued
+  ahead of every other waiter and does not start on less than a quarter of the budget.
+- **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
+  nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
 - **A failure to read or write the state directory never fails a run.** It prints one line and the
   run goes ahead without a slot.
 - **Nesting**: a holder sets `REPO_TASKS_LEDGER_HELD` and `REPO_TASKS_LEDGER_WORKERS`, which its
-  children see, so a task calling a task does not wait for a second slot.
+  children see, so a task calling a task does not wait for a second slot, and starts no more
+  workers than the holder was granted.
+- **Who takes a slot**: `test.unit` and `test.related` for their pytest run; `quality.check`,
+  `precommit` and `related` from their first step to the end of the process; a `pytest` started by
+  hand, through the plugin in `repo_tasks_pytest`; and a repo's own heavy task, through `slot`.
 
 Where it lives: `$XDG_STATE_HOME/repo-tasks/ledger`, else `~/.local/state/repo-tasks/ledger`, on
 every OS — the family follows the XDG directories on Windows too, and a slot is state, not cache.
@@ -35,6 +43,7 @@ home. `inv doctor` says who holds what. `contributing/related-tests.md` has the 
 was left out of the port.
 """
 
+import atexit
 import contextlib
 import json
 import math
@@ -61,6 +70,8 @@ CPU_CEILING = 0.8
 WORKER_BYTES = 1 << 30
 # A run starts once this share of the workers it wants is free (a lone run always starts).
 MIN_SHARE = 0.25
+# What a run that is first in line is owed of the whole budget.
+FIRST_SHARE = 0.25
 DEFAULT_TIMEOUT = 1800.0
 # A holder that has run this long is taken for a pid reused by something else.
 MAX_AGE = 6 * 3600.0
@@ -128,14 +139,15 @@ def budget(machine: Machine) -> int:
     return max(1, min(by_cpu, by_memory))
 
 
-def grant_for(want: int, claimed: list[int], total: int) -> int | None:
+def grant_for(want: int, claimed: list[int], total: int, least: int = 1) -> int | None:
     """The workers a run that wants `want` may take now, or None to wait. `claimed` is what each
     live holder was granted. Nobody holding means the run takes what it wants, within the budget;
-    otherwise what is left of the budget, at most `want`, and not until a quarter of `want` is left."""
+    otherwise what is left of the budget, at most `want`, and not until a quarter of `want` is left,
+    or `least` of them (as far as it wants that many)."""
     if not claimed:
         return max(1, min(want, total))
     left = total - sum(max(1, workers) for workers in claimed)
-    floor = max(1, math.ceil(want * MIN_SHARE))
+    floor = max(1, min(least, want), math.ceil(want * MIN_SHARE))
     return min(want, left) if left >= floor else None
 
 
@@ -285,16 +297,21 @@ class Ledger:
         return [_workers(holder) for holder in self.holders()]
 
     def waiting(self) -> list[tuple[float, int]]:
-        """The live waiters in the order they are served, as (since, pid)."""
-        queue: list[tuple[float, int]] = []
+        """The live waiters in the order they are served, as (since, pid): those first in line, then
+        the rest, each by arrival."""
+        queue: list[tuple[bool, float, int]] = []
         for path in (self.directory / "waiting").glob("*.json"):
             data = self._read(path)
             if data is not None and not self._stale(path):
                 since, pid = data.get("since"), data.get("pid")
                 queue.append(
-                    (float(since) if isinstance(since, int | float) else 0.0, pid if isinstance(pid, int) else 0)
+                    (
+                        data.get("first") is not True,
+                        float(since) if isinstance(since, int | float) else 0.0,
+                        pid if isinstance(pid, int) else 0,
+                    )
                 )
-        return sorted(queue)
+        return [(since, pid) for _, since, pid in sorted(queue)]
 
     # -- writing ----------------------------------------------------------------------------
 
@@ -317,14 +334,15 @@ class Ledger:
         finally:
             _remove(mutex)
 
-    def enqueue(self, label: str) -> Path:
+    def enqueue(self, label: str, *, first: bool = False) -> Path:
         """Take a place in the queue. Raises OSError when the directory cannot be written."""
         (self.directory / "waiting").mkdir(parents=True, exist_ok=True)
         ticket = self.directory / "waiting" / f"{self._pid}.json"
-        ticket.write_text(json.dumps({"pid": self._pid, "label": label, "since": self._clock()}), encoding="utf-8")
+        record = {"pid": self._pid, "label": label, "since": self._clock(), "first": first}
+        ticket.write_text(json.dumps(record), encoding="utf-8")
         return ticket
 
-    def acquire(self, label: str, want: int) -> Grant | None:
+    def acquire(self, label: str, want: int, *, first: bool = False) -> Grant | None:
         """Take a slot now if this run is first in the queue and enough of the budget is free, else
         None. Does not wait. Raises OSError when the directory cannot be written."""
         (self.directory / "waiting").mkdir(parents=True, exist_ok=True)
@@ -336,7 +354,7 @@ class Ledger:
         holding = self.claimed()
         if len(holding) >= total:
             return None
-        offer = grant_for(want, holding, total)
+        offer = grant_for(want, holding, total, math.ceil(total * FIRST_SHARE) if first else 1)
         if offer is None:
             return None
         record = {"pid": self._pid, "label": label, "since": self._clock(), "workers": offer}
@@ -397,12 +415,13 @@ def _take(
     poll: float,
     sleep: Callable[[float], object],
     out: Callable[[str], object],
+    first: bool,
 ) -> Grant | None:
     """Wait for a slot: queue up, then try each `poll` seconds until one is granted or `timeout`
     passes on the ledger's own clock. Returns None, having said why, when it cannot or does not
     get one. The queue ticket is always removed."""
     try:
-        ticket = ledger.enqueue(label)
+        ticket = ledger.enqueue(label, first=first)
     except OSError as error:
         out(f"[ledger] unavailable ({error}); running without a slot")
         return None
@@ -411,7 +430,7 @@ def _take(
     try:
         while True:
             try:
-                grant = ledger.acquire(label, want)
+                grant = ledger.acquire(label, want, first=first)
             except OSError as error:
                 out(f"[ledger] unavailable ({error}); running without a slot")
                 return None
@@ -441,6 +460,7 @@ def hold(
     sleep: Callable[[float], object] = time.sleep,
     out: Callable[[str], object] = print,
     environ: MutableMapping[str, str] | None = None,
+    first: bool = False,
 ) -> Generator[Grant | None]:
     """Hold a slot for the body, waiting for one first. Yields the grant, or None when the run goes
     ahead without one: nested inside a holder, past the timeout, or with the directory unusable.
@@ -454,7 +474,8 @@ def hold(
         yield None  # a holder's child: the slot is already taken
         return
     wait = timeout if timeout is not None else float(_positive(env.get(TIMEOUT_ENV)) or DEFAULT_TIMEOUT)
-    grant = _take(ledger, label, want or ledger.worker_cap(), timeout=wait, poll=poll, sleep=sleep, out=out)
+    wished = want or ledger.worker_cap()
+    grant = _take(ledger, label, wished, timeout=wait, poll=poll, sleep=sleep, out=out, first=first)
     previous = {name: env.get(name) for name in (HELD_ENV, WORKERS_ENV)}
     if grant is not None:
         env[HELD_ENV] = str(os.getpid())
@@ -465,6 +486,84 @@ def hold(
         if grant is not None:
             _restore(env, previous)
             ledger.release(grant)
+
+
+def held_workers(env: MutableMapping[str, str] | None = None) -> int | None:
+    """The workers the run holding a slot above this one was granted, or None outside one."""
+    source = os.environ if env is None else env
+    return _positive(source.get(WORKERS_ENV)) if source.get(HELD_ENV) else None
+
+
+def lower_priority() -> None:
+    """Lower this process's priority, which the processes it starts inherit. Best effort, and there
+    is no way back up on POSIX, so only a process that ends with its run should call it."""
+    if sys.platform == "win32":
+        _windows_below_normal()
+        return
+    with contextlib.suppress(OSError):
+        os.nice(10)
+
+
+def _windows_below_normal() -> None:  # pragma: no cover - exercised on Windows only
+    import ctypes  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    # pyrefly: ignore[missing-attribute]
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+
+
+@contextlib.contextmanager
+def slot(label: str, want: int | None = None, *, first: bool = False) -> Generator[int]:
+    """For a repo's own heavy task: hold a slot for the body, or for a function it decorates, and
+    yield the workers the body may start.
+
+        with slot("maps.lint", want=1):
+            ...
+        with slot("balance") as workers, ProcessPoolExecutor(workers) as pool:
+            ...
+
+    Takes nothing where the ledger is off (yields `want`, else the per-run cap) or inside a holder
+    (yields what the holder has, at most `want`). `first` puts the run at the head of the queue, for
+    one that other work waits behind."""
+    ledger = default_ledger()
+    if not enabled():
+        yield want or ledger.worker_cap()
+        return
+    with hold(label, ledger=ledger, want=want, first=first) as grant:
+        if grant is not None:
+            lower_priority()
+            yield grant.workers
+            return
+        granted = held_workers()
+        yield min(want or granted, granted) if granted else want or ledger.worker_cap()
+
+
+def hold_for_the_run(
+    label: str,
+    want: int | None = None,
+    *,
+    ledger: Ledger | None = None,
+    environ: MutableMapping[str, str] | None = None,
+    at_exit: Callable[[Callable[[], object]], object] = atexit.register,
+    lower: Callable[[], None] = lower_priority,
+) -> None:
+    """Take a slot now and keep it until this process ends: for a gate, whose steps are separate
+    tasks with no body around them all. Does nothing where the ledger is off or a slot is already
+    held. A process that is killed leaves its slot to be reaped by the next run that looks."""
+    env = os.environ if environ is None else environ
+    if not enabled(env) or env.get(HELD_ENV):
+        return
+    holding = hold(label, ledger=ledger or default_ledger(), want=want, environ=env)
+    grant = holding.__enter__()
+    if grant is None:
+        # It has waited as long as it will. The later steps must not each wait again.
+        env[HELD_ENV] = str(os.getpid())
+        return
+    at_exit(lambda: holding.__exit__(None, None, None))
+    lower()
 
 
 def default_ledger() -> Ledger:
