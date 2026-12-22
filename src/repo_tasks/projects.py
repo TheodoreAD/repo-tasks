@@ -15,6 +15,7 @@ from typing import cast
 from invoke import Context
 
 from .refusal import Refusal
+from .related import SCOPES, Coupling, Rules
 
 _REPO_TASKS_TOML = Path("repo-tasks.toml")
 
@@ -288,6 +289,64 @@ def heavy_tests(root: Path = _CWD) -> list[str]:
     if not isinstance(entries, list) or not all(isinstance(entry, str) and entry for entry in names):
         raise Refusal(f"{_REPO_TASKS_TOML}: [test] heavy must be a list of non-empty path globs ({entries!r})")
     return [str(entry) for entry in cast(list[object], entries)]
+
+
+def _test_table(root: Path) -> dict[str, object]:
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    return cast(dict[str, object], data.get("test", {}))
+
+
+def _strings(value: object, key: str) -> tuple[str, ...]:
+    entries = cast(list[object], value) if isinstance(value, list) else []
+    if not isinstance(value, list) or not all(isinstance(entry, str) and entry for entry in entries):
+        raise Refusal(f"{_REPO_TASKS_TOML}: {key} must be a list of non-empty strings ({value!r})")
+    return tuple(str(entry) for entry in entries)
+
+
+def _count(value: object, key: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise Refusal(f"{_REPO_TASKS_TOML}: {key} must be a whole number, 0 or more ({value!r})")
+    return value
+
+
+def _coupling(value: object) -> Coupling:
+    entry = cast(dict[str, object], value) if isinstance(value, dict) else {}
+    changed, why = entry.get("changed"), entry.get("why")
+    if not (isinstance(changed, str) and changed and isinstance(why, str) and why):
+        raise Refusal(f"{_REPO_TASKS_TOML}: each [[test.couplings]] needs `changed`, `tests` and `why` ({value!r})")
+    return Coupling(changed, _strings(entry.get("tests"), "[[test.couplings]] tests"), why)
+
+
+_TEST_KEYS = frozenset({"heavy", "scope", "tiers", "couplings", "smoke", "full-run-only", "hub", "depth", "wide-cause"})
+
+
+def selection_rules(root: Path = _CWD) -> Rules:
+    """What this repo declares about selecting its tests — `repo-tasks.toml`'s `[test]` table, apart
+    from `heavy` (`heavy_tests`). Every key is empty when absent, and an empty one changes nothing.
+
+    A value of the wrong shape raises naming the file and the key. A key nothing reads is kept in
+    `Rules.unknown` for the task to print: a misspelt one would otherwise read as a declaration."""
+    test = _test_table(root)
+    scope = test.get("scope")
+    if scope is not None and scope not in SCOPES:
+        raise Refusal(f"{_REPO_TASKS_TOML}: [test] scope must be one of {', '.join(SCOPES)} ({scope!r})")
+    couplings = test.get("couplings", [])
+    if not isinstance(couplings, list):
+        raise Refusal(f"{_REPO_TASKS_TOML}: [[test.couplings]] must be an array of tables ({couplings!r})")
+    depth = test.get("depth", {})
+    if not isinstance(depth, dict):
+        raise Refusal(f"{_REPO_TASKS_TOML}: [test.depth] must be a table of folder = hops ({depth!r})")
+    return Rules(
+        scope=cast("str | None", scope),
+        tiers=_strings(test.get("tiers", []), "[test] tiers"),
+        couplings=tuple(_coupling(entry) for entry in cast(list[object], couplings)),
+        smoke=_strings(test.get("smoke", []), "[test] smoke"),
+        full_run_only=_strings(test.get("full-run-only", []), "[test] full-run-only"),
+        hub=_count(test.get("hub", 0), "[test] hub"),
+        depth={tier: _count(hops, "[test.depth]") for tier, hops in cast(dict[str, object], depth).items()},
+        wide_cause=_count(test.get("wide-cause", 0), "[test] wide-cause"),
+        unknown=tuple(sorted(set(test) - _TEST_KEYS)),
+    )
 
 
 def security_caller_declined(root: Path = _CWD) -> str | None:

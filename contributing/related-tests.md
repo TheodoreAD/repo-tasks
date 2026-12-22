@@ -160,6 +160,48 @@ in a separate checkout, and a failure that exists there is not a miss.]
 module only a string load links to a test, a change to it, and the run that names the miss, because
 only a real pytest says whether the summary lines `--verify` reads are the ones it prints.
 
+## Scopes: how much a selection takes
+
+`--scope safe|merge|branch`, or `[test] scope` for a repo's own default. `safe` is the default and
+is what every section above describes.
+
+| scope      | takes                                                                                                                | leaves, and who covers it                                                          |
+| ---------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **safe**   | the closure at any depth, names, mentions; every test for what nothing places                                        | nothing it knows of; the full gate for what no `ast` walk sees                     |
+| **merge**  | the same within `[test.depth]`, `full-run-only` importers aside                                                      | deeper importers and unplaceable changes, to the full gate before a push           |
+| **branch** | changed, named, coupled and smoke tests, a unit test's direct import unless more than `hub` import it; no heavy file | deeper importers, mentions, hubs and heavy files to `--scope merge`, then the gate |
+
+[DECISION: **the narrow scopes are asked for, never the default**, and each run prints the miss it
+accepts and then every hub and file it left. "Unattributable means everything" and "no depth bound"
+stay what a repo that declares nothing gets. The cost that asked for them, measured in a game repo
+with several agents: an 18-file change picked 163 of about 600 test files, 22 after narrowing.]
+
+[DECISION: **`merge` and `branch` never run every test.** A repo that asks for a narrowed run is
+saying its full gate runs before a push, and a conftest or an unmentioned image running the whole
+suite on every branch is the cost being cut. Each such file is listed as `left to the full gate:`.]
+
+A deleted or renamed module is followed rather than only listed: it stays a node in the graph, so
+whatever still imports it is selected, which is the import that now fails.
+
+[DECISION: **`full-run-only` and `[test.depth]` are not read by `safe`**, so a repo can declare them
+for its narrow runs without weakening the default. Couplings and smoke tests are read by every
+scope, since they only add tests.]
+
+## Declarations in `repo-tasks.toml`
+
+The README's `[test]` block lists the keys. What the shape of each follows from:
+
+- **`couplings`** is matched against the changed path, so a deleted file counts, and its tests are
+  the file's own area: a heavy one runs in `merge`. It is added after the other rules, so declaring
+  one never removes a test.
+- **`tiers`** run one pytest command each, since a tier may guard what its tests open, and every one
+  with the unit tier's xdist rule. A folder listed there is one the repo says may run that way. A
+  branch follows imports in the unit tier alone.
+- **An entry that does nothing is printed** on every run and by `inv doctor`: a test glob that
+  matches no file, a tier folder that is not there, a key nothing reads. A value of the wrong shape
+  stops the task.
+- **`wide-cause`** informs and never fails a run. A cause is a changed file or a coupling's `why`.
+
 ## The heavy list: `[test] heavy` in `repo-tasks.toml`
 
 ```toml
@@ -286,14 +328,15 @@ which unit tests an image feeds, and this selector, with nothing to say so, runs
 
 ## Deliberately not in this slice
 
-- **Configuration**: no `.repo-tasks/` override directory exists yet, so there are no couplings (a
-  glob mapped to tests), no inert globs (so a docs-only change in a repo whose tests never name the
-  file runs everything), and no per-repo depth. They arrive with that directory; the only
-  configuration the selector reads today is the heavy list, from `repo-tasks.toml`.
-- **Docker tiers and a smoke subset**: the integration tier needs a daemon and is out of the unit
-  gate by design (see [`test-tiers.md`](test-tiers.md)).
+- **Inert globs**: a docs-only change in a repo whose tests never name the file runs everything in
+  `safe`. A coupling places it.
+- **Fixtures**: no scope follows one, so a module only the root `conftest.py` imports reaches no
+  test through the fixtures that use it.
+- **Docker tiers**: not selected unless `[test] tiers` names their folder (see
+  [`test-tiers.md`](test-tiers.md)).
 
 The selector was written from a game repo's existing implementation, not from scratch; what was left
-behind there is its project-specific coupling tables and its hardcoded `main`. Its three-hop bound,
-its package-level rule and its smoke subset are choices of a 5,000-test game, and the table under
-"Measured" says where they differ from this selector.
+behind there is its project-specific coupling tables and its hardcoded `main`. Its three-hop bound
+and its package-level rule are choices of a 5,000-test game: the first is now `[test.depth]`, the
+second is left to couplings, and the table under "Measured" says where they differ from this
+selector.

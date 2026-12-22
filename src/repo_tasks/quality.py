@@ -339,8 +339,11 @@ def precommit(c: Context):
     verdict("quality.precommit")
 
 
-@task(pre=[*_STATIC_CHECKS, related_tests])
-def related(c: Context):
+@task(
+    pre=[*_STATIC_CHECKS],
+    help={"scope": "How much the test step selects, as test.related --scope; default: safe, or [test] scope"},
+)
+def related(c: Context, scope: str | None = None):
     """Run the gate with its test step narrowed to what the change can affect. The one to run while
     working; `precommit` is the full gate before a commit.
 
@@ -349,12 +352,14 @@ def related(c: Context):
     whose tests take minutes. `check` and `precommit` are unchanged and stay the full gate, which is
     also what CI runs and the net under this one: a selector that selects too little is a green run
     on a broken change, and the only protection is that the full run still exists. It falls back to
-    every test, naming the file, wherever a change cannot be attributed. Nothing is fixed here, as in
-    `check`, and it has no options: invoke passes a pre-task its defaults, so the change is read as
-    `test.related` reads it by default. Run `inv test.related --staged` or `--base` for the others.
-    See `contributing/related-tests.md`.
+    every test, naming the file, wherever a change cannot be attributed, unless the scope is a
+    narrower one, which says what it left out. Nothing is fixed here, as in `check`. `--scope` is
+    its one option: the change is read as `test.related` reads it by default, so run
+    `inv test.related --staged` or `--base` for the others. See `contributing/related-tests.md`.
 
     Ends with the same verdict line as `check`."""
+    # Called here and not in `pre`: invoke passes a pre-task its defaults, and the scope is not one.
+    related_tests(c, scope=scope)
     verdict("quality.related")
 
 
