@@ -88,8 +88,8 @@ Roughly, in dependency order:
 
 [DECISION: **do not claim Windows until items 1–4 are done.** A classifier without a job is the
 claim this repo spent 2026-09-06 removing from its own gate docs, and adding one here would
-reintroduce the same shape one file over. Linux and macOS each have a job; Windows gets a classifier
-when it gets a job.]
+reintroduce the same shape one file over. Linux has a job (macOS had one until 2026-12-23); Windows
+gets a classifier when it gets a job.]
 
 [DEFERRED: all of it, at the user's direction 2026-09-06. No machine in this family runs Windows and
 no consumer is on it, so every item above is speculative work against a need nobody has. Recorded
