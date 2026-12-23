@@ -18,7 +18,9 @@ an explicit path that does not exist is a hard exit-4 usage error, not a warning
 
 import ast
 import contextlib
+import os
 import re
+import shutil
 import subprocess
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ from pathlib import Path
 
 from invoke import Context, Exit, task
 
+from .ci import SHARED_REF
 from .configs import require_tool
 from .ledger import Grant, ask_again, default_ledger, held_workers, hold, hold_for_the_run, lower_priority
 from .ledger import enabled as ledger_enabled
@@ -54,6 +57,12 @@ _INTEGRATION_DIR = Path("tests/integration")
 _NO_INTEGRATION = f"no {_INTEGRATION_DIR.as_posix()} directory — nothing to do"
 
 _WORKFLOWS_DIR = Path(".github/workflows")
+
+# This repository, which holds the workflows every other one calls, and how they call them.
+_SHARED_REPO = "TheodoreAD/repo-tasks"
+# Named, because act without a config of its own stops and asks which image to use.
+_ACT_IMAGE = "ubuntu-latest=catthehacker/ubuntu:act-latest"
+_SELF_REFERENCE = re.compile(r"(uses:\s*)\$/(\S+)")
 
 _NO_WORKFLOWS = f"no {_WORKFLOWS_DIR} directory — nothing to do"
 
@@ -638,13 +647,29 @@ def regression(c: Context):
         "job": "Run only this job id (act -j); default: every job the event triggers",
         "event": "GitHub event to simulate (default: push)",
         "dry-run": "Print the plan without running any container (act -n)",
+        "shared": "A checkout of repo-tasks to take the shared workflows from",
+        "offline": "Take the actions, the image and the shared workflows that are already here",
     }
 )
-def workflows(c: Context, job: str | None = None, event: str = "push", dry_run: bool = False):
+def workflows(
+    c: Context,
+    job: str | None = None,
+    event: str = "push",
+    dry_run: bool = False,
+    shared: str = "",
+    offline: bool = False,
+):
     """Run the repo's GitHub Actions workflows locally with act (nektos/act), in Docker containers
     standing in for the hosted runners. Needs a reachable Docker daemon; no-ops cleanly in a repo
     with no .github/workflows directory. Not a tier and not in any gate: it re-runs the gate the
-    way CI would, which is only worth doing when a workflow file itself changed."""
+    way CI would, which is only worth doing when a workflow file itself changed.
+
+    **A workflow that calls the shared ones runs against a copy of them on this computer.** In
+    repo-tasks that is the working tree, so a change to a shared workflow is tried before it is pushed.
+    Elsewhere it is the branch the callers follow, fetched once and kept: `--shared <a checkout of
+    repo-tasks>` takes that one instead, and `--offline` takes the copy, the actions and the image that
+    are already here. A job still downloads its own packages.
+    See contributing/shared-ci.md."""
     if not _WORKFLOWS_DIR.exists():
         print(f"[test.workflows] {_NO_WORKFLOWS}")
         return
@@ -652,12 +677,63 @@ def workflows(c: Context, job: str | None = None, event: str = "push", dry_run: 
     # a repo with no workflows must not be told to install act. `act-bin` is in the manifest, so
     # this is the same preflight and the same fix as every other tool that comes from there.
     require_tool("act")
-    cmd = f"act {event}"
+    cmd = f"act {event} -P {_ACT_IMAGE}"
     if job:
         cmd += f" -j {job}"
     if dry_run:
         cmd += " -n"
+    if offline:
+        cmd += " --action-offline-mode --pull=false"
+    if _calls_shared_workflows():
+        source = Path(shared) if shared else _shared_source(c, offline=offline)
+        cmd += f' --local-repository "{_SHARED_REPO}@{SHARED_REF}={_for_act(source).as_posix()}"'
     c.run(cmd, echo=True)
+
+
+def _calls_shared_workflows() -> bool:
+    files = [path for path in _WORKFLOWS_DIR.iterdir() if path.suffix in {".yml", ".yaml"}]
+    texts = [path.read_text(encoding="utf-8") for path in files]
+    return any(f"{_SHARED_REPO}/.github/" in text or _SELF_REFERENCE.search(text) for text in texts)
+
+
+def _act_cache() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME")
+    return (Path(base) if base else Path.home() / ".cache") / "repo-tasks" / "act"
+
+
+def _shared_source(c: Context, *, offline: bool) -> Path:
+    """A checkout of the shared workflows: this one where they live here, else a clone in the cache."""
+    if (_WORKFLOWS_DIR / "check-reusable.yml").is_file():
+        return Path()
+    clone = _act_cache() / "source"
+    if not clone.is_dir():
+        if offline:
+            raise Exit("[test.workflows] the shared workflows were never fetched here: run it once without --offline")
+        clone.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/{_SHARED_REPO}"
+        c.run(f'git clone --quiet --depth 1 --branch {SHARED_REF} {url} "{clone.as_posix()}"', echo=True)
+    elif not offline:
+        c.run(f'git -C "{clone.as_posix()}" fetch --quiet --depth 1 origin {SHARED_REF}', echo=True)
+        c.run(f'git -C "{clone.as_posix()}" reset --quiet --hard FETCH_HEAD', echo=True)
+    return clone
+
+
+def _for_act(source: Path) -> Path:
+    """A copy of `source`'s `.github` in which act can follow every reference.
+
+    act takes `uses: $/x`, this repository at the running commit, for an invalid action
+    (nektos/act#6189, open 2026-12-23). The copy names the same file the way a caller does, and
+    `--local-repository` answers for that name with the copy itself. Remove this when act knows `$/`."""
+    copy = _act_cache() / "shared"
+    if copy.exists():
+        shutil.rmtree(copy)
+    _ = shutil.copytree(source / ".github", copy / ".github")
+    for path in (copy / ".github").rglob("*.y*ml"):
+        text = path.read_text(encoding="utf-8")
+        named = _SELF_REFERENCE.sub(rf"\1{_SHARED_REPO}/\2@{SHARED_REF}", text)
+        if named != text:
+            _ = path.write_text(named, encoding="utf-8", newline="\n")
+    return copy
 
 
 @task(pre=[unit, integration])

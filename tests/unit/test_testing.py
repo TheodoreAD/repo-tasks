@@ -90,12 +90,63 @@ def workflows_dir(tmp_cwd: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_workflows_runs_act_for_the_push_event_by_default(c, workflows_dir):
     testing.workflows.body(c)
-    c.run.assert_called_once_with("act push", echo=True)
+    c.run.assert_called_once_with("act push -P ubuntu-latest=catthehacker/ubuntu:act-latest", echo=True)
 
 
 def test_workflows_passes_job_event_and_dry_run_through(c, workflows_dir):
     testing.workflows.body(c, job="quality", event="pull_request", dry_run=True)
-    c.run.assert_called_once_with("act pull_request -j quality -n", echo=True)
+    c.run.assert_called_once_with(
+        "act pull_request -P ubuntu-latest=catthehacker/ubuntu:act-latest -j quality -n", echo=True
+    )
+
+
+def _shared_checkout(folder: Path) -> Path:
+    (folder / ".github" / "workflows").mkdir(parents=True, exist_ok=True)
+    (folder / ".github" / "workflows" / "check-reusable.yml").write_text(
+        "jobs:\n  a:\n    steps:\n      - uses: $/.github/actions/setup\n      - uses: actions/checkout@v7\n",
+        encoding="utf-8",
+    )
+    return folder
+
+
+def _calls_the_shared_check(root: Path) -> None:
+    (root / ".github" / "workflows" / "ci.yml").write_text(
+        "jobs:\n  check:\n    uses: TheodoreAD/repo-tasks/.github/workflows/check-reusable.yml@ci-v1\n",
+        encoding="utf-8",
+    )
+
+
+def test_workflows_gives_act_a_copy_of_the_shared_ones_that_it_can_follow(c, workflows_dir, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(workflows_dir / "cache"))
+    _calls_the_shared_check(workflows_dir)
+    checkout = _shared_checkout(workflows_dir / "elsewhere")
+    testing.workflows.body(c, shared=str(checkout), offline=True)
+    copy = workflows_dir / "cache" / "repo-tasks" / "act" / "shared"
+    c.run.assert_called_once_with(
+        "act push -P ubuntu-latest=catthehacker/ubuntu:act-latest --action-offline-mode --pull=false"
+        f' --local-repository "TheodoreAD/repo-tasks@ci-v1={copy.as_posix()}"',
+        echo=True,
+    )
+    made = (copy / ".github" / "workflows" / "check-reusable.yml").read_text(encoding="utf-8")
+    assert "uses: TheodoreAD/repo-tasks/.github/actions/setup@ci-v1\n" in made
+    assert "uses: actions/checkout@v7\n" in made
+    assert "$/" in (checkout / ".github" / "workflows" / "check-reusable.yml").read_text(encoding="utf-8")
+
+
+def test_workflows_takes_the_working_tree_where_the_shared_ones_live(c, workflows_dir, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(workflows_dir / "cache"))
+    _shared_checkout(workflows_dir)
+    testing.workflows.body(c)
+    assert not any("git clone" in str(call) for call in c.run.call_args_list)
+    assert (workflows_dir / "cache" / "repo-tasks" / "act" / "shared" / ".github").is_dir()
+
+
+def test_workflows_offline_says_so_when_the_shared_ones_were_never_fetched(c, workflows_dir, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(workflows_dir / "cache"))
+    _calls_the_shared_check(workflows_dir)
+    with pytest.raises(Exit, match="never fetched"):
+        testing.workflows.body(c, offline=True)
+    c.run.assert_not_called()
 
 
 def test_workflows_noops_without_a_workflows_dir(c, tmp_cwd, capsys):

@@ -49,7 +49,24 @@ another one calls it. `./` would be the caller's checkout. The helper scripts li
 and are found through `$GITHUB_ACTION_PATH`, so they need no checkout either.
 
 [PITFALL: actionlint 1.7 calls `$/` invalid. `.github/actionlint.yaml` ignores that one message for
-the reusable files. `act` does not know it, so `inv test.workflows` cannot run them.]
+the reusable files. `act` calls it invalid too, so `inv test.workflows` gives act a copy in which
+each `$/` is written as a caller would write it.]
+
+## Trying a workflow without GitHub
+
+`inv test.workflows` runs a repository's workflows with [act](https://github.com/nektos/act), in
+Docker, the shared ones included. In this repository it takes the working tree, so a change to
+`check-reusable.yml` is tried before it is pushed. In another one, `--shared ../repo-tasks` does the
+same, and without it the branch `ci-v1` is used.
+
+`--offline` takes the shared workflows, the actions and the image that are already on the computer.
+It is not a run without a network: a job still installs its packages.
+
+Measured 2026-12-23 in WSL, on a small caller: 44 seconds the first time, 20 with `--offline`.
+
+What it cannot show: a Windows leg, the permissions a token really has, a deployment to Pages, and
+trusted publishing. Those exist only on GitHub, so a pull request here still comes before
+`inv ci.promote`.
 
 ## Learned from others, 2026-12-23
 
