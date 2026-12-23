@@ -44,7 +44,7 @@ from typing import cast
 from invoke import Context, task
 from invoke.exceptions import Exit
 
-from .ci import reusable_pins
+from .ci import SHARED_REF, reusable_pins
 from .configs import Drift, drift_summary, unreadable_pyproject
 from .projects import Consumer, discover_consumers, projects_root, security_caller_declined
 from .selfinstall import read_pin
@@ -191,7 +191,10 @@ def _security_finding(c: Context, consumer: Consumer, head: _ReusableHead | None
     trailing `# vX.Y.Z` as its version, so the natural pin is a release's tag commit — which, for a
     file edited once and released many times since, is never the commit that last touched it. Until
     2026-09-29 this compared SHAs, and reported `invoke-stubs`, pinned to the `v0.6.0` tag commit, as
-    behind `d17c607`, with the file byte-identical at both."""
+    behind `d17c607`, with the file byte-identical at both.
+
+    **`ci-v1` is never behind**: `ci.promote` moves it for every caller at once, which is what it is for
+    (contributing/shared-ci.md)."""
     workflows = consumer.path / ".github" / "workflows"
     if not workflows.is_dir():
         return _Finding("no CI at all, so nothing calls the security workflow", behind=False)
@@ -217,9 +220,9 @@ def _security_finding(c: Context, consumer: Consumer, head: _ReusableHead | None
         )
         if stale is not None:
             return _Finding(f"security caller pinned to {stale[:7]}, the reusable workflow is at {head.commit[:7]}")
-    loose = next((pin for pin in pins if not _SHA.match(pin)), None)
+    loose = next((pin for pin in pins if not _SHA.match(pin) and pin != SHARED_REF), None)
     if loose is not None:
-        return _Finding(f"security caller pinned to {loose!r}, not a 40-character SHA")
+        return _Finding(f"security caller pinned to {loose!r}, not to {SHARED_REF} or a 40-character SHA")
     return None
 
 

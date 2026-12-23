@@ -1,0 +1,26 @@
+name: Read what a repository wants from CI
+description: Turn the `[ci]` table of the calling repository's repo-tasks.toml into outputs for the jobs.
+
+outputs:
+  history:
+    description: '"true" where the tasks read tags and commits.'
+    value: ${{ steps.plan.outputs.history }}
+  integration:
+    description: '"true" to run the integration tier after the gate.'
+    value: ${{ steps.plan.outputs.integration }}
+  before:
+    description: Commands to run before the gate, one on each line.
+    value: ${{ steps.plan.outputs.before }}
+  after:
+    description: Commands to run after it, one on each line.
+    value: ${{ steps.plan.outputs.after }}
+  unit:
+    description: The other systems and Pythons to run the unit tests on, as a JSON list for a matrix.
+    value: ${{ steps.plan.outputs.unit }}
+
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/plan.py" repo-tasks.toml >> "$GITHUB_OUTPUT"

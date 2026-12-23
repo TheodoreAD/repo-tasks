@@ -1,0 +1,40 @@
+name: Site (reusable)
+
+# Build a repository's site with its own `inv docs.build` and put it on GitHub Pages. The caller decides when, and grants
+# `pages: write` and `id-token: write`, which a called workflow cannot give itself. The repository's Pages source has to be
+# "GitHub Actions".
+#
+# The build has neither grant: only the second job, which runs nothing of the repository's, can publish.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: $/.github/actions/setup
+      - run: uv sync --locked --group docs
+      - run: uv run --no-sync inv docs.build
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

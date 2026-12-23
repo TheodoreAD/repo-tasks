@@ -1,0 +1,34 @@
+name: Set up a repository
+description: Check the calling repository out, install uv and get its tasks onto PATH.
+
+# The first steps of every job of the shared workflows, once. Called from them as `$/.github/actions/setup`, which is this
+# file at the commit the workflow itself runs at, so the two can never be of different versions.
+
+inputs:
+  history:
+    description: '"true" fetches every commit and tag, for a task that reads versions from them.'
+    default: "false"
+  python-version:
+    description: The Python to use. Empty leaves it to the repository.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Before the checkout, or it does not apply to it: a Windows runner converts line endings by default, and tests write
+    # files into scratch repositories and read them back through git. Long paths for deep trees under a temp folder.
+    - shell: bash
+      run: |
+        git config --global core.autocrlf false
+        git config --global core.longpaths true
+    # persist-credentials: false, because nothing here pushes, and the default leaves the job's token where any later step
+    # can read it.
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: ${{ inputs.history == 'true' && '0' || '1' }}
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: ${{ inputs.python-version }}
+    - shell: bash
+      run: bash "$GITHUB_ACTION_PATH/ready.sh"

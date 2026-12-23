@@ -15,57 +15,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# What runs, and on which systems and Pythons, is the `[ci]` table of repo-tasks.toml. This repository holds the shared
+# workflow, so it calls its own copy at the commit being tested, before anybody else gets it.
 jobs:
-  quality:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      # persist-credentials: false everywhere in this repo — nothing here pushes back, and the
-      # default leaves the job's token in .git/config, where any later step (or an uploaded
-      # artifact built from the checkout) can read it. zizmor's `artipacked` audit is what asks.
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.0.1
-      - run: ./bootstrap.sh
-      - run: inv quality.check
-
-  # The gate job above runs one interpreter, whichever uv picks. `requires-python = ">=3.11"` is a
-  # claim about four, and this is what makes it true. Only the unit tier: it needs no Docker and
-  # finishes in well under a second, so four of them cost nothing, while the integration tier is
-  # opt-in everywhere and the rest of the gate is interpreter-independent.
-  unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      # One interpreter failing should still report the others — that is the difference between
-      # "3.11 is broken" and "everything is broken".
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.0.1
-        with:
-          python-version: ${{ matrix.python-version }}
-      - run: ./bootstrap.sh
-      - run: inv test.unit
-
-  # Every Windows bug found so far was a platform assumption in a string or a test, and none showed
-  # on Linux: five gate checks matched no files here and passed until 0.9.1. The unit tier only,
-  # which needs no Docker; the gate's other steps are platform-independent. Added 2026-12-13.
-  unit-windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      # Before the checkout, or it does not apply to it: the runner converts line endings by default,
-      # and tests write files into scratch repos and read them back through git.
-      - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.0.1
-      - run: uv sync --locked --all-groups
-      - run: uv run inv test.unit
+  check:
+    uses: ./.github/workflows/check-reusable.yml

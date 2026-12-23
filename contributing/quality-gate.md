@@ -580,12 +580,13 @@ would additionally need a SARIF converter nobody maintains. A separate workflow 
 and Team a reusable workflow must be in the same repository or a public one, so a public host is
 callable from the family's private repos while a private host would need Enterprise.]
 
-[DECISION: **callers pin a full SHA, not `@main`** — chosen by the user 2026-09-04 on stability. A
-moving ref means every consumer's audit changes the moment this repo's `main` does, including in
-repos nobody is working in; a SHA means a consumer runs the workflow it was pinned to until someone
-changes it deliberately. The cost is the bump, and it is smaller than it looks: `ci.check-actions`
-already parses a job-level `uses:` for a reusable workflow, recognises a 40-hex SHA, and reads a
-trailing `# <version>` comment as the human-readable pin, so a stale ref is reportable rather than
+[SUPERSEDED 2026-12-23 by [`shared-ci.md`](shared-ci.md), callers follow the branch `ci-v1`. Was:
+**callers pin a full SHA, not `@main`** — chosen by the user 2026-09-04 on stability. A moving ref
+means every consumer's audit changes the moment this repo's `main` does, including in repos nobody
+is working in; a SHA means a consumer runs the workflow it was pinned to until someone changes it
+deliberately. The cost is the bump, and it is smaller than it looks: `ci.check-actions` already
+parses a job-level `uses:` for a reusable workflow, recognises a 40-hex SHA, and reads a trailing
+`# <version>` comment as the human-readable pin, so a stale ref is reportable rather than
 invisible.]
 
 [PITFALL: **`_latest_tag` reads GitHub Releases, not tags**, so a repo that tags without releasing

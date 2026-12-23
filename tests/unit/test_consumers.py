@@ -589,7 +589,7 @@ def test_a_caller_pinned_to_a_tag_is_reported_as_not_a_sha(tmp_cwd, monkeypatch,
     monkeypatch.setattr(consumers, "_measure", lambda *_: Drift([], [], [], None))
     with pytest.raises(Exit):
         consumers.diff.body(_ctx())
-    assert "security caller pinned to 'main', not a 40-character SHA" in capsys.readouterr().out
+    assert "security caller pinned to 'main', not to ci-v1 or a 40-character SHA" in capsys.readouterr().out
 
 
 def test_no_ci_at_all_is_said_but_not_counted_as_behind(tmp_cwd, monkeypatch, capsys):

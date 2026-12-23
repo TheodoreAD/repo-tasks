@@ -413,3 +413,48 @@ def test_require_gh_names_the_cli_and_never_the_dependency_group(monkeypatch, ca
     assert "gh auth login" in out
     assert "dependency-groups.dev" not in out
     assert "repo-tasks-quality" not in out
+
+
+_COMMIT = "a" * 40
+
+
+def _promotable(runs: list[dict[str, str]]) -> MockContext:
+    return MockContext(
+        run={
+            "git fetch --quiet origin main": Result(),
+            "git rev-parse origin/main": Result(stdout=f"{_COMMIT}\n"),
+            f"gh run list --commit {_COMMIT} --limit 50 --json {ci._FIELDS}": Result(stdout=json.dumps(runs)),
+            f"git push origin {_COMMIT}:refs/heads/ci-v1": Result(),
+        },
+        repeat=True,
+    )
+
+
+def _ran(status: str, conclusion: str) -> dict[str, str]:
+    return {"workflowName": "Canary", "status": status, "conclusion": conclusion, "headBranch": "main"}
+
+
+def test_promote_moves_the_branch_of_the_callers_when_everything_is_green(tmp_cwd, monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/gh")
+    c = _promotable([_ran("completed", "success"), _ran("completed", "skipped")])
+    ci.promote.body(c)
+    c.run.assert_any_call(f"git push origin {_COMMIT}:refs/heads/ci-v1", echo=True)
+    assert "every caller has it" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        [],
+        [_ran("completed", "success"), _ran("completed", "failure")],
+        [_ran("completed", "success"), _ran("completed", "cancelled")],
+        [_ran("completed", "success"), _ran("in_progress", "")],
+    ],
+    ids=["nothing-ran", "one-failed", "one-cancelled", "one-still-runs"],
+)
+def test_promote_leaves_the_branch_alone_otherwise(tmp_cwd, monkeypatch, runs):
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/gh")
+    c = _promotable(runs)
+    with pytest.raises(Exit):
+        ci.promote.body(c)
+    assert not any("git push" in str(call) for call in c.run.call_args_list)

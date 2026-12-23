@@ -19,6 +19,15 @@
 # reports it as unchecked by declaration instead of as a gap.
 unchecked = ["plans*"]
 
+[ci]
+# The gate runs one interpreter, whichever uv picks, and `requires-python = ">=3.11"` is a claim about four. Only the unit
+# tier: it needs no Docker and takes seconds, while the rest of the gate does not depend on the interpreter.
+python = ["3.11", "3.12", "3.13", "3.14"]
+# Every Windows bug found so far was a platform assumption in a string or a test, and none showed on Linux.
+windows = true
+# Needs Docker and is run by hand here.
+integration = false
+
 [[consumer]]
 name = "power-user-linux-setup"
 

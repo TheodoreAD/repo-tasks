@@ -1,0 +1,6 @@
+# `uses: $/...` is GitHub's own form for an action of the same repository (July 2026), and the only one that means *this*
+# repository in a workflow that another one calls. actionlint does not know it yet: remove this when it does.
+paths:
+  .github/workflows/*-reusable.yml:
+    ignore:
+      - 'specifying action "\$/'

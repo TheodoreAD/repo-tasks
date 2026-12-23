@@ -7,7 +7,6 @@ neither a tool nor a check is an assertion.
 """
 
 import ast
-import re
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -114,12 +113,9 @@ def _python_version_file_floor() -> str:
 
 
 def _ci_matrix_floor() -> str:
-    """The lowest entry of ci.yml's unit-tier matrix. Parsed with a regex rather than a YAML
-    library: this suite has no YAML dependency, adding one to read a single list would put it in
-    every consumer's dev group, and the line it reads is one this repo writes."""
-    workflow = (_REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    matrix = re.search(r"python-version:\s*\[([^\]]+)\]", workflow)
-    return min(re.findall(r'"([0-9.]+)"', matrix.group(1)), key=_version_key, default="") if matrix else ""
+    """The lowest Python the shared CI is asked to run the unit tier on."""
+    declared = tomllib.loads((_REPO_ROOT / "repo-tasks.toml").read_text(encoding="utf-8"))
+    return min(declared["ci"]["python"], key=_version_key, default="")
 
 
 @pytest.mark.parametrize(
@@ -128,7 +124,7 @@ def _ci_matrix_floor() -> str:
         ("pyproject.toml requires-python", _requires_python_floor),
         ("pyproject.toml classifiers", _classifier_floor),
         (".python-version", _python_version_file_floor),
-        (".github/workflows/ci.yml unit matrix", _ci_matrix_floor),
+        ("repo-tasks.toml [ci] python", _ci_matrix_floor),
     ],
 )
 def test_every_declaration_of_the_python_floor_agrees_on_the_library_tier(source: str, read: Callable[[], str]):

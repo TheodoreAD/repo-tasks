@@ -28,6 +28,8 @@ tab, so this is what keeps a failed run from going unnoticed; see
 - [`contributing/versioning.md`](contributing/versioning.md) — semver bumped explicitly, version
   groups, the python/docker/helm format split, why bump-my-version, and why `uv.lock` moves with the
   bump.
+- [`contributing/shared-ci.md`](contributing/shared-ci.md) — why every repository's CI lives here,
+  and how a change to it reaches them.
 - [`contributing/release-workflows.md`](contributing/release-workflows.md) — how images reach GHCR,
   why the release workflows are dispatched by hand, how to check a workflow locally first.
 - [`contributing/quality-gate.md`](contributing/quality-gate.md) — which classes of problem the gate

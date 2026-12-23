@@ -187,6 +187,40 @@ that the documentation has one copy. Name each folder with its place on the site
 `docs.build` puts them together there and rewrites the links between them, so a page links to
 another by its path in the repo and works on github.com too. Ignore `build/` and `site/` in git.
 
+### CI in one place
+
+The workflows live here, and a repository says in its `repo-tasks.toml` what it wants from them:
+
+```toml
+[ci] # all of it optional
+python = ["3.11", "3.14"] # unit tests on these too, on Linux
+windows = true # and on Windows
+integration = false # leave the integration tier out; it runs by default, where there is one
+history = true # fetch every commit and tag, for a task that reads versions
+before = ["inv javascript.install"] # commands before the gate
+after = ["inv semver.verify"] # and after it; $BRANCH is the branch being tested
+```
+
+Its own workflow file is then its triggers and one line:
+
+```yaml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: TheodoreAD/repo-tasks/.github/workflows/check-reusable.yml@ci-v1
+```
+
+`security-reusable.yml` audits the dependencies, and `site-reusable.yml` builds `inv docs.build` and
+puts it on GitHub Pages. The setup follows the script a repository carries for it, or `uv sync`. An
+unknown key fails and is named. The reasons are in
+[`contributing/shared-ci.md`](contributing/shared-ci.md).
+
 ### What a task needs beyond a checkout
 
 Everything in `inv quality.precommit` runs offline, with no daemon and no authenticated CLI — that
@@ -219,6 +253,7 @@ with a message naming the task.
 | task                                    | needs           |
 | --------------------------------------- | --------------- |
 | `inv ci.check-actions`                  | gh, network     |
+| `inv ci.promote`                        | gh, network     |
 | `inv ci.status`                         | gh, network     |
 | `inv configure`                         | network         |
 | `inv deps.audit`                        | network         |

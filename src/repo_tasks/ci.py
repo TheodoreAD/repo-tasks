@@ -4,8 +4,9 @@ Exists because push-triggered CI on a repo that is pushed to directly fails quie
 pull request to turn red, and nobody watches the Actions tab. `status` is what makes the previous
 push's result visible before the next one goes out.
 
-Reads only. Nothing here dispatches, re-runs, or cancels a workflow — a task that could re-trigger a
-release from a terminal is a different risk profile, and `gh` already does it for the rare case."""
+Nothing here dispatches, re-runs, or cancels a workflow — a task that could re-trigger a release from
+a terminal is a different risk profile, and `gh` already does it for the rare case. All of it only
+reads, except `promote`, which moves the branch that other repositories take their CI from."""
 
 import json
 import re
@@ -22,6 +23,9 @@ from .requirements import GH, NETWORK, requires
 # A run whose conclusion is one of these is a failure worth stopping for. `cancelled` is not: it is
 # usually the concurrency group doing its job when a newer push superseded an older one.
 _FAILED = frozenset({"failure", "timed_out", "startup_failure"})
+
+# What lets `promote` go on. A skipped workflow had nothing to say about the commit.
+_GOOD = frozenset({"success", "skipped", "neutral"})
 
 _FIELDS = "databaseId,status,conclusion,workflowName,headBranch,displayTitle,createdAt,url"
 
@@ -187,6 +191,38 @@ def status(c: Context, branch: str | None = None, limit: int = 10):
         )
 
 
+# The branch other repositories name in `uses: .../check-reusable.yml@ci-v1`. A branch and not a tag, so
+# that it only ever moves forward, by a plain push that git refuses otherwise, and its history says when.
+SHARED_REF = "ci-v1"
+
+
+@requires(GH, NETWORK)
+@task
+def promote(c: Context):
+    """Give the shared workflows on the trunk to every repository that calls them.
+
+    They call them at the branch `ci-v1`, so a change on the trunk reaches nobody until this moves
+    that branch, and then it reaches all of them at their next run. It stops unless every workflow of
+    the trunk's newest commit has finished without a failure, the canary among them. Only the repository that holds the
+    shared workflows has a use for it. See contributing/shared-ci.md."""
+    _require_gh()
+    trunk = trunk_branch()
+    c.run(f"git fetch --quiet origin {trunk}", echo=True)
+    commit = c.run(f"git rev-parse origin/{trunk}", hide=True).stdout.strip()
+    result = c.run(f"gh run list --commit {commit} --limit 50 --json {_FIELDS}", hide=True, env=_PLAIN_GH)
+    runs = _runs(result.stdout)
+    if not runs:
+        raise Exit(f"[ci.promote] nothing has run for {commit[:7]}, so nothing says that it works", code=1)
+    waiting = [run for run in runs if run.get("status") != "completed"]
+    bad = [run for run in runs if run.get("status") == "completed" and run.get("conclusion") not in _GOOD]
+    for run in (*bad, *waiting):
+        print(f"[ci.promote] {_describe(run)}")
+    if bad or waiting:
+        raise Exit(f"[ci.promote] {commit[:7]} is not green, so {SHARED_REF} stays where it is", code=1)
+    c.run(f"git push origin {commit}:refs/heads/{SHARED_REF}", echo=True)
+    print(f"[ci.promote] {SHARED_REF} is at {commit[:7]}: every caller has it at its next run")
+
+
 # `uses:` as a workflow actually writes it: on a step (`- uses:`), on a job (a reusable workflow),
 # quoted or not, with an optional trailing `# v1.2.3` comment beside a SHA pin.
 _USES = re.compile(r"""^\s*(?:-\s*)?uses:\s*['"]?(?P<ref>[^\s'"#]+)['"]?(?:\s*#\s*(?P<comment>\S+))?""")
@@ -242,7 +278,7 @@ def _uses_in(text: str, where: str) -> list[ActionUse]:
             continue
         ref = match["ref"]
         # A local action or a container image is nobody's release to track.
-        if ref.startswith((".", "docker://")) or "@" not in ref:
+        if ref.startswith((".", "$/", "docker://")) or "@" not in ref:
             continue
         path, _, version = ref.partition("@")
         action = "/".join(path.split("/")[:2])

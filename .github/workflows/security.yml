@@ -32,5 +32,5 @@ concurrency:
 jobs:
   audit:
     # This repo hosts the reusable workflow, so it calls its own copy by path; every other repo in
-    # the family calls it as TheodoreAD/repo-tasks/.github/workflows/security-reusable.yml@main.
+    # the family calls it at the branch `ci-v1` (contributing/shared-ci.md).
     uses: ./.github/workflows/security-reusable.yml

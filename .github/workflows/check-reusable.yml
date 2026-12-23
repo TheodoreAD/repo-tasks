@@ -1,0 +1,68 @@
+name: Check (reusable)
+
+# The gate of every repository in the family, defined once. A caller has its triggers and one `uses:` line, and says what it
+# wants in the `[ci]` table of its repo-tasks.toml (README.md, "CI in one place"). What a check *is* stays an `inv` task, the
+# same on a laptop as here: this file only decides where and in which order.
+#
+# Callers name the branch `ci-v1`, which `inv ci.promote` moves to a commit of `main` once everything is green there.
+# contributing/shared-ci.md has the reasons.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      history: ${{ steps.read.outputs.history }}
+      integration: ${{ steps.read.outputs.integration }}
+      before: ${{ steps.read.outputs.before }}
+      after: ${{ steps.read.outputs.after }}
+      unit: ${{ steps.read.outputs.unit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: read
+        uses: $/.github/actions/plan
+
+  gate:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # A pull request is checked out as a detached merge commit, so a task that needs the branch is told its name.
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+      # Through `env`, never into the script: what a repository declares is text from the caller.
+      BEFORE: ${{ needs.plan.outputs.before }}
+      AFTER: ${{ needs.plan.outputs.after }}
+    steps:
+      - uses: $/.github/actions/setup
+        with:
+          history: ${{ needs.plan.outputs.history }}
+      - if: needs.plan.outputs.before != ''
+        run: bash -euxo pipefail -c "$BEFORE"
+      - run: inv quality.check
+      - if: needs.plan.outputs.integration == 'true'
+        run: inv test.integration
+      - if: needs.plan.outputs.after != ''
+        run: bash -euxo pipefail -c "$AFTER"
+
+  unit:
+    needs: plan
+    if: needs.plan.outputs.unit != '[]'
+    strategy:
+      # One failing still reports the others: that is the difference between "3.11 is broken" and "everything is broken".
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.plan.outputs.unit) }}
+    runs-on: ${{ matrix.leg.system }}
+    timeout-minutes: 15
+    steps:
+      - uses: $/.github/actions/setup
+        with:
+          python-version: ${{ matrix.leg.python }}
+      - run: inv test.unit
