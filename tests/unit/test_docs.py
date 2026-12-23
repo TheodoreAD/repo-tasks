@@ -64,6 +64,79 @@ def test_build_stops_when_the_docs_group_is_not_installed(c, tmp_cwd, monkeypatc
     assert "dependency-groups.dev" not in out
 
 
+def test_build_accepts_zensicals_own_config(c, tmp_cwd, monkeypatch):
+    (tmp_cwd / "zensical.toml").write_text("[project]\n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/zensical")
+    docs.build.body(c)
+    c.run.assert_called_once_with("zensical build --strict", echo=True)
+    assert not (tmp_cwd / "build").exists()
+
+
+def _site_of_two_folders(root):
+    (root / "zensical.toml").write_text("[project]\n", encoding="utf-8")
+    (root / "repo-tasks.toml").write_text(
+        '[docs.pages]\n"website" = "."\n"skills/tool/references" = "guide"\n', encoding="utf-8"
+    )
+    (root / "website" / "assets").mkdir(parents=True)
+    (root / "website" / "assets" / "a.png").write_bytes(b"\x89PNG\r\n")
+    (root / "skills" / "tool" / "references").mkdir(parents=True)
+
+
+def test_build_puts_the_declared_folders_together_and_makes_their_links_fit(c, tmp_cwd, monkeypatch):
+    _site_of_two_folders(tmp_cwd)
+    (tmp_cwd / "website" / "index.md").write_text(
+        "[go](../skills/tool/references/go.md#one) and [again](../skills/tool/references/go.md) ![a](assets/a.png)\n",
+        encoding="utf-8",
+    )
+    (tmp_cwd / "skills" / "tool" / "references" / "go.md").write_text(
+        "[home](../../../website/index.md) [here](#one) [out](https://example.com) [licence](../../../LICENSE)\n"
+        "`[code](../../../website/index.md)`\n```\n[code](../../../website/index.md)\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/zensical")
+    docs.build.body(c)
+    built = tmp_cwd / "build" / "docs"
+    assert (built / "index.md").read_text(
+        encoding="utf-8"
+    ) == "[go](guide/go.md#one) and [again](guide/go.md) ![a](assets/a.png)\n"
+    # Code is left alone, and so is a link to what the site does not have: the strict build names it.
+    assert (built / "guide" / "go.md").read_text(encoding="utf-8") == (
+        "[home](../index.md) [here](#one) [out](https://example.com) [licence](../../../LICENSE)\n"
+        "`[code](../../../website/index.md)`\n```\n[code](../../../website/index.md)\n```\n"
+    )
+    assert (built / "assets" / "a.png").read_bytes() == b"\x89PNG\r\n"
+
+
+def test_a_page_that_is_gone_is_gone_from_the_next_build(c, tmp_cwd, monkeypatch):
+    _site_of_two_folders(tmp_cwd)
+    page = tmp_cwd / "website" / "old.md"
+    page.write_text("old\n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/zensical")
+    docs.build.body(c)
+    page.unlink()
+    docs.build.body(c)
+    assert not (tmp_cwd / "build" / "docs" / "old.md").exists()
+
+
+def test_build_refuses_two_files_for_one_page(c, tmp_cwd, monkeypatch):
+    _site_of_two_folders(tmp_cwd)
+    (tmp_cwd / "website" / "guide").mkdir()
+    (tmp_cwd / "website" / "guide" / "go.md").write_text("a\n", encoding="utf-8")
+    (tmp_cwd / "skills" / "tool" / "references" / "go.md").write_text("b\n", encoding="utf-8")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/zensical")
+    with pytest.raises(Exit, match=r"both guide/go\.md"):
+        docs.build.body(c)
+    c.run.assert_not_called()
+
+
+def test_build_names_a_declared_folder_that_does_not_exist(c, tmp_cwd, monkeypatch):
+    _site_of_two_folders(tmp_cwd)
+    shutil.rmtree(tmp_cwd / "website")
+    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/zensical")
+    with pytest.raises(Exit, match="website"):
+        docs.build.body(c)
+
+
 def test_serve_runs_zensical_serve(c, monkeypatch):
     # Patched rather than relying on the machine: zensical is the consumer's own docs-group
     # dependency, present on a workstation that has run `uv sync --group docs` and absent in CI.

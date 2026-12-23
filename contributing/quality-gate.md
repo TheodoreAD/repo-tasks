@@ -320,9 +320,9 @@ with upstream today, but a single data point is not a version-tracking record. T
 is dead — `pytest-check-links` last released 2024-04, `linkcheckmd` 2021-02. The need is narrow
 enough that ~40 lines covers it.]
 
-**`docs.build` (`zensical build --strict`)**, file-gated on `mkdocs.yml` — **in `precommit`, not in
-`check`.** It is what a repo with a published site gets beyond `link_check`: everything the renderer
-itself objects to, an unresolved nav entry included.
+**`docs.build` (`zensical build --strict`)**, file-gated on `zensical.toml` or `mkdocs.yml` — **in
+`precommit`, not in `check`.** It is what a repo with a published site gets beyond `link_check`:
+everything the renderer itself objects to, an unresolved nav entry included.
 
 [DECISION: taken 2026-09-04, after a dangling anchor shipped a red Pages deploy twice in one
 consumer. A heading rename changed an anchor while another page kept linking to the old one; `CI`
@@ -369,11 +369,11 @@ unchecked in every consumer, most of which have no docs site at all.]
 both — and only `check` reaches CI, which is what turns a Pages failure into a failure of the run
 people already watch.]
 
-[DECISION: the no-op is keyed on `mkdocs.yml`, not on whether zensical is installed. Keying on the
-tool would make "this consumer's docs group is not synced" indistinguishable from "this repo has no
-docs site", which is the silent pass the whole step exists to remove. Most consumers have no docs
-site at all and none of them declares zensical on repo-tasks' behalf, so the config file is what
-makes the step safe to run unconditionally.]
+[DECISION: the no-op is keyed on the site's config file, not on whether zensical is installed.
+Keying on the tool would make "this consumer's docs group is not synced" indistinguishable from
+"this repo has no docs site", which is the silent pass the whole step exists to remove. Most
+consumers have no docs site at all and none of them declares zensical on repo-tasks' behalf, so the
+config file is what makes the step safe to run unconditionally.]
 
 [PITFALL: this one step does **not** use `configs.require_tool`, and that is deliberate rather than
 an oversight to tidy up. That helper's message names the `repo-tasks-quality` manifest and
@@ -399,6 +399,13 @@ clear.]
 This is also the one step that makes "no changes written" not literally true: a repo with an
 `mkdocs.yml` gets `site/` rebuilt. `site/` is gitignored in every consumer and `build` cleans on
 entry rather than on exit, so nothing tracked moves and nothing accumulates between runs.
+
+[DECISION: **pages from several folders are copied together at build time**, 2026-12-23, for a repo
+whose documentation is its skills' `references/`. Zensical reads one `docs_dir`. Symlinks were
+rejected, because a Windows checkout without Developer Mode turns them into text files, and so was a
+committed copy, which is the second copy this exists to avoid. The links are rewritten rather than
+written for the site, so `link_check` still checks them where they stand and github.com serves
+them.]
 
 **`test.untested_modules`** — every module under `src/<pkg>/` has a `tests/unit/test_<module>.py`.
 Deterministic, offline, no-ops cleanly where either directory is absent.

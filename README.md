@@ -174,6 +174,19 @@ tracks. Re-run `inv agents.install-skills` after editing a skill: the installed 
 the source. `inv docs.build`/`docs.serve` assume `zensical` is installed — add it as a project
 `docs` dependency group, it isn't a dependency of this package.
 
+**A site can be made of folders that live elsewhere in the repo**, such as a skill's references, so
+that the documentation has one copy. Name each folder with its place on the site in
+`repo-tasks.toml`, and give the site's config `docs_dir = "build/docs"`:
+
+```toml
+[docs.pages]
+"website" = "."
+"skills/my-tool/references" = "guide"
+```
+
+`docs.build` puts them together there and rewrites the links between them, so a page links to
+another by its path in the repo and works on github.com too. Ignore `build/` and `site/` in git.
+
 ### What a task needs beyond a checkout
 
 Everything in `inv quality.precommit` runs offline, with no daemon and no authenticated CLI — that

@@ -367,6 +367,19 @@ def test_current_branch_reads_the_checkouts_own_head():
     c.run.assert_called_once_with("git rev-parse --abbrev-ref HEAD", hide=True)
 
 
+def test_docs_pages_reads_each_folder_with_its_place(tmp_path):
+    (tmp_path / "repo-tasks.toml").write_text(
+        '[docs.pages]\n"website" = "."\n"skills/a/references" = "guide"\n', encoding="utf-8"
+    )
+    assert projects.docs_pages(tmp_path) == {"website": ".", "skills/a/references": "guide"}
+
+
+def test_docs_pages_is_empty_without_the_table(tmp_path):
+    assert projects.docs_pages(tmp_path) == {}
+    (tmp_path / "repo-tasks.toml").write_text('[docs]\ngenerators = ["x"]\n', encoding="utf-8")
+    assert projects.docs_pages(tmp_path) == {}
+
+
 def test_docs_generators_reads_the_declared_commands(tmp_path):
     (tmp_path / "repo-tasks.toml").write_text(
         '[docs]\ngenerators = ["inv devcontainer.render-docs", "inv screenshot.render-docs"]\n',

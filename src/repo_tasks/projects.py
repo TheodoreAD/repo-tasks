@@ -167,6 +167,17 @@ def docs_generators(root: Path = _CWD) -> list[str]:
     return [str(command) for command in cast(list[object], docs.get("generators", []))]
 
 
+def docs_pages(root: Path = _CWD) -> dict[str, str]:
+    """The folders this repo's site is put together from — `repo-tasks.toml`'s `[docs.pages]`, each
+    folder with the place it gets on the site (`"."` for the top), empty when the table is absent.
+
+    For a repo whose documentation lives where it is used, as a skill's `references/`, so that the
+    site shows those files and there is no second copy to keep in step."""
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    docs = cast(dict[str, object], data.get("docs", {}))
+    return {source: str(place) for source, place in cast(dict[str, object], docs.get("pages", {})).items()}
+
+
 def pyright_extra_include(root: Path = _CWD) -> list[str]:
     """Top-level trees this repo asks basedpyright to check beyond the shipped `include` —
     `repo-tasks.toml`'s `[pyright] extra-include`, empty when the file or the key is absent.

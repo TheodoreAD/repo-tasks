@@ -1,29 +1,34 @@
-"""Docs-site build tasks, wrapping zensical (mkdocs.yml-compatible, see zensical.org). Assumes
+"""Docs-site build tasks, wrapping zensical (`zensical.toml` or `mkdocs.yml`, see zensical.org). Assumes
 the consumer's `docs` uv dependency group is installed (`uv sync --group docs`) — `zensical`
 itself isn't a dependency of this package.
 
 `link_check` needs no zensical and no dependency at all. `build` is in the gate too, but on the
-weaker terms its own docstring sets out: it no-ops without an mkdocs.yml, so a consumer with no
+weaker terms its own docstring sets out: it no-ops without either config file, so a consumer with no
 docs site pays nothing and needs no group."""
 
+import os
 import re
 import shutil
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from difflib import get_close_matches
 from pathlib import Path
 from typing import ClassVar, cast
 
 from invoke import Collection, Context, Exit, Task, task
 
-from .projects import docs_generators, tracked_files
+from .projects import docs_generators, docs_pages, tracked_files
 from .requirements import effective
 
 _SITE_DIR = Path("site")
 
-# What "this repo has a docs site" means. zensical reads mkdocs.yml, so its presence is the same
+# What "this repo has a docs site" means. zensical reads either, so the presence of one is the same
 # question the build itself would ask, one step earlier and without needing zensical installed.
-_MKDOCS_CONFIG = Path("mkdocs.yml")
+_SITE_CONFIGS = (Path("zensical.toml"), Path("mkdocs.yml"))
+
+# Where the pages of a `[docs.pages]` table are put together: that repo's `docs_dir`. Emptied on
+# every build, so it is a folder of its own under `build/`, which no repo keeps by hand.
+_PAGES_DIR = Path("build/docs")
 
 # `[text](target)`, with markdown's optional `"title"` after the target. Deliberately narrow: no
 # reference-style definitions, no HTML anchors, no bare autolinks — every one of those is a way to
@@ -389,6 +394,62 @@ def generate_check(c: Context):
         raise Exit(f"[docs.generate-check] out of date: {'; '.join(stale)} — run `inv docs.generate`", code=1)
 
 
+def _relink(text: str, source: Path, page: Path, places: Mapping[Path, Path]) -> str:
+    """`text` of `source` with its relative links as they are from `page`, where the site has it.
+
+    Only a link into one of the site's own folders changes. Any other is left as it stands, for the
+    strict build to report: a page of the site cannot link to a file the site does not have. Code is
+    skipped exactly as `_relative_links` skips it."""
+    lines: list[str] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+        if in_fence:
+            lines.append(line)
+            continue
+        prose = _CODE_SPAN_RE.sub(lambda span: " " * len(span.group(0)), line)
+        # From the last link to the first, so that a changed one does not move those still to do.
+        for match in reversed(list(_LINK_RE.finditer(prose))):
+            path, hash_mark, fragment = match.group(1).partition("#")
+            if not path or path.startswith((*_EXTERNAL, "/")):
+                continue
+            target = Path(os.path.normpath(source.parent / path))
+            into = [folder for folder in places if target.is_relative_to(folder)]
+            if not into:
+                continue
+            folder = max(into, key=lambda one: len(one.parts))
+            there = places[folder] / target.relative_to(folder)
+            new = Path(os.path.relpath(there, page.parent)).as_posix() + hash_mark + fragment
+            line = line[: match.start(1)] + new + line[match.end(1) :]  # noqa: PLW2901 - rewritten in place
+        lines.append(line)
+    return "".join(lines)
+
+
+def _put_together(pages: Mapping[str, str]) -> None:
+    """Copy the folders of `[docs.pages]` into `build/docs`, each in its place on the site."""
+    if _PAGES_DIR.exists():
+        shutil.rmtree(_PAGES_DIR)
+    places = {Path(source): Path(place) for source, place in pages.items()}
+    if missing := [str(source) for source in places if not source.is_dir()]:
+        raise Exit(f"[docs.build] no such folder in repo-tasks.toml's [docs.pages]: {', '.join(missing)}", code=1)
+    taken: dict[Path, Path] = {}
+    for folder, place in places.items():
+        for source in sorted(path for path in folder.rglob("*") if path.is_file()):
+            page = place / source.relative_to(folder)
+            if page in taken:
+                raise Exit(f"[docs.build] {taken[page]} and {source} are both {page.as_posix()} on the site", code=1)
+            taken[page] = source
+            target = _PAGES_DIR / page
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.suffix == ".md":
+                text = _relink(source.read_text(encoding="utf-8"), source, page, places)
+                _ = target.write_text(text, encoding="utf-8", newline="\n")
+            else:
+                _ = shutil.copyfile(source, target)
+    print(f"[docs.build] {len(taken)} files from {len(places)} folders in {_PAGES_DIR.as_posix()}")
+
+
 @task
 def clean(c: Context):
     """Remove the built docs site (site/)."""
@@ -409,7 +470,7 @@ def _require_zensical() -> None:
     if shutil.which("zensical") is not None:
         return
     print(
-        "[docs.build] zensical not found on PATH — this repo has an mkdocs.yml, so the docs site "
+        "[docs.build] zensical not found on PATH — this repo has a site config, so the docs site "
         "is meant to build, but zensical is not installed in this project's environment. It comes "
         "from the consumer's own `docs` dependency group, not from repo-tasks."
     )
@@ -432,16 +493,24 @@ def build(c: Context):
     every tracked `.md` rather than only `docs_dir`, needing no zensical and writing nothing. That
     is a weaker justification than the one this docstring used to give, and it is the true one.
 
-    No-ops cleanly on a repo with no `mkdocs.yml`, which is what makes it safe to run
+    **A repo may keep its pages in several folders**: `repo-tasks.toml`'s `[docs.pages]` names each with
+    its place on the site, and they are put together in `build/docs` first, which is then the config's
+    `docs_dir`. Links between those folders are rewritten, so one file works on github.com and on the
+    site.
+
+    No-ops cleanly on a repo with neither `zensical.toml` nor `mkdocs.yml`, which is what makes it safe to run
     unconditionally in every consumer's gate — most of them have no docs site, and none of them
     declares zensical on repo-tasks' behalf. [PITFALL: the no-op is keyed on the config file rather
     than on whether zensical is installed. Keying on the tool would make "the docs group is not
     synced" indistinguishable from "this repo has no docs", which is the silent-pass shape this
     whole step exists to remove.]"""
-    if not _MKDOCS_CONFIG.exists():
-        print(f"[docs.build] no {_MKDOCS_CONFIG} — this repo has no docs site, nothing to build")
+    if not any(config.exists() for config in _SITE_CONFIGS):
+        names = " or ".join(str(config) for config in _SITE_CONFIGS)
+        print(f"[docs.build] no {names} — this repo has no docs site, nothing to build")
         return
     _require_zensical()
+    if pages := docs_pages():
+        _put_together(pages)
     c.run("zensical build --strict", echo=True)
 
 
@@ -451,8 +520,13 @@ def serve(c: Context):
 
     Preflighted exactly like `build`, and for the same reason: without it a consumer whose `docs`
     group is not synced gets the shell's bare exit 127 from a task that named zensical in its own
-    docstring. No `mkdocs.yml` check, though — unlike `build`, this is never run unconditionally by
+    docstring. No config check, though — unlike `build`, this is never run unconditionally by
     a gate, so someone typing it in a repo with no docs site wants zensical's own error about the
-    missing config rather than a no-op."""
+    missing config rather than a no-op.
+
+    With a `[docs.pages]` table it serves the copy in `build/docs`, made once at the start, so an edit
+    to a page shows after the next start and not at once."""
     _require_zensical()
+    if pages := docs_pages():
+        _put_together(pages)
     c.run("zensical serve", echo=True)
