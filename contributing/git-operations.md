@@ -329,6 +329,13 @@ feature pull request into `main` was `BLOCKED` by the failing `guard` check whil
 The JSON and the `gh api` calls below are what it sends, kept as the reference for a repository that
 cannot run it.
 
+**When small things go to `develop` without a pull request**, a plan, a note, a one-line fix, add
+`--develop-direct`. `develop` then refuses only a force push and its own deletion, and work still
+comes by pull request because that is agreed, not because GitHub insists. The default requires one,
+since a team wants that and a sole owner has to say otherwise. It cannot be combined with
+`--develop-checks`: a required check refuses a direct push, which has no run yet. `protect.status`
+takes the option too and says when a branch is stricter or looser than wanted.
+
 **Repository settings:** allow merge commits and squash merges, disallow rebase, and turn on
 _Automatically delete head branches_.
 

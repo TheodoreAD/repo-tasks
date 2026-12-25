@@ -100,16 +100,33 @@ def ruleset(name: str, branch: str, methods: list[str], checks: list[str] | None
     }
 
 
+def _open_to_pushes(item: Ruleset) -> Ruleset:
+    """The ruleset without its pull request rule: what is left refuses a force push and a deletion. It keeps
+    its name, so that `apply` turns one into the other in place, and the name stays true: with rebasing off
+    in the settings, a pull request there is still squashed or merged."""
+    return {**item, "rules": [rule for rule in item["rules"] if rule["type"] != "pull_request"]}
+
+
 def desired(
-    model: str, trunk: str, develop: str, main_checks: list[str] | None = None, develop_checks: list[str] | None = None
+    model: str,
+    trunk: str,
+    develop: str,
+    main_checks: list[str] | None = None,
+    develop_checks: list[str] | None = None,
+    develop_direct: bool = False,
 ) -> list[Ruleset]:
-    """The rulesets a repository of this branching model should have. Raises on a model it does not know."""
+    """The rulesets a repository of this branching model should have. Raises on a model it does not know, and
+    on `develop_direct` where it could not hold: a trunk repository has no `develop`, and a required check
+    refuses a direct push, which has no run yet."""
+    if develop_direct and (model != "gitflow" or develop_checks):
+        raise Refusal("--develop-direct is for the gitflow model, and without --develop-checks")
     if model == "trunk":
         return [ruleset(f"{trunk}-takes-squash-only", trunk, TRUNK_MAIN, main_checks)]
     if model == "gitflow":
+        on_develop = ruleset(f"{develop}-takes-squash-and-merge", develop, GITFLOW_DEVELOP, develop_checks)
         return [
             ruleset(f"{trunk}-takes-merge-commits-only", trunk, GITFLOW_MAIN, main_checks),
-            ruleset(f"{develop}-takes-squash-and-merge", develop, GITFLOW_DEVELOP, develop_checks),
+            _open_to_pushes(on_develop) if develop_direct else on_develop,
         ]
     raise Refusal(f"unknown model {model!r}: gitflow or trunk")
 
@@ -120,6 +137,11 @@ def allowed_methods(item: Ruleset) -> list[str]:
         if rule["type"] == "pull_request":
             return cast(list[str], rule.get("parameters", {}).get("allowed_merge_methods", []))
     return []
+
+
+def takes_pushes(item: Ruleset) -> bool:
+    """Whether the ruleset lets a commit in without a pull request."""
+    return all(rule["type"] != "pull_request" for rule in item["rules"])
 
 
 def check_contexts(item: Ruleset) -> list[str]:
@@ -159,6 +181,7 @@ def _send(c: Context, method: str, endpoint: str, payload: Ruleset | dict[str, o
 
 
 _MODEL_HELP = "gitflow (main takes merge commits only, develop both) or trunk (main takes squash only)"
+_DIRECT_HELP = "Let commits be pushed to `develop` without a pull request; force pushes and deletion stay refused"
 
 
 @requires(GH, NETWORK)
@@ -167,16 +190,26 @@ _MODEL_HELP = "gitflow (main takes merge commits only, develop both) or trunk (m
         "model": _MODEL_HELP,
         "main_checks": "Status checks the trunk requires, comma separated (none by default)",
         "develop_checks": "Status checks `develop` requires, comma separated (none by default)",
+        "develop_direct": _DIRECT_HELP,
         "dry_run": "Print what would be sent and change nothing",
     }
 )
-def apply(c: Context, model: str = "gitflow", main_checks: str = "", develop_checks: str = "", dry_run: bool = False):
+def apply(
+    c: Context,
+    model: str = "gitflow",
+    main_checks: str = "",
+    develop_checks: str = "",
+    develop_direct: bool = False,
+    dry_run: bool = False,
+):
     """Set the repository's merge methods and create or update its rulesets, for the current repository.
 
     Idempotent: a ruleset of the same name is updated in place, so running it twice leaves one. It never
     deletes one it does not know, so a protection added by hand survives. It does not touch the default
     branch, which is a decision about where pull requests land, not about how they merge."""
-    wanted = desired(model, trunk_branch(), develop_branch(), _split(main_checks), _split(develop_checks))
+    wanted = desired(
+        model, trunk_branch(), develop_branch(), _split(main_checks), _split(develop_checks), develop_direct
+    )
     if dry_run:
         print(json.dumps({"settings": _SETTINGS, "rulesets": wanted}, indent=2))
         return
@@ -191,11 +224,22 @@ def apply(c: Context, model: str = "gitflow", main_checks: str = "", develop_che
 
 
 @requires(GH, NETWORK)
-@task(help={"model": _MODEL_HELP, "main_checks": "As for apply", "develop_checks": "As for apply"})
-def status(c: Context, model: str = "gitflow", main_checks: str = "", develop_checks: str = ""):
+@task(
+    help={
+        "model": _MODEL_HELP,
+        "main_checks": "As for apply",
+        "develop_checks": "As for apply",
+        "develop_direct": "As for apply",
+    }
+)
+def status(
+    c: Context, model: str = "gitflow", main_checks: str = "", develop_checks: str = "", develop_direct: bool = False
+):
     """Say what differs between the repository's rulesets and what `apply` would set. Changes nothing,
     and exits non-zero when anything differs, so it can gate a release."""
-    wanted = desired(model, trunk_branch(), develop_branch(), _split(main_checks), _split(develop_checks))
+    wanted = desired(
+        model, trunk_branch(), develop_branch(), _split(main_checks), _split(develop_checks), develop_direct
+    )
     have = _existing(c)
     problems: list[str] = []
     for item in wanted:
@@ -210,7 +254,13 @@ def status(c: Context, model: str = "gitflow", main_checks: str = "", develop_ch
             problems.append(f"{name} is {live['enforcement']}, not active")
         if live["bypass_actors"]:
             problems.append(f"{name} lets someone bypass it")
-        if sorted(allowed_methods(live)) != sorted(allowed_methods(item)):
+        if takes_pushes(live) != takes_pushes(item):
+            problems.append(
+                f"{name} takes direct pushes, and should require a pull request"
+                if takes_pushes(live)
+                else f"{name} requires a pull request, and should take direct pushes"
+            )
+        elif sorted(allowed_methods(live)) != sorted(allowed_methods(item)):
             problems.append(f"{name} allows {allowed_methods(live)}, not {allowed_methods(item)}")
         if sorted(check_contexts(live)) != sorted(check_contexts(item)):
             problems.append(f"{name} requires {check_contexts(live)}, not {check_contexts(item)}")
