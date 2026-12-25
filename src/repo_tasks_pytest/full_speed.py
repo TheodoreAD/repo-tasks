@@ -19,7 +19,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from . import heavy
+from .repo_toml import read_test_table
 
 ENV = "REPO_TASKS_FULL_SPEED"
 _TRUE = frozenset({"1", "true", "yes", "on"})
@@ -35,7 +35,7 @@ def setting(env: Mapping[str, str], root: Path) -> tuple[bool, str]:
     chosen = env.get(ENV, "").strip().lower()
     if chosen in _TRUE or chosen in _FALSE:
         return chosen in _TRUE, f"{ENV}={chosen}"
-    if heavy.table(root).get("full-speed") is False:
+    if read_test_table(root).get("full-speed") is False:
         return False, "repo-tasks.toml [test] full-speed = false"
     return True, "the default"
 

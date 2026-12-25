@@ -1,6 +1,7 @@
 """Full speed on Windows (`repo_tasks_pytest.full_speed`). The call is stood in for, so these run on
 every OS; the last two ask the real Windows what it holds for this process."""
 
+import subprocess
 import sys
 from types import SimpleNamespace
 from typing import cast
@@ -35,6 +36,21 @@ def test_a_windows_run_asks_unless_told_otherwise(calls, tmp_path):
     _ask(calls, tmp_path)
 
     assert calls == ["asked"]
+
+
+def test_the_tasks_load_and_ask_where_pytest_is_not_installed(tmp_path):
+    """A global tool install of repo-tasks has no pytest, and `doctor` and `ledger` import this."""
+    script = (
+        "import sys; sys.modules['pytest'] = None\n"
+        "from pathlib import Path\n"
+        "import repo_tasks\n"
+        "from repo_tasks_pytest import full_speed\n"
+        "full_speed.setting({}, Path())\n"
+    )
+
+    result = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_another_system_is_left_alone(calls, tmp_path):
