@@ -800,6 +800,130 @@ def test_a_careless_merge_of_main_is_caught_by_verify_and_repaired_by_set_next(l
 
 
 # ---------------------------------------------------------------------------
+# From a second worktree, while the first checkout has develop, or main
+# ---------------------------------------------------------------------------
+
+
+def _in_a_worktree(repo: Lab, monkeypatch: pytest.MonkeyPatch, held: str) -> Path:
+    """The first checkout on `held`, up to date, and the test standing in a second worktree of it."""
+    repo.on(held)
+    tree = repo.dev.parent / "second tree"
+    _git(repo.dev, "worktree", "add", "-q", "-b", "topic", str(tree), "develop")
+    monkeypatch.chdir(tree)
+    return tree
+
+
+@pytest.mark.parametrize("held", ["develop", "main"])
+def test_a_release_starts_and_finishes_in_a_worktree_and_leaves_the_first_checkout_alone(lab, monkeypatch, held):
+    repo = lab()
+    tree = _in_a_worktree(repo, monkeypatch, held)
+    before = _git(repo.dev, "rev-parse", "HEAD").stdout
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert current_branch(repo.c) == "release/0.1.0"
+    assert repo.finish_release("release/0.1.0", "merge", "merge") == "v0.1.0"
+    assert repo.version("v0.1.0") == "0.1.0"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+    tagged = _git(repo.dev, "rev-parse", "v0.1.0").stdout
+    assert tagged == _git(repo.dev, "rev-parse", "origin/main").stdout  # where the trunk is, not where the tree was
+    assert _git(repo.dev, "branch", "--show-current").stdout.strip() == held
+    assert _git(repo.dev, "rev-parse", "HEAD").stdout == before
+    assert repo.clean()
+    assert not _git(tree, "status", "--porcelain").stdout
+
+
+def test_a_hotfix_ships_from_a_worktree_while_the_first_checkout_has_main(lab, monkeypatch):
+    repo = lab()
+    repo.release()
+    tree = _in_a_worktree(repo, monkeypatch, "main")
+    gitflow.hotfix_start.body(repo.c, bump="patch")
+    _write(tree / "src" / "app.py", "VALUE = 99\n")
+    _git(tree, "commit", "-qam", "the hotfix")
+    gitflow.hotfix_finish.body(repo.c)
+    assert repo.hub_merge("hotfix/0.1.1", "main", "merge")
+    gitflow.hotfix_finalize.body(repo.c)
+    assert repo.hub_merge("sync/v0.1.1", "develop", "merge")
+    assert repo.read("v0.1.1", "src/app.py") == "VALUE = 99\n"
+    assert repo.version("origin/develop") == "0.2.0.dev0"
+
+
+@pytest.mark.parametrize("detached", [False, True])
+def test_a_refused_start_puts_a_worktree_back_and_names_where_to_pull(lab, monkeypatch, detached):
+    repo = lab()
+    tree = _in_a_worktree(repo, monkeypatch, "develop")
+    if detached:
+        _git(tree, "checkout", "-q", "--detach")
+    before = (current_branch(repo.c), _git(tree, "rev-parse", "HEAD").stdout)
+    repo.hub_commit("develop", "src/other.py", "x = 1\n")
+    refusal = _refused(gitflow.release_start, repo.c, bump="minor")
+    assert (current_branch(repo.c), _git(tree, "rev-parse", "HEAD").stdout) == before
+    pull = re.search(r"run `(git -C [^`]+)`", refusal)
+    assert pull is not None
+    subprocess.run(shlex.split(pull[1]), cwd=tree, check=True, capture_output=True)
+    gitflow.release_start.body(repo.c, bump="minor")
+    assert repo.read("release/0.1.0", "src/other.py") == "x = 1\n"
+
+
+# ---------------------------------------------------------------------------
+# A repository that goes on by patches: `[branches] next = "patch"`
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def patch_line(lab) -> Lab:
+    """develop on 0.0.2.dev0, nothing released yet, and the setting that keeps it on 0.0.x."""
+    repo = lab()
+    repo.commit("develop", "repo-tasks.toml", '[branches]\nnext = "patch"\n')
+    _write(repo.dev / "pyproject.toml", repo._pyproject("0.0.2.dev0"))
+    _git(repo.dev, "commit", "-qam", "develop on 0.0.2.dev0")
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    return repo
+
+
+def test_patch_releases_follow_each_other_and_a_minor_still_ships_when_asked(patch_line):
+    repo = patch_line
+    for tag, then in (("v0.0.2", "0.0.3.dev0"), ("v0.0.3", "0.0.4.dev0")):
+        repo.commit("develop", "src/app.py", f"VALUE = '{tag}'\n")
+        assert repo.release(bump="patch") == tag
+        assert repo.version("origin/develop") == then
+        repo.verify("develop")
+        repo.verify("main")
+    assert repo.release(bump="minor") == "v0.1.0"
+    assert repo.version("origin/develop") == "0.1.1.dev0"
+
+
+def test_a_hotfix_takes_the_next_patch_and_moves_develop_past_it(patch_line):
+    repo = patch_line
+    repo.release(bump="patch")
+    tag = _hotfix(repo)
+    assert tag == "v0.0.3"
+    assert repo.hub_merge(f"sync/{tag}", "develop", "merge")
+    assert repo.version("origin/develop") == "0.0.4.dev0"
+    assert repo.release(bump="patch") == "v0.0.4"
+
+
+@pytest.mark.parametrize("first", ["release", "hotfix"])
+def test_a_release_and_a_hotfix_cannot_be_open_with_one_number(patch_line, first):
+    """Both would be v0.0.3. The second to finish would find the tag published and take it for its own."""
+    repo = patch_line
+    repo.release(bump="patch")
+    starts = {"release": (gitflow.release_start, "develop"), "hotfix": (gitflow.hotfix_start, "main")}
+    task, base = starts.pop(first)
+    repo.on(base)
+    task.body(repo.c, bump="patch")
+    ((task, base),) = starts.values()
+    repo.on(base)
+    assert f"{first}/0.0.3 is open" in _refused(task, repo.c, bump="patch")
+
+
+def test_a_part_it_does_not_know_stops_a_finalize_before_the_tag(lab):
+    repo = lab()
+    repo.commit("develop", "repo-tasks.toml", '[branches]\nnext = "pach"\n')
+    _finished_release(repo)
+    assert "next must be" in _refused(gitflow.release_finalize, repo.c)
+    assert repo.tags() == []
+
+
+# ---------------------------------------------------------------------------
 # The guards at release start, against a real tag history
 # ---------------------------------------------------------------------------
 

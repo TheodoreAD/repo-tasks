@@ -63,6 +63,20 @@ def current_branch(c: Context) -> str:
     return c.run("git rev-parse --abbrev-ref HEAD", hide=True).stdout.strip()
 
 
+def held_elsewhere(c: Context, branch: str) -> str | None:
+    """The path of another worktree that has `branch` checked out, or None. Git lets one worktree at a
+    time have a branch, so `git checkout` of one that is held elsewhere fails."""
+    if current_branch(c) == branch:
+        return None
+    path = ""
+    for line in c.run("git worktree list --porcelain", hide=True).stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
 @dataclass(frozen=True)
 class PythonProject:
     name: str
@@ -145,6 +159,19 @@ def develop_branch(root: Path = _CWD) -> str:
     `[branches] develop`, else `develop`. Only `gitflow` uses it; `trunkflow` has no such branch by
     definition."""
     return _branch_setting("develop", _DEFAULT_DEVELOP, root)
+
+
+def next_part(root: Path = _CWD) -> str:
+    """The part `develop` moves on by after a release — `repo-tasks.toml`'s `[branches] next`,
+    `minor` unless it says `patch`.
+
+    A setting and not derived from the version: a repo at 0.0.x may well mean to go to 0.1.0 next.
+    Unlike the branch names, a value it does not know is refused: falling back would write a minor
+    onto `develop` for a typo in the one setting that exists to prevent that."""
+    value = _branch_setting("next", "minor", root)
+    if value not in ("minor", "patch"):
+        raise Refusal(f'{_REPO_TASKS_TOML}: [branches] next must be "minor" or "patch", not {value!r}')
+    return value
 
 
 def docs_generators(root: Path = _CWD) -> list[str]:

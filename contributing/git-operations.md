@@ -59,6 +59,11 @@ placeholder. Nothing about versions happens: a feature never touches the version
 | **5. finalize**   | `gitflow.release-finalize`           | see below                                                                                                                                                                                                                    | tag `v<ver>` on `main`; `sync/v<ver>` pushed with a PR into `develop`; the release branch deleted          |
 | **6. sync**       | on GitHub                            | **merge commit**                                                                                                                                                                                                             | `develop` contains `main`, and holds the next development version (`<ver>` with its minor raised, `.dev0`) |
 
+**When another worktree has `develop` checked out**, step 1 runs `git checkout --detach develop` in
+place of the checkout, and when one has `main`, step 5 skips the checkout and the fast-forward. The
+rest is the same. See
+[a release from a second worktree](release-flow.md#a-release-from-a-second-worktree).
+
 **What step 1 decides, and refuses.** On a development `develop`, the release is the `--bump` part
 of the _latest release_, never lower than the development base:
 
@@ -70,6 +75,7 @@ of the _latest release_, never lower than the development base:
 | `1.3.0.dev0`      | `v1.3.0`       | any             | **refused**: develop is not above the release; its sync was never merged      |
 | `0.1.0.dev0`      | none           | `minor`/`patch` | `release/0.1.0`: the first release is the development base itself             |
 | `0.1.0.dev0`      | none           | `major`         | `release/1.0.0`                                                               |
+| `0.0.3.dev0`      | `v0.0.2`       | `patch`         | `release/0.0.3`, where `[branches] next = "patch"` put develop                |
 
 It also refuses a release whose part is **below the `Impact:` recorded since the last tag** (a
 commit trailer pr-scribe writes: `none`, `patch`, `minor`, `major`; under `0.x` a recorded major
@@ -84,7 +90,7 @@ git fetch origin main
 git merge-base --is-ancestor HEAD origin/main  # a merge commit leaves the branch inside main; else REFUSED
 git checkout main
 git merge --ff-only origin/main
-git tag v<ver> ; git push origin v<ver>
+git tag v<ver> origin/main ; git push origin v<ver>
 git fetch origin develop
 git checkout -b sync/v<ver> origin/develop     # cut from the TARGET, not from main
 git merge --no-ff -m "Merge v<ver> into develop" v<ver>
@@ -105,6 +111,7 @@ The sync branch is **cut from `develop`**, so the PR says "`develop` plus what s
 | `1.3.0.dev0`     | `1.3.0`          | `1.4.0.dev0`        | the release shipped; move on              |
 | `2.0.0.dev0`     | `1.3.0`          | `2.0.0.dev0`        | a base raised on purpose is never lowered |
 | `1.4.0.dev0`     | `1.3.1` (hotfix) | `1.4.0.dev0`        | a patch does not take the line backwards  |
+| `0.0.3.dev0`     | `0.0.3` (hotfix) | `0.0.4.dev0`        | `next = "patch"`: the hotfix took 0.0.3   |
 
 ### A hotfix
 
@@ -118,7 +125,8 @@ inv gitflow.hotfix-finalize                 # tag v1.3.1 on main, then sync
 Straight to the final version; `--rc` opts into a candidate cycle. Finalize asks **origin** which
 `release/*` is in flight and syncs into it, or into `develop` when there is none. Either way:
 
-- **into `develop`:** its version stays `1.4.0.dev0`. A hotfix never moves the development line.
+- **into `develop`:** its version stays `1.4.0.dev0`. A hotfix does not move the development line,
+  except where that goes on by patches and the hotfix has taken its number.
 - **into an open `release/1.4.0`:** it keeps `1.4.0rcN`. The merge may bring `1.3.1` along; the
   later version is restored, so the candidate is never renamed to a patch.
 
@@ -282,6 +290,7 @@ instead of by a release that collides with a tag.
 | _not above the latest release_        | the last sync was never merged                     | merge it, or `inv semver.set-next`                 |
 | _below what has been merged since v…_ | a commit recorded `Impact: minor` or `major`       | start with the larger `--bump`, or fix the trailer |
 | _v… already exists_                   | develop is behind a release `main` already shipped | merge the missing sync                             |
+| _is open and will ship as v…_         | a release and a hotfix would share one number      | put the fix on the release, or ship the hotfix     |
 
 ### A branch was abandoned, or a finalize ran too early
 

@@ -151,14 +151,17 @@ def later(first: str, second: str) -> str:
     return second if Version.parse(second).key() > Version.parse(first).key() else first
 
 
-def next_development(released: str) -> str:
-    """The development line's version after `released` shipped: `1.2.3` -> `1.3.0.dev0`. A floor and
-    not a promise: it says the next release is at least the next minor, and which part the release
-    really is still gets decided when it starts. Never equal to a released number, which is the point:
-    a branch holding unreleased work must not carry the version of a release."""
+def next_development(released: str, part: str = "minor") -> str:
+    """The development line's version after `released` shipped: `1.2.3` -> `1.3.0.dev0`, or
+    `1.2.4.dev0` where `part` is `patch` (a repo's `[branches] next`, `projects.next_part`). A floor
+    and not a promise: it says the next release is at least that, and which part the release really is
+    still gets decided when it starts. Never equal to a released number, which is the point: a branch
+    holding unreleased work must not carry the version of a release."""
     v = Version.parse(released)
     if not v.is_final:
         raise ValueError(f"{released!r} is not a final version — the development line follows a release")
+    if part == "patch":
+        return Version(v.major, v.minor, v.patch + 1, dev=0).pep440()
     return Version(v.major, v.minor + 1, 0, dev=0).pep440()
 
 

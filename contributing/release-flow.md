@@ -123,6 +123,24 @@ has nothing to protect against and gains nothing from the ceremony. Both are rea
 
 GitHub only. No GitLab/Merge Requests support, deliberately.
 
+### A release from a second worktree
+
+Git lets one worktree at a time have a branch, and a repository worked on in several usually keeps
+`develop` in the first. So PR mode never needs the checkout of a branch another worktree has:
+
+- **A start** (`release`, `hotfix`, `support-hotfix`) checks out the commit of its base, detached,
+  runs its checks there and cuts the branch. A refusal puts the worktree back where it was, and one
+  about a stale base names the checkout to pull in (`git -C "<path>" pull ...`).
+- **A finalize** leaves the trunk's own checkout alone, tags `origin/main` by name and says which
+  checkout is now behind. After a sync that stops on a conflict, the worktree is back on the release
+  branch and not on `main`.
+- **Local mode** merges into both branches directly, so it does need them, and git refuses there.
+
+[DECISION: detached, not `git checkout -b release/<version> develop` in one step. The version, and
+with it the branch's name, is read from the files of `develop`, a workspace's included, so they have
+to be in the working tree first; and cutting the branch before the checks would leave one behind
+after every refusal. (2026-12-25)]
+
 ### PR mode is two steps, because it has to be
 
 A real PR needs human review before it merges, so `*_finish` cannot complete synchronously:
@@ -137,7 +155,7 @@ A real PR needs human review before it merges, so `*_finish` cannot complete syn
 `git fetch origin main` → **refuse if the PR was squashed**
 (`git merge-base --is-ancestor HEAD
 origin/main`) → `git checkout main` →
-`git merge --ff-only origin/main` → tag the tip → push the tag → **cut `sync/<tag>` from the
+`git merge --ff-only origin/main` → tag `origin/main` → push the tag → **cut `sync/<tag>` from the
 target** (`develop`, or for a hotfix an open `release/*`) and merge the tag into it → settle the
 version file → open a **second** PR into that target.
 

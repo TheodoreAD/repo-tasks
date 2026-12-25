@@ -206,6 +206,13 @@ def test_set_next_moves_a_released_number_to_the_next_development_version(facts)
     assert facts["written"] == ["1.4.0.dev0"]
 
 
+def test_set_next_goes_on_by_the_part_the_repository_declares(facts, monkeypatch):
+    monkeypatch.setattr(semver, "next_part", lambda: "patch")
+    facts["version"] = "1.3.0"
+    semver.set_next.body(MockContext())
+    assert facts["written"] == ["1.3.1.dev0"]
+
+
 def test_set_next_never_lowers_a_development_base_raised_on_purpose(facts):
     facts["version"] = "2.0.0.dev0"
     semver.set_next.body(MockContext())
