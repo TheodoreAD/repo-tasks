@@ -1,5 +1,5 @@
-"""The plugin every pytest run of an environment with repo-tasks loads: the capacity ledger slot,
-and the slowest tests where a repo asks (`slowest.py`).
+"""The plugin every pytest run of an environment with repo-tasks loads: full speed on Windows
+(`full_speed.py`), the capacity ledger slot, and the slowest tests where a repo asks (`slowest.py`).
 
 A `pytest` started by hand takes a slot in the capacity ledger, as `inv test.unit` does.
 
@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from . import heavy, slowest
+from . import full_speed, heavy, slowest
 
 _holding: list[contextlib.AbstractContextManager[object]] = []
 
@@ -25,6 +25,13 @@ def _limit(config: pytest.Config, asked: int, workers: int) -> None:
     config.option.numprocesses = workers
     config.option.tx = ["popen"] * workers  # xdist copied the count into this already
     print(f"[ledger] pytest: {workers} of the {asked} workers asked for, the rest are in use")
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
+    # In every process, an xdist worker too, and before the conftests' imports, which are slow to
+    # load on an efficiency core.
+    full_speed.run_at_full_speed(root=early_config.rootpath)
 
 
 @pytest.hookimpl(tryfirst=True)

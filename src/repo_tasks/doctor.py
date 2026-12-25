@@ -13,7 +13,9 @@ Read-only, offline and fast, so it is safe to run anywhere and to run first. The
 settings it resolved (`layering_probes.py`), which is how a base that exists and is not read is told
 from one that is."""
 
+import os
 import shutil
+import sys
 import tomllib
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError
@@ -23,6 +25,7 @@ from pathlib import Path
 from invoke import Context, Exit, task
 
 import repo_tasks
+from repo_tasks_pytest import full_speed
 
 from .configs import drift_summary
 from .javascript import lock_problems
@@ -217,6 +220,16 @@ def _ledger_findings() -> list[Finding]:
     ]
 
 
+def _full_speed_findings(platform: str = sys.platform) -> list[Finding]:
+    """Whether test runs ask Windows for every core, and what decided it. Nothing off Windows,
+    where there is no such question."""
+    if platform != "win32":
+        return []
+    on, by = full_speed.setting(os.environ, Path())
+    state = "on" if on else "off"
+    return [Finding("ok", f"full speed for test runs (Windows power throttling lifted): {state}, by {by}")]
+
+
 @task
 def doctor(c: Context):
     """Check this checkout is set up for repo-tasks, one line per question, with a fix beside each
@@ -232,6 +245,7 @@ def doctor(c: Context):
     findings.extend(_javascript_findings())
     findings.extend(_heavy_findings())
     findings.extend(_ledger_findings())
+    findings.extend(_full_speed_findings())
     marks = {"ok": "ok  ", "warn": "warn", "fail": "FAIL"}
     for finding in findings:
         print(f"[doctor] {marks[finding.level]} {finding.what}")
