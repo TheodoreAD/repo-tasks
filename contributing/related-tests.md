@@ -424,6 +424,10 @@ same question, how much of the machine a run takes, and it is independent of the
   three runs each way in turns on a busy machine: tests that run inside the pytest process went from
   a median of 55 s to 19 s (1,733 tests) and from 58 s to 21 s (1,210 tests); 188 tests that spend
   their time in child processes showed no gain.
+- **Heat.** The efficiency cores draw less, so the switch can run a machine warmer. 2026-12-26, one
+  worker beside other sessions, four runs each way: the package temperature followed the other load
+  more than the switch, above 70 °C with it off too. With all 8 workers on every core it has not
+  been measured. The runs: `plans/2026-12-25-test-runs-on-the-fast-cores.md`, "Heat".
 
 ## Measured
 

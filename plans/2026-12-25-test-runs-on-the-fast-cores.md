@@ -79,3 +79,34 @@ state (`[1, 0, 0]` untouched, `[1, 1, 0]` lifted):
 
 Under the ledger the busy machine granted fewer than four workers. The limit of 8 and the priority
 are untouched.
+
+## Heat
+
+The user, 2026-12-26: "the cpu temp is around 70 constantly, and i don't like going over, let's keep
+it as it is with the workers". The budget stays at 8 workers, and heat is a limit of its own.
+
+Package power and temperature are read without administrator rights: Windows' `Energy Meter` counter
+for power, and the page the already running LibreHardwareMonitor serves on port 8085 for both.
+
+2026-12-26, agent-skills' 1,733 in-process tests, one process, switch off and on in turns, a sample
+every 3 s, other sessions working throughout. "Before" is the 15 s ahead of each run.
+
+| Run       | Seconds | Package before, median | Package during, median / max | Watts during |
+| :-------- | :------ | :--------------------- | :--------------------------- | :----------- |
+| **off 1** | 94      | 80 C                   | 73 / 82 C                    | 100          |
+| **on 1**  | 19      | 71 C                   | 66 / 70 C                    | 86           |
+| **off 2** | 69      | 63 C                   | 78 / 85 C                    | 111          |
+| **on 2**  | 38      | 81 C                   | 83 / 86 C                    | 130          |
+| **off 3** | 177     | 87 C                   | 77 / 88 C                    | 113          |
+| **on 3**  | 23      | not read               | not read                     | not read     |
+| **off 4** | 115     | 76 C                   | 77 / 85 C                    | 100          |
+| **on 4**  | 18      | 63 C                   | 67 / 67 C                    | 94           |
+
+- The temperature during a run followed what else the machine was doing more than the switch. It was
+  above 70 C for most of the off runs too.
+- At one worker the switch showed no higher level that stays, and its runs ended 2 to 6 times
+  sooner.
+- [UNVERIFIED: the level with all 8 workers on every core for minutes. That is the case where a
+  higher level could stay, and no run here isolated it.]
+- A way in between, not built: full speed only while the ledger has few workers out, or only for a
+  run that others wait for, such as the gate before a merge.
