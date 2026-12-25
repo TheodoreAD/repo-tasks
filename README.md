@@ -479,7 +479,7 @@ builds, pushes, and reads it back on every run of `inv test.integration`.
 `inv repo-tasks.version` prints the currently-active `repo-tasks` version (whatever `inv` process is
 running — normally the global daily-driver install from the "Installing" section above).
 `inv repo-tasks.update` moves that global install forward to the latest tagged release (falls back
-to the default branch with a printed warning if nothing's been tagged yet — true of this repo itself
+to `main` with a printed warning if nothing's been tagged yet — true of this repo itself
 pre-first-release). There's deliberately no version pinning for this day-to-day path: updates are
 manual either way, and reproducibility is handled separately, below.
 

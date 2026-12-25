@@ -59,9 +59,14 @@ command -v uv > /dev/null 2>&1 || {{
 """
 
 
+# What an install names when there is no tag to name: the trunk, which only a release moves. Never nothing,
+# since GitHub's default branch is where unreleased work goes once a repository works by gitflow.
+_NO_TAG_REF = "@main"
+
+
 def _remote_tags(c: Context) -> list[str]:
     """Every `vX.Y.Z` tag on the upstream repo, newest first — empty if it has none yet, which is
-    what `update` falls back to the default branch for."""
+    what `update` falls back to `main` for."""
     result = c.run(f'git ls-remote --tags --refs --sort=-v:refname {_REPO_URL} "v*"', hide=True, warn=True)
     if not result.ok or not result.stdout.strip():
         return []
@@ -182,8 +187,7 @@ def _report_a_shadowing_invoke_tool(tools: dict[str, str] | None, *, reporter: s
 @task
 def update(c: Context):
     """Move the global daily-driver repo-tasks uv tool install forward to the latest tagged
-    release (falls back to the default branch with a warning if no release has been tagged
-    yet).
+    release (falls back to `main` with a warning if no release has been tagged yet).
 
     Reports afterwards if `invoke` is also installed as a uv tool of its own, which is the machine
     state that breaks every repo in this family at once — see `_report_a_shadowing_invoke_tool` for
@@ -192,8 +196,8 @@ def update(c: Context):
     if tag:
         target = f"repo-tasks @ git+{_REPO_URL}@{tag}"
     else:
-        target = f"repo-tasks @ git+{_REPO_URL}"
-        print("[repo-tasks.update] no tagged release found yet — installing from the default branch")
+        target = f"repo-tasks @ git+{_REPO_URL}{_NO_TAG_REF}"
+        print("[repo-tasks.update] no tagged release found yet — installing from main")
     c.run(f'{_INSTALL_CMD} "{target}"', echo=True)
     _report_a_shadowing_invoke_tool(_installed_tools(c), reporter="repo-tasks.update", just_installed=True)
 
@@ -273,7 +277,7 @@ def status(c: Context, latest: bool = False):
     expected = _stamped_version()
     if expected is None:
         print(
-            f"[repo-tasks.status] {_STAMP_PATH} is pinned to an unpinned (default-branch) "
+            f"[repo-tasks.status] {_STAMP_PATH} is pinned to an unpinned (main) "
             "install — nothing to compare a version against"
         )
         return
@@ -298,7 +302,7 @@ def version(c: Context):
 @task
 def stamp(c: Context):
     """Regenerate bootstrap-repo-tasks.sh, pinning the repo-tasks version active right now. Falls
-    back to an unpinned install if `v{active version}` isn't an actual upstream tag (e.g. this
+    back to an unpinned install, of `main`, if `v{active version}` isn't an actual upstream tag (e.g. this
     checkout is ahead of the last release, or nothing's been tagged yet) — pinning to a tag that
     doesn't exist would make the generated script fail every time it runs.
 
@@ -342,7 +346,7 @@ def stamp(c: Context):
             "since that is what this repo is configured against. `inv repo-tasks.update` then "
             "`inv configure` if you meant to move forward."
         )
-    script = _STAMP_TEMPLATE.format(install_cmd=_INSTALL_CMD, repo_url=_REPO_URL, pinned_ref=pinned_ref)
+    script = _STAMP_TEMPLATE.format(install_cmd=_INSTALL_CMD, repo_url=_REPO_URL, pinned_ref=pinned_ref or _NO_TAG_REF)
     _STAMP_PATH.write_text(script, encoding="utf-8", newline="\n")  # bash reads it, on Windows too
     _STAMP_PATH.chmod(_STAMP_PATH.stat().st_mode | 0o111)
     print(f"[repo-tasks.stamp] wrote {_STAMP_PATH}" + (f", pinned to v{active}" if pinned_ref else ""))

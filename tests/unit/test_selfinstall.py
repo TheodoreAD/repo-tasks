@@ -37,8 +37,8 @@ def test_update_installs_latest_tag_when_tags_exist():
     c.run.assert_any_call(install_cmd, echo=True)
 
 
-def test_update_falls_back_to_default_branch_when_no_tags_exist(capsys):
-    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}"'
+def test_update_falls_back_to_main_when_no_tags_exist(capsys):
+    install_cmd = f'{selfinstall._INSTALL_CMD} "repo-tasks @ git+{selfinstall._REPO_URL}@main"'
     c = MockContext(run={**_ls_remote(), **_tool_list(*_REPO_TASKS_ALONE), install_cmd: Result(exited=0)})
     selfinstall.update.body(c)
     c.run.assert_any_call(install_cmd, echo=True)
@@ -165,14 +165,16 @@ def test_stamp_warns_when_the_active_version_is_behind_the_latest_release(tmp_cw
     assert "v1.2.3 is behind the latest release v2.0.0" in capsys.readouterr().out
 
 
-def test_stamp_falls_back_to_unpinned_when_no_matching_tag(tmp_cwd, monkeypatch, capsys):
+def test_stamp_names_main_when_no_tag_matches_and_still_reads_as_unpinned(tmp_cwd, monkeypatch, capsys):
+    """Never no ref at all: that is GitHub's default branch, which may be where unreleased work goes."""
     monkeypatch.setattr(selfinstall, "_installed_version", lambda name: "1.2.3")
     # Only an older tag exists upstream -- v1.2.3 (this checkout's own version) isn't released yet.
     c = MockContext(run=_ls_remote("v1.0.0"))
     selfinstall.stamp.body(c)
     text = (tmp_cwd / "bootstrap-repo-tasks.sh").read_text(encoding="utf-8")
-    assert f"repo-tasks @ git+{selfinstall._REPO_URL}'" in text
+    assert f"repo-tasks @ git+{selfinstall._REPO_URL}@main'" in text
     assert "@v1.2.3" not in text
+    assert selfinstall.read_pin(tmp_cwd).unpinned
     assert "isn't a real upstream tag" in capsys.readouterr().out
 
 
