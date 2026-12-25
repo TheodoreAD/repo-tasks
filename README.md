@@ -106,7 +106,7 @@ decoupled from any single repo's own dependency groups — the point of the runt
 uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@main'
 ```
 
-`@main` is the latest release. Without it you get `develop`, the work after it.
+`@main` is the latest release. Name it: the default branch may become `develop`, the work after it.
 
 `--with-executables-from invoke` is required, not optional — confirmed hands-on that
 `uv tool
