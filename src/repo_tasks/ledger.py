@@ -28,6 +28,8 @@ else does), and a run that cannot use it carries on without.
   ahead of every other waiter and does not start on less than a quarter of the budget.
 - **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
   nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
+- **Full speed.** Apart from the priority, and with the ledger off too, a test run switches Windows'
+  power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
 - **A failure to read or write the state directory never fails a run.** It prints one line and the
   run goes ahead without a slot.
 - **Nesting**: a holder sets `REPO_TASKS_LEDGER_HELD` and `REPO_TASKS_LEDGER_WORKERS`, which its
