@@ -100,8 +100,11 @@ def _open_pr_query(branch, url=""):
 def _not_started(branch):
     """What a start asks before it cuts `branch`: whether it exists here or on origin, and which candidates
     of its version were ever tagged. Nothing and none."""
-    version = branch.split("/", 1)[1]
+    kind, version = branch.split("/", 1)
+    other = f"{'hotfix' if kind == 'release' else 'release'}/{version}"  # the kind that could hold the same number
     commands = (
+        f'git for-each-ref --format="%(refname:short)" refs/heads/{other}',
+        f"git ls-remote --heads origin refs/heads/{other}",
         f'git for-each-ref --format="%(refname:short)" refs/heads/{branch}',
         f"git ls-remote --heads origin refs/heads/{branch}",
         f'git tag --list "v{version}rc*"',
@@ -1043,6 +1046,26 @@ def test_a_release_is_refused_below_the_impact_recorded_since_the_last_tag(devel
     else:
         with pytest.raises(ValueError, match=f"Impact: {impact}"):
             gitflow.release_start.body(_start_clone(), bump=bump)
+
+
+@pytest.mark.parametrize(
+    ("latest", "goes_on_by", "allowed"),
+    [
+        ("0.0.2", "patch", True),  # 0.0.x by choice: a patch is the only part it has
+        ("0.0.2", "minor", False),
+        ("0.3.1", "patch", False),  # past 0.0.x a recorded minor is a minor again
+    ],
+)
+def test_only_a_repository_that_stays_on_0_0_x_has_no_impact_floor(
+    develop_at, monkeypatch, latest, goes_on_by, allowed
+):
+    develop_at("0.0.1", latest=latest, impact="minor")
+    monkeypatch.setattr(gitflow, "next_part", lambda: goes_on_by)
+    if allowed:
+        gitflow.release_start.body(_start_clone(), bump="patch")
+    else:
+        with pytest.raises(ValueError, match="Impact: minor"):
+            gitflow.release_start.body(_start_clone(), bump="patch")
 
 
 def test_a_repository_that_never_released_has_no_impact_floor(develop_at):

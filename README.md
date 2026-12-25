@@ -435,9 +435,10 @@ follows:
 [branches]
 trunk = "master" # default: main — gitflow, trunkflow, ci.status and release.push-tag all read it
 develop = "develop" # default: develop — gitflow only; trunkflow has no such branch
+next = "minor" # default: minor — what develop moves on by after a release; "patch" to stay on X.Y.*
 ```
 
-Both keys are optional and the defaults are this family's convention, so a repo following it writes
+All three are optional and the defaults are this family's convention, so a repo following it writes
 nothing. Without the setting a repo on `master` could not use `inv gitflow.*` at all — its trunk was
 ~20 string literals with no flag to override — and had to pass `--branch master` on every
 `ci.status`, `trunkflow.cut` and `release.push-tag` call.

@@ -161,6 +161,19 @@ def develop_branch(root: Path = _CWD) -> str:
     return _branch_setting("develop", _DEFAULT_DEVELOP, root)
 
 
+def next_part(root: Path = _CWD) -> str:
+    """The part `develop` moves on by after a release — `repo-tasks.toml`'s `[branches] next`,
+    `minor` unless it says `patch`.
+
+    A setting and not derived from the version: a repo at 0.0.x may well mean to go to 0.1.0 next.
+    Unlike the branch names, a value it does not know is refused: falling back would write a minor
+    onto `develop` for a typo in the one setting that exists to prevent that."""
+    value = _branch_setting("next", "minor", root)
+    if value not in ("minor", "patch"):
+        raise Refusal(f'{_REPO_TASKS_TOML}: [branches] next must be "minor" or "patch", not {value!r}')
+    return value
+
+
 def docs_generators(root: Path = _CWD) -> list[str]:
     """Commands this repo declares for regenerating its own documentation — `repo-tasks.toml`'s
     `[docs] generators`, empty when the file or the key is absent.

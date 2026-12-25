@@ -864,6 +864,66 @@ def test_a_refused_start_puts_a_worktree_back_and_names_where_to_pull(lab, monke
 
 
 # ---------------------------------------------------------------------------
+# A repository that goes on by patches: `[branches] next = "patch"`
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def patch_line(lab) -> Lab:
+    """develop on 0.0.2.dev0, nothing released yet, and the setting that keeps it on 0.0.x."""
+    repo = lab()
+    repo.commit("develop", "repo-tasks.toml", '[branches]\nnext = "patch"\n')
+    _write(repo.dev / "pyproject.toml", repo._pyproject("0.0.2.dev0"))
+    _git(repo.dev, "commit", "-qam", "develop on 0.0.2.dev0")
+    _git(repo.dev, "push", "-q", "origin", "develop")
+    return repo
+
+
+def test_patch_releases_follow_each_other_and_a_minor_still_ships_when_asked(patch_line):
+    repo = patch_line
+    for tag, then in (("v0.0.2", "0.0.3.dev0"), ("v0.0.3", "0.0.4.dev0")):
+        repo.commit("develop", "src/app.py", f"VALUE = '{tag}'\n")
+        assert repo.release(bump="patch") == tag
+        assert repo.version("origin/develop") == then
+        repo.verify("develop")
+        repo.verify("main")
+    assert repo.release(bump="minor") == "v0.1.0"
+    assert repo.version("origin/develop") == "0.1.1.dev0"
+
+
+def test_a_hotfix_takes_the_next_patch_and_moves_develop_past_it(patch_line):
+    repo = patch_line
+    repo.release(bump="patch")
+    tag = _hotfix(repo)
+    assert tag == "v0.0.3"
+    assert repo.hub_merge(f"sync/{tag}", "develop", "merge")
+    assert repo.version("origin/develop") == "0.0.4.dev0"
+    assert repo.release(bump="patch") == "v0.0.4"
+
+
+@pytest.mark.parametrize("first", ["release", "hotfix"])
+def test_a_release_and_a_hotfix_cannot_be_open_with_one_number(patch_line, first):
+    """Both would be v0.0.3. The second to finish would find the tag published and take it for its own."""
+    repo = patch_line
+    repo.release(bump="patch")
+    starts = {"release": (gitflow.release_start, "develop"), "hotfix": (gitflow.hotfix_start, "main")}
+    task, base = starts.pop(first)
+    repo.on(base)
+    task.body(repo.c, bump="patch")
+    ((task, base),) = starts.values()
+    repo.on(base)
+    assert f"{first}/0.0.3 is open" in _refused(task, repo.c, bump="patch")
+
+
+def test_a_part_it_does_not_know_stops_a_finalize_before_the_tag(lab):
+    repo = lab()
+    repo.commit("develop", "repo-tasks.toml", '[branches]\nnext = "pach"\n')
+    _finished_release(repo)
+    assert "next must be" in _refused(gitflow.release_finalize, repo.c)
+    assert repo.tags() == []
+
+
+# ---------------------------------------------------------------------------
 # The guards at release start, against a real tag history
 # ---------------------------------------------------------------------------
 

@@ -35,7 +35,7 @@ from invoke import Context, UnexpectedExit, task
 
 from . import pullrequest
 from .nextsteps import next_steps
-from .projects import current_branch, develop_branch, held_elsewhere, require_clean_tree, trunk_branch
+from .projects import current_branch, develop_branch, held_elsewhere, next_part, require_clean_tree, trunk_branch
 from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import quote
@@ -161,6 +161,8 @@ def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None
     and neither has one that has never released, since there is nothing yet to be incompatible with."""
     if latest is None:
         return
+    if (latest.major, latest.minor) == (0, 0) and next_part() == "patch":
+        return  # a repository that stays on 0.0.x by choice: a patch is the only part it has
     impact = impact_since(c, develop_branch(), tag=f"v{latest.pep440()}")
     floor = floor_part(impact, latest)
     if floor is not None and _RANK[bump] < _RANK[floor]:
@@ -247,6 +249,24 @@ def _where(c: Context, branch: str) -> tuple[bool, bool]:
     return local != "", pushed
 
 
+def _require_number_free(c: Context, kind: str, version: str) -> None:
+    """Refuse a hotfix with the number of an open release, or the other way round. It takes a `develop`
+    that goes on by patches (`[branches] next`): both are then the patch after the last release, the
+    first one finished takes the tag, and the second would find it published and ship under it."""
+    other = "release" if kind == "hotfix" else "hotfix"
+    if not any(_where(c, f"{other}/{version}")):
+        return
+    way_on = (
+        f"commit the fix on release/{version} and ship that"
+        if kind == "hotfix"
+        else f"finish hotfix/{version} and merge its sync, which moves {develop_branch()} past it"
+    )
+    raise Refusal(
+        f"{other}/{version} is open and will ship as v{version}, so this {kind} cannot have that number: {way_on}. "
+        "If that branch was given up, delete it here and on origin, then re-run this"
+    )
+
+
 def _require_branch_unused(c: Context, kind: str, branch: str) -> None:
     """Refuse to start what was already started, and print both ways on: carry on with that branch, or
     give it up. `git checkout -b` refuses too, but its message knows neither. Nothing is deleted
@@ -296,6 +316,7 @@ def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: b
         pullrequest.require_tag_absent(c, f"v{version}")
         branch = f"{kind}/{version}"
         _require_branch_unused(c, kind, branch)
+        _require_number_free(c, kind, version)
         first = _first_candidate(c, version) if rc else 1
     c.run(f"git checkout -b {branch}", echo=True)
     if from_development or first > 1:
@@ -755,6 +776,7 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     branch = _require_branch(c, prefix, f"checkout the {prefix}* branch whose PR you just merged, then re-run this")
     tag = f"v{branch.removeprefix(prefix)}"
     trunk = trunk_branch()
+    _ = next_part()  # a setting the sync could not read is refused now, before the tag is public
 
     pullrequest.require_merged(c, branch, trunk)
     c.run(f"git fetch origin {trunk}", echo=True)

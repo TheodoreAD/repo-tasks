@@ -332,6 +332,22 @@ def test_a_config_that_says_nothing_usable_falls_back(tmp_cwd, body):
     assert projects.trunk_branch() == "main"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("", "minor"), ('[branches]\nnext = "patch"\n', "patch"), ('[branches]\nnext = "minor"\n', "minor")],
+)
+def test_develop_goes_on_by_a_minor_unless_the_repo_says_patch(tmp_cwd, body, expected):
+    (tmp_cwd / "repo-tasks.toml").write_text(body, encoding="utf-8")
+    assert projects.next_part() == expected
+
+
+def test_a_part_develop_cannot_go_on_by_is_refused(tmp_cwd):
+    """Not a fallback, as for the branch names: that would write the minor the setting is there to prevent."""
+    (tmp_cwd / "repo-tasks.toml").write_text('[branches]\nnext = "pach"\n', encoding="utf-8")
+    with pytest.raises(ValueError, match=r'next must be "minor" or "patch", not .pach'):
+        projects.next_part()
+
+
 WORKTREES = (
     "worktree C:/work/repo\nHEAD 1111\nbranch refs/heads/develop\n\n"
     "worktree C:/work/repo/trees/a b\nHEAD 2222\nbranch refs/heads/feature/develop\n\n"
