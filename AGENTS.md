@@ -16,8 +16,11 @@ need to repeat them here, only what's specific to this repo.
 
 ## Branches
 
-Gitflow. **`develop` takes the work and is GitHub's default branch**; `main` moves only by a release
-or a hotfix, and only when the owner asks for one.
+Gitflow. **`develop` takes the work**; `main` moves only by a release or a hotfix, and only when the
+owner asks for one. **GitHub's default branch is still `main`, so name `develop` every time**:
+`gh pr create --base develop`, `pr_scribe.py describe --base develop`,
+`inv test.related --base origin/develop`. Why, and until when:
+[`plans/2026-12-26-gitflow-for-this-repo.md`](plans/2026-12-26-gitflow-for-this-repo.md).
 
 - Start a branch from `origin/develop` and bring it back by pull request into `develop`, described
   with the `pr-scribe` skill, once its checks are green. An agent may merge that one. Plans, notes

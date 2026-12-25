@@ -22,8 +22,8 @@ me, unless it's in a non-personal repo."
 
 ## The branches
 
-- **`develop`**, cut from `main` at e74cc6b, takes the work and is GitHub's default branch. It holds
-  `0.16.0.dev0`: 77 commits since v0.15.0 are on it unreleased.
+- **`develop`**, cut from `main` at e74cc6b, takes the work. It holds `0.16.0.dev0`: 77 commits
+  since v0.15.0 are on it unreleased. **It is not GitHub's default branch yet**, see below.
 - **`main`** stays where it is until the user asks for a release, which is then 0.16.0 or 1.0.0.
 - How work comes in, and which merge method: AGENTS.md, "Branches".
 
@@ -32,8 +32,6 @@ me, unless it's in a non-personal repo."
 - **Workflows**: `ci.yml`, `canary.yml` and `security.yml` ran on pushes to `main` and now run on
   `develop` too. They ran on pull requests already, but for `security.yml`. The gate also runs
   `semver.verify`.
-- **The default branch** is `develop`. An install without a ref follows it, so the README's two
-  install commands name `@main`.
 - **`inv protect.apply --model gitflow`**: looked at with `--dry-run` on 2026-12-26 and **not
   applied**. There is no ruleset today. It would
   - turn off "rebase and merge" and turn on "automatically delete head branches";
@@ -44,9 +42,54 @@ me, unless it's in a non-personal repo."
     GitHub would refuse those pushes, the owner's too.
   - No check is required by name unless `--main-checks` and `--develop-checks` say which.
 
-[NEEDS CLARIFICATION: the ruleset on `develop`. Recommended: apply the settings and `main`'s
-ruleset, and give `develop` one that refuses force pushes and deletion only. The tool cannot do that
-yet; it would be an option of `protect.apply`, built here.]
+**Decided by the driving session, 2026-12-26:** the settings and `main`'s ruleset as the dry run
+shows them; `develop` gets one that refuses force pushes and deletion only, through an option of
+`protect.apply` that is built here. The documented rulesets stay the default.
+
+**Read before applying**, both without a contradiction:
+
+- _Does a release still work with nobody exempt on `main`?_ In pull request mode nothing pushes to
+  `main`: `release-finish` and `hotfix-finish` push their own branch, the merge happens on GitHub,
+  and `*-finalize` pushes the tag and `sync/<tag>`. The ruleset targets branches, so no tag is
+  stopped. Only the opt-in `--local --push`, and `release.push-tag` of the trunk model when `main`
+  has commits origin lacks, push to `main`, and neither is this repository's way.
+- _What does "automatically delete head branches" delete?_ The branch a pull request came from. A
+  `release/*` goes when it is merged into `main`, which `*-finalize` does itself and expects: it
+  asks origin before it deletes. `ci-v1` and `develop` are never the head of a pull request, and
+  `develop` is protected from deletion besides. The session tools judge a worktree by whether its
+  commit is in the default branch, not by whether its branch is on GitHub.
+
+**To undo:** the settings before were `allow_rebase_merge` true and `delete_branch_on_merge` false,
+with merge and squash allowed as now. There was no ruleset; `gh api repos/{owner}/{repo}/rulesets`
+lists the ids to delete.
+
+## The default branch waits
+
+It was `develop` for about twenty minutes on 2026-12-26 and is `main` again. The bootstrap of
+`power-user-linux-setup`, at its tag `stable`, installs repo-tasks from GitHub without a ref, and
+that means the default branch: every fresh machine would have got unreleased work.
+
+**It moves to `develop` when nothing installs without a ref any more:**
+
+- `power-user-linux-setup`: its bootstrap names a ref, and `stable` has moved to a commit that has
+  it. Its weekly job moves `stable`, next on Monday 2026-12-28, 04:17 UTC. Check the file at the
+  tag, not on the branch.
+- This repository: the README names `@main`. **`repo-tasks.stamp` writes a script without a ref**
+  when the running version has no tag, and `bootstrap-repo-tasks.sh` here is one. Both should say
+  `@main`.
+- `win-configs`: its README has the install command without a ref. A plan is filed there.
+- `agent-skills`, `herdr-tsukimori`, `invoke-stubs` and `scaffoldapy` name a tag or a commit.
+
+**Until then**, what follows the default branch sees `main`:
+
+- `test.related` measures from `origin/HEAD`, so it selects too much and never too little. With
+  `--base origin/develop` it is right.
+- The session tools start a worktree from it (`--base origin/develop` names the other) and count
+  work as merged only when it is in it. A branch merged into `develop` counts as unmerged until the
+  release, so its worktree is kept. `git remote set-head origin develop` in a clone settles both,
+  for that clone alone.
+- Pull requests are opened against it unless a base is named. `ci-v1` and the tags are not affected,
+  and no workflow here is scheduled.
 
 ## Who pins what, looked up 2026-12-26 in the local clones
 
@@ -70,17 +113,19 @@ yet; it would be an option of `protect.apply`, built here.]
 
 ## Steps
 
-1. `develop` cut, the workflows, the documents and the version on it, scanned and pushed. The
-   default branch changed, `git remote set-head origin -a`.
+1. **Done.** `develop` cut, the workflows, the documents and the version on it, scanned and pushed;
+   the three workflows are green on it.
 2. The release tasks' two gaps as the first pull request: a release from a second worktree, and
    `[branches] next`. Then the fast cores on Windows, from its own session.
-3. The ruleset, after the open question above.
-4. The first release by gitflow, when the user asks.
-5. Close-out: what is still true here goes to contributing/release-flow.md, and this file is
+3. The option of `protect.apply`, then the ruleset, then one direct push to `develop` as a check.
+4. The default branch, once the list above is empty: `gh repo edit --default-branch develop`,
+   `git remote set-head origin -a` in every clone, and the sentence in AGENTS.md, "Branches".
+5. The first release by gitflow, when the user asks.
+6. Close-out: what is still true here goes to contributing/release-flow.md, and this file is
    deleted.
 
 ## The way back
 
-Before a release: `gh repo edit --default-branch main`, `git push origin develop:main` (a
-fast-forward, as long as `main` did not move), `git remote set-head origin -a`, and revert the
-commit that switched the workflows and documents. Nothing is rewritten and no commit is lost.
+Before a release: `git push origin develop:main` (a fast-forward, as long as `main` did not move),
+`git remote set-head origin -a`, and revert the commit that switched the workflows and documents.
+Nothing is rewritten and no commit is lost.

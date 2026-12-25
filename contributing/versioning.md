@@ -180,7 +180,8 @@ promise: the part of a release is still chosen when it starts.
   touches one goes through `version.set_version`, which passes `--new-version`. The scheme's `dev_l`
   part has `final` as its first value precisely so that ordinary bumps from a final version reset it
   to nothing and the arithmetic above is unchanged; `test_version_integration.py` pins both.
-- **`version.next_development("1.2.3")` is `1.3.0.dev0`**: the next minor, for after a release.
+- **`version.next_development("1.2.3")` is `1.3.0.dev0`**: the next minor, for after a release. With
+  `[branches] next = "patch"` in `repo-tasks.toml` it is `1.2.4.dev0`.
 
 [PITFALL: `dev_l` with `["dev", "final"]` and `optional_value = "final"` looks equivalent and is
 not. Every major/minor/patch bump resets a part to its first value, so a `dev` first value appended
@@ -207,7 +208,8 @@ pull request.
    SemVer 2. `Version.key()` is that order, checked pair by pair against `packaging`, and
    `later(a, b)` is how every version conflict is settled.
 3. **After a release, `develop` is `X.(Y+1).0.dev0`**, written in the sync pull request, never below
-   the development base it already held.
+   the development base it already held. In a repository that goes on by patches it is
+   `X.Y.(Z+1).dev0`, see below.
 4. **A release is refused below `develop`'s development base**: a patch cannot be cut from a
    `develop` that promises a minor. Patches ship as hotfixes from the trunk.
 5. **A release is refused below the impact recorded since the last tag**, read from `Impact:`
@@ -218,6 +220,22 @@ pull request.
 7. **`semver.verify` checks the table above**, and **`semver.set-next`** repairs `develop`.
 8. **A dev build of a tree holding `X.Y.0.dev0` is `X.Y.0.devN+gHASH`**, so the artifact agrees with
    the file.
+
+#### A repository that goes on by patches
+
+`[branches] next = "patch"` is for a project that means to stay on one minor for many releases.
+`develop` then moves from `0.0.2` to `0.0.3.dev0`, so `release-start --bump patch` is allowed and
+`--bump minor` still ships 0.1.0 when asked. Three things follow:
+
+- **A hotfix has the number `develop` holds**, since both are the patch after the last release. Its
+  sync moves `develop` one further, and a start is refused while a release or a hotfix of the same
+  number is open: the second to finish would find the tag published and take it for its own.
+- **On 0.0.x there is no `Impact:` floor.** A recorded minor would refuse every release the setting
+  exists to allow. From 0.1.0 on rule 5 holds again.
+- **A value other than `minor` or `patch` is refused**, before a finalize publishes its tag.
+
+[DECISION: a setting, not derived from the version. A repository at 0.0.x may well mean to go to
+0.1.0 next, which is what happens without it. (2026-12-25)]
 
 A **trunk-based** repository gets no committed development version: a trunk is always shippable, its
 file names the last release, and `set-dev` stamps whatever is built after it.

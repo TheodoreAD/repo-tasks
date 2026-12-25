@@ -486,6 +486,13 @@ def test_the_development_line_follows_a_release_at_the_next_minor(released, expe
     assert version.Version.parse(expected).key() > version.Version.parse(released).key()
 
 
+@pytest.mark.parametrize(
+    ("released", "expected"), [("0.0.2", "0.0.3.dev0"), ("0.1.0", "0.1.1.dev0"), ("1.2.9", "1.2.10.dev0")]
+)
+def test_the_development_line_can_follow_a_release_at_the_next_patch(released, expected):
+    assert version.next_development(released, "patch") == expected
+
+
 @pytest.mark.parametrize("not_a_release", ["1.4.0rc1", "1.4.0.dev0", "1.4.1.dev3+gabc1234"])
 def test_only_a_final_version_has_a_development_line_after_it(not_a_release):
     with pytest.raises(ValueError, match="not a final version"):

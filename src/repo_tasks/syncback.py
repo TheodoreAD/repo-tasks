@@ -21,7 +21,7 @@ from pathlib import Path
 
 from invoke import Context
 
-from .projects import current_branch
+from .projects import current_branch, next_part
 from .refusal import Refusal
 from .shell import quote
 from .version import Version, current_version, later, next_development, set_version
@@ -148,7 +148,7 @@ def settle_version(c: Context, before: str, tag: str, develop: bool, group: str 
     after = current_version(c, group=group)
     chosen = later(before, after)
     if develop:
-        chosen = later(chosen, next_development(tag.removeprefix("v")))
+        chosen = later(chosen, next_development(tag.removeprefix("v"), next_part()))
     if chosen != after:
         return set_version(c, chosen, group=group)
     return after
