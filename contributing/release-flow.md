@@ -15,9 +15,9 @@ is the reasoning behind it.
 | trunk-based | `trunkflow.*` | `main` only, no release branch, no rc; direct, or `cut --pr` for a protected `main` |
 
 They are alternatives, never both. Which one a repo uses follows from whether it has a `develop`
-branch — this repo does not, so it uses `trunkflow`. The `-flow` suffix is the marker for the class;
-see [`task-module-conventions.md`](task-module-conventions.md), "A shared suffix marks a family of
-interchangeable modules".
+branch. This repo has one since 2026-12-26 and uses `gitflow`. The `-flow` suffix is the marker for
+the class; see [`task-module-conventions.md`](task-module-conventions.md), "A shared suffix marks a
+family of interchangeable modules".
 
 [DECISION: a second namespace, not a mode flag on `gitflow.*`. The two are not near-duplicate trees
 — gitflow is twelve tasks, trunkflow is one — so a `model = "..."` config key would leave ten task

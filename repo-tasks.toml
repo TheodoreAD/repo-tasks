@@ -20,6 +20,10 @@
 unchecked = ["plans*"]
 
 [ci]
+# A merge that puts a released number on `develop`, or a development version on `main`, fails here and not at the next
+# release. It reads the tags, hence the history.
+history = true
+after = ['inv semver.verify --branch "$BRANCH"']
 # The gate runs one interpreter, whichever uv picks, and `requires-python = ">=3.11"` is a claim about four. Only the unit
 # tier: it needs no Docker and takes seconds, while the rest of the gate does not depend on the interpreter.
 python = ["3.11", "3.12", "3.13", "3.14"]

@@ -75,8 +75,8 @@ tab, so this is what keeps a failed run from going unnoticed; see
   docstring, how it finds a consumer's own namespace, and what invoke's own text cannot be made to
   say.
 - [`contributing/consumer-sweep.md`](contributing/consumer-sweep.md) — who consumes this package,
-  why a push to `main` is a deploy to all of them, and the commands that walk each one forward after
-  the shared tool manifest or a shipped config changes.
+  what a release changes for all of them, and the commands that walk each one forward after the
+  shared tool manifest or a shipped config changes.
 
 Organized by the question a reader arrives with, not by the plan that produced the content — a new
 file is worth adding when a question has no home above, not per feature.
