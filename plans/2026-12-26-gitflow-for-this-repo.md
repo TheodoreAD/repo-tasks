@@ -22,8 +22,8 @@ me, unless it's in a non-personal repo."
 
 ## The branches
 
-- **`develop`**, cut from `main` at e74cc6b, takes the work. It holds `0.16.0.dev0`: 77 commits
-  since v0.15.0 are on it unreleased. **It is not GitHub's default branch yet**, see below.
+- **`develop`**, cut from `main` at e74cc6b, takes the work. It holds `0.16.0.dev0`: everything
+  since v0.15.0 is on it unreleased. **It is not GitHub's default branch yet**, see below.
 - **`main`** stays where it is until the user asks for a release, which is then 0.16.0 or 1.0.0.
 - How work comes in, and which merge method: AGENTS.md, "Branches".
 
@@ -32,36 +32,33 @@ me, unless it's in a non-personal repo."
 - **Workflows**: `ci.yml`, `canary.yml` and `security.yml` ran on pushes to `main` and now run on
   `develop` too. They ran on pull requests already, but for `security.yml`. The gate also runs
   `semver.verify`.
-- **`inv protect.apply --model gitflow`**: looked at with `--dry-run` on 2026-12-26 and **not
-  applied**. There is no ruleset today. It would
-  - turn off "rebase and merge" and turn on "automatically delete head branches";
-  - on `main`: only pull requests, only merge commits, no force push, no deletion, nobody exempt.
-    That is what is wanted;
-  - on `develop`: only pull requests, squash or merge commit, no force push, no deletion, nobody
-    exempt. **That contradicts "plans, notes and very small fixes go into `develop` directly"**:
-    GitHub would refuse those pushes, the owner's too.
-  - No check is required by name unless `--main-checks` and `--develop-checks` say which.
+- **The rulesets and settings**, applied 2026-12-26 with `inv protect.apply --develop-direct`, and
+  `inv protect.status --develop-direct` finds them as wanted:
+  - `main` (ruleset 30526063): only by pull request, only with a merge commit, no force push, no
+    deletion, nobody exempt;
+  - `develop` (ruleset 30526065): no force push, no deletion. Plans, notes and very small fixes are
+    pushed directly, so it does not require a pull request;
+  - "rebase and merge" is off, and a pull request's own branch is deleted when it merges.
 
-**Decided by the driving session, 2026-12-26:** the settings and `main`'s ruleset as the dry run
-shows them; `develop` gets one that refuses force pushes and deletion only, through an option of
-`protect.apply` that is built here. The documented rulesets stay the default.
+**Read before applying:**
 
-**Read before applying**, both without a contradiction:
+- _Does a release still work with nobody exempt on `main`?_ Yes. In pull request mode nothing pushes
+  to `main`: `release-finish` and `hotfix-finish` push their own branch, the merge happens on
+  GitHub, and `*-finalize` pushes the tag and `sync/<tag>`. The rulesets target branches, so no tag
+  is stopped. Only the opt-in `--local --push`, and `release.push-tag` of the trunk model when
+  `main` has commits origin lacks, push to `main`, and neither is this repository's way.
+- _What does deleting the merged branch touch?_ Only the branch the pull request came from. A
+  `release/*` goes when it is merged into `main`, which `*-finalize` does itself and allows for. The
+  tasks open no pull request from `ci-v1` or `develop`, and `develop` is protected besides.
+- _Do the session tools still count such a branch as merged?_ After a **merge commit** yes: they
+  look for the commit, not for the branch. After a **squash** the commits are on no branch any more,
+  so they call the worktree unmerged and keep it. That was so before too, since `pr_scribe.py merge`
+  deletes the branch itself.
 
-- _Does a release still work with nobody exempt on `main`?_ In pull request mode nothing pushes to
-  `main`: `release-finish` and `hotfix-finish` push their own branch, the merge happens on GitHub,
-  and `*-finalize` pushes the tag and `sync/<tag>`. The ruleset targets branches, so no tag is
-  stopped. Only the opt-in `--local --push`, and `release.push-tag` of the trunk model when `main`
-  has commits origin lacks, push to `main`, and neither is this repository's way.
-- _What does "automatically delete head branches" delete?_ The branch a pull request came from. A
-  `release/*` goes when it is merged into `main`, which `*-finalize` does itself and expects: it
-  asks origin before it deletes. `ci-v1` and `develop` are never the head of a pull request, and
-  `develop` is protected from deletion besides. The session tools judge a worktree by whether its
-  commit is in the default branch, not by whether its branch is on GitHub.
-
-**To undo:** the settings before were `allow_rebase_merge` true and `delete_branch_on_merge` false,
-with merge and squash allowed as now. There was no ruleset; `gh api repos/{owner}/{repo}/rulesets`
-lists the ids to delete.
+**To undo:** `gh api -X DELETE repos/{owner}/{repo}/rulesets/30526063`, the same for `30526065`, and
+`gh api -X PATCH repos/{owner}/{repo} -F allow_rebase_merge=true -F delete_branch_on_merge=false`,
+which is what stood before. Merge commits and squashes were allowed already, and there was no
+ruleset.
 
 ## The default branch waits
 
@@ -74,9 +71,8 @@ that means the default branch: every fresh machine would have got unreleased wor
 - `power-user-linux-setup`: its bootstrap names a ref, and `stable` has moved to a commit that has
   it. Its weekly job moves `stable`, next on Monday 2026-12-28, 04:17 UTC. Check the file at the
   tag, not on the branch.
-- This repository: the README names `@main`. **`repo-tasks.stamp` writes a script without a ref**
-  when the running version has no tag, and `bootstrap-repo-tasks.sh` here is one. Both should say
-  `@main`.
+- This repository: **done** with pull request 5. The README, `repo-tasks.stamp`, `repo-tasks.update`
+  and `bootstrap-repo-tasks.sh` name `@main`. The two tasks reach others with the next release.
 - `win-configs`: its README has the install command without a ref. A plan is filed there.
 - `agent-skills`, `herdr-tsukimori`, `invoke-stubs` and `scaffoldapy` name a tag or a commit.
 
@@ -111,21 +107,48 @@ that means the default branch: every fresh machine would have got unreleased wor
 - **A change to a shared workflow** reaches its callers only with a release, because
   `inv ci.promote` moves `ci-v1` to `main`. One that cannot wait is a hotfix.
 
+## The next release, 0.16.0, prepared and not started
+
+The user's word is missing, and it waits for what full speed on Windows does to the processor's
+temperature (plans/2026-12-25-test-runs-on-the-fast-cores.md): it is on by default in this release.
+
+- **The version** is 0.16.0. `[ci]`, `[docs.pages]`, `[branches] next` and new `[test]` keys are new
+  in `repo-tasks.toml`, and new tasks came, so it is a minor by contributing/versioning.md.
+- **The notes** are drafted with release-herald from `develop` at ae2428f, on the computer that did
+  it. After more work on `develop`, `collect --proposed 0.16.0 --head develop` renews the list and
+  keeps the words.
+- **How it goes**: `inv gitflow.release-start --bump minor`, the tests of a release on that branch
+  (`inv quality.check`, `inv test.integration`, the gitflow lab, the canary), `release-push`,
+  `release-finish`, a merge commit into `main`, `release-finalize`, the sync into `develop`, then
+  `inv ci.promote`.
+
+What each repository that installs this has to do afterwards, by contributing/consumer-sweep.md.
+`inv consumers.diff` was run on 2026-12-26; the shipped configs did not change since v0.15.0.
+
+| **Repository**             | **From** | **To change**                                                                           |
+| -------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| **power-user-linux-setup** | v0.15.0  | the tag in `pyproject.toml`, the lock                                                   |
+| **agent-skills**           | a0517fd  | the commit in `pyproject.toml` becomes the tag, the lock, `inv repo-tasks.stamp`        |
+| **herdr-tsukimori**        | 0558f68  | the commit in `pyproject.toml` becomes the tag, the lock                                |
+| **scaffoldapy**            | v0.10.0  | a whole sweep: `configs.pull`, layering for ruff and dprint, `inv repo-tasks.stamp`     |
+| **invoke-stubs**           | v0.10.0  | a whole sweep: the tag, the lock, `configs.pull`, layering for ruff, dprint and pyrefly |
+| **private projects**       | mixed    | one replaces a commit by the tag; the others are at v0.10.0 and need a whole sweep      |
+
 ## Steps
 
-1. **Done.** `develop` cut, the workflows, the documents and the version on it, scanned and pushed;
-   the three workflows are green on it.
-2. The release tasks' two gaps as the first pull request: a release from a second worktree, and
-   `[branches] next`. Then the fast cores on Windows, from its own session.
-3. The option of `protect.apply`, then the ruleset, then one direct push to `develop` as a check.
+1. **Done.** `develop`, the workflows, the documents and the version on it.
+2. **Done.** Pull requests 2 (the release tasks' two gaps), 3 (the fast cores on Windows), 4
+   (`--develop-direct`) and 5 (`@main` where there is no tag).
+3. **Done.** The rulesets and settings. The commit that says so was pushed to `develop` directly,
+   which was the check.
 4. The default branch, once the list above is empty: `gh repo edit --default-branch develop`,
    `git remote set-head origin -a` in every clone, and the sentence in AGENTS.md, "Branches".
-5. The first release by gitflow, when the user asks.
+5. The release above, when the user asks.
 6. Close-out: what is still true here goes to contributing/release-flow.md, and this file is
    deleted.
 
 ## The way back
 
-Before a release: `git push origin develop:main` (a fast-forward, as long as `main` did not move),
-`git remote set-head origin -a`, and revert the commit that switched the workflows and documents.
-Nothing is rewritten and no commit is lost.
+Before a release: delete the ruleset of `main` (above), then `git push origin develop:main` (a
+fast-forward, as long as `main` did not move), `git remote set-head origin -a`, and revert the
+commit that switched the workflows and documents. Nothing is rewritten and no commit is lost.
