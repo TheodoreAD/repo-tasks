@@ -376,6 +376,8 @@ _TEST_KEYS = frozenset(
         "wide-cause",
         "slowest",
         "mentioned",
+        # Read by the pytest plugin (`repo_tasks_pytest.full_speed`); checked here, not used.
+        "full-speed",
     }
 )
 
@@ -390,6 +392,8 @@ def selection_rules(root: Path = _CWD) -> Rules:
     scope = test.get("scope")
     if scope is not None and scope not in SCOPES:
         raise Refusal(f"{_REPO_TASKS_TOML}: [test] scope must be one of {', '.join(SCOPES)} ({scope!r})")
+    if not isinstance(speed := test.get("full-speed", True), bool):
+        raise Refusal(f"{_REPO_TASKS_TOML}: [test] full-speed must be true or false ({speed!r})")
     couplings = test.get("couplings", [])
     if not isinstance(couplings, list):
         raise Refusal(f"{_REPO_TASKS_TOML}: [[test.couplings]] must be an array of tables ({couplings!r})")

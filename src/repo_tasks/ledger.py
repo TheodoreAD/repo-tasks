@@ -58,6 +58,8 @@ from pathlib import Path
 
 from invoke import Exit
 
+from repo_tasks_pytest.full_speed import run_at_full_speed
+
 from .projects import ledger_on_timeout
 
 ENABLE_ENV = "REPO_TASKS_LEDGER"
@@ -603,7 +605,11 @@ def slot(label: str, want: int | None = None, *, first: bool = False) -> Generat
 
     Takes nothing where the ledger is off (yields `want`, else the per-run cap) or inside a holder
     (yields what the holder has, at most `want`). `first` puts the run at the head of the queue, for
-    one that other work waits behind."""
+    one that other work waits behind.
+
+    The body runs on every core of a Windows machine, ledger or not (`repo_tasks_pytest.full_speed`);
+    processes it starts ask for themselves, with `run_at_full_speed` as their initializer."""
+    run_at_full_speed()
     ledger = default_ledger()
     if not enabled():
         yield want or ledger.worker_cap()
