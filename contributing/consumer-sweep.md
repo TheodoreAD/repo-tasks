@@ -1,9 +1,9 @@
 # Making a change here reach consumers without breaking them
 
-A push to `develop`, the default branch, is a deploy to any consumer whose `bootstrap-repo-tasks.sh`
-still carries the unpinned form: its next CI run installs whatever that branch is at that moment,
-with no consumer-side action and no notice. (Until 2026-12-26 the default branch was `main`, which
-is what the older notes below mean by it.)
+A push to the default branch is a deploy to any consumer whose `bootstrap-repo-tasks.sh` still
+carries the unpinned form: its next CI run installs whatever that branch is at that moment, with no
+consumer-side action and no notice. (That is `main`, which only a release moves since 2026-12-26. It
+is meant to become `develop` once nothing installs without a ref.)
 
 **A consumer pins a release tag.** A commit on `develop` can be pinned and stays reachable, since
 nothing here rewrites that branch, but it is work that was not released, and `stamp` cannot write it
