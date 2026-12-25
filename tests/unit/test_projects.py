@@ -332,6 +332,32 @@ def test_a_config_that_says_nothing_usable_falls_back(tmp_cwd, body):
     assert projects.trunk_branch() == "main"
 
 
+WORKTREES = (
+    "worktree C:/work/repo\nHEAD 1111\nbranch refs/heads/develop\n\n"
+    "worktree C:/work/repo/trees/a b\nHEAD 2222\nbranch refs/heads/feature/develop\n\n"
+    "worktree C:/work/repo/trees/loose\nHEAD 3333\ndetached\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("here", "wanted", "expected"),
+    [
+        ("feature/develop", "develop", "C:/work/repo"),
+        ("develop", "develop", None),  # held here, which is no obstacle
+        ("develop", "feature/develop", "C:/work/repo/trees/a b"),
+        ("develop", "main", None),
+    ],
+)
+def test_a_branch_is_held_elsewhere_only_by_another_worktree(here, wanted, expected):
+    c = MockContext(
+        run={
+            "git rev-parse --abbrev-ref HEAD": Result(stdout=f"{here}\n"),
+            "git worktree list --porcelain": Result(stdout=WORKTREES),
+        }
+    )
+    assert projects.held_elsewhere(c, wanted) == expected
+
+
 def test_discover_python_projects_names_the_file_when_a_version_is_dynamic(c, tmp_cwd, write_pyproject):
     """`dynamic = ["version"]` is the realistic way to reach this: hatch-vcs and setuptools-scm
     derive the version from git, and this package's model is a static field it rewrites. It raised

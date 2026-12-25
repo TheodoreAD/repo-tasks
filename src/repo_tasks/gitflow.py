@@ -27,13 +27,15 @@ Every command that stops short of "the whole flow is done" — a PR was opened, 
 tripped — prints exactly what to run next, so nobody has to read this file to find out."""
 
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from invoke import Context, UnexpectedExit, task
 
 from . import pullrequest
 from .nextsteps import next_steps
-from .projects import current_branch, develop_branch, require_clean_tree, trunk_branch
+from .projects import current_branch, develop_branch, held_elsewhere, require_clean_tree, trunk_branch
 from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import quote
@@ -103,7 +105,32 @@ def feature_finish(c: Context, name: str, local: bool = False, title: str | None
     )
 
 
-def _require_base_current(c: Context, base: str, task_name: str) -> None:
+@contextmanager
+def _at_the_tip_of(c: Context, base: str) -> Generator[str]:
+    """Stand on the local `base` while a start reads its version and runs its checks. Yields the `git`
+    that acts on `base`, for the advice a refusal prints.
+
+    A plain checkout, unless another worktree has the branch, where git refuses a second one: then its
+    commit is checked out detached, which is all that reading files and cutting a branch need. From
+    there a refusal puts the checkout back, since a detached one is a state nobody asked for."""
+    held = held_elsewhere(c, base)
+    if held is None:
+        c.run(f"git checkout {base}", echo=True)
+        yield "git"
+        return
+    print(f"[gitflow] {base} is checked out in {held}, so the branch is cut from its commit without checking it out")
+    before = current_branch(c)
+    if before == "HEAD":  # already detached: only the commit names where to go back to
+        before = c.run("git rev-parse HEAD", hide=True).stdout.strip()
+    c.run(f"git checkout --detach {base}", echo=True)
+    try:
+        yield f'git -C "{held}"'
+    except Exception:
+        c.run(f"git checkout {quote(before)}", echo=True, warn=True)
+        raise
+
+
+def _require_base_current(c: Context, base: str, task_name: str, git: str) -> None:
     """Refuse to cut a branch from a local base that is behind origin's.
 
     A start task branches off whatever the local base holds, so a clone that had not pulled cut its
@@ -113,7 +140,8 @@ def _require_base_current(c: Context, base: str, task_name: str) -> None:
 
     It fetches, so it needs the network, but it degrades rather than blocks: with no `origin` there
     is nothing to be behind, and a failed fetch is reported and skipped, so an offline start still
-    works and says what it could not check."""
+    works and says what it could not check. `git` is `_at_the_tip_of`'s: a pull has to run where the
+    base is checked out."""
     if "origin" not in c.run("git remote", hide=True).stdout.split():
         return
     if not c.run(f"git fetch origin {base}", echo=True, warn=True).ok:
@@ -123,7 +151,7 @@ def _require_base_current(c: Context, base: str, task_name: str) -> None:
     if behind:
         raise Refusal(
             f"{base} is {behind} commit(s) behind origin/{base}, so the branch would be cut from an old commit — "
-            f"run `git pull --ff-only origin {base}`, then re-run this"
+            f"run `{git} pull --ff-only origin {base}`, then re-run this"
         )
 
 
@@ -208,16 +236,22 @@ def _require_trunk_in_develop(c: Context, develop: str) -> None:
     )
 
 
-def _require_branch_unused(c: Context, kind: str, branch: str) -> None:
-    """Refuse to start what was already started, and print both ways on: carry on with that branch, or
-    give it up. `git checkout -b` refuses too, but its message knows neither. Nothing is deleted
-    here: the branch may hold fixes nobody else has."""
+def _where(c: Context, branch: str) -> tuple[bool, bool]:
+    """Whether `branch` exists in this clone, and whether it does on origin."""
     local = c.run(f'git for-each-ref --format="%(refname:short)" refs/heads/{branch}', hide=True).stdout.strip()
     has_origin = "origin" in c.run("git remote", hide=True).stdout.split()
     pushed = (
         has_origin
         and c.run(f"git ls-remote --heads origin refs/heads/{branch}", hide=True, warn=True).stdout.strip() != ""
     )
+    return local != "", pushed
+
+
+def _require_branch_unused(c: Context, kind: str, branch: str) -> None:
+    """Refuse to start what was already started, and print both ways on: carry on with that branch, or
+    give it up. `git checkout -b` refuses too, but its message knows neither. Nothing is deleted
+    here: the branch may hold fixes nobody else has."""
+    local, pushed = _where(c, branch)
     if not local and not pushed:
         return
     url = pullrequest.existing_pr(c, branch) if pushed else ""
@@ -249,20 +283,20 @@ def _first_candidate(c: Context, version: str) -> int:
 
 def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: bool) -> str:
     require_clean_tree(c, f"starting a {kind}")  # before any branch exists, so a refusal leaves nothing behind
-    c.run(f"git checkout {base}", echo=True)
-    _require_base_current(c, base, f"{kind}-start")
-    if kind == "release":
-        _require_trunk_in_develop(c, base)
-    # The branch is named after the *final* version it will ship, whether or not the bump lands
-    # on rc1 first — the rc cycle happens on the branch, the name is what main gets.
-    if kind == "release":
-        version, from_development = _release_version(c, bump, group)
-    else:
-        version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
-    pullrequest.require_tag_absent(c, f"v{version}")
-    branch = f"{kind}/{version}"
-    _require_branch_unused(c, kind, branch)
-    first = _first_candidate(c, version) if rc else 1
+    with _at_the_tip_of(c, base) as git:
+        _require_base_current(c, base, f"{kind}-start", git)
+        if kind == "release":
+            _require_trunk_in_develop(c, base)
+        # The branch is named after the *final* version it will ship, whether or not the bump lands
+        # on rc1 first — the rc cycle happens on the branch, the name is what main gets.
+        if kind == "release":
+            version, from_development = _release_version(c, bump, group)
+        else:
+            version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
+        pullrequest.require_tag_absent(c, f"v{version}")
+        branch = f"{kind}/{version}"
+        _require_branch_unused(c, kind, branch)
+        first = _first_candidate(c, version) if rc else 1
     c.run(f"git checkout -b {branch}", echo=True)
     if from_development or first > 1:
         # Part arithmetic on a `.devN` version is wrong, and it only ever lands on rc1, so the first candidate
@@ -639,7 +673,8 @@ def _publish_tag(c: Context, tag: str, trunk: str) -> None:
         print(f"[gitflow] {tag} is already published and inside {trunk}; carrying on with the sync")
         return
     if not c.run(f"git rev-parse -q --verify refs/tags/{tag}", hide=True, warn=True).ok:
-        c.run(f"git tag {tag}", echo=True)
+        # The commit by name: the checkout is not on the trunk when another worktree has it.
+        c.run(f"git tag {tag} origin/{trunk}", echo=True)
     c.run(f"git push origin {tag}", echo=True)
 
 
@@ -724,8 +759,12 @@ def _finalize(c: Context, kind: str, group: str | None = None, allow_squash: boo
     pullrequest.require_merged(c, branch, trunk)
     c.run(f"git fetch origin {trunk}", echo=True)
     _require_merge_commit(c, branch, trunk, allow_squash)
-    c.run(f"git checkout {trunk}", echo=True)
-    c.run(f"git merge --ff-only origin/{trunk}", echo=True)
+    held = held_elsewhere(c, trunk)
+    if held is None:
+        c.run(f"git checkout {trunk}", echo=True)
+        c.run(f"git merge --ff-only origin/{trunk}", echo=True)
+    else:  # git refuses a second checkout of it, and nothing below needs one
+        print(f'[gitflow] {trunk} is checked out in {held}: bring it up to date there with `git -C "{held}" pull`')
     _publish_tag(c, tag, trunk)
 
     target = develop_branch()
@@ -808,10 +847,10 @@ def support_start(c: Context, version: str, base: str):
 
 def _support_hotfix_start(c: Context, support: str, bump: str, group: str | None = None) -> str:
     target = f"support/{support}"
-    c.run(f"git checkout {target}", echo=True)
-    _require_base_current(c, target, "support-hotfix-start")
-    version = next_version(current_version(c, group=group), bump, rc=False)
-    pullrequest.require_tag_absent(c, f"v{version}")
+    with _at_the_tip_of(c, target) as git:
+        _require_base_current(c, target, "support-hotfix-start", git)
+        version = next_version(current_version(c, group=group), bump, rc=False)
+        pullrequest.require_tag_absent(c, f"v{version}")
     branch = f"support-hotfix/{support}/{version}"
     c.run(f"git checkout -b {branch}", echo=True)
     bump_version(c, bump, group=group, tag=False, rc=False)

@@ -63,6 +63,20 @@ def current_branch(c: Context) -> str:
     return c.run("git rev-parse --abbrev-ref HEAD", hide=True).stdout.strip()
 
 
+def held_elsewhere(c: Context, branch: str) -> str | None:
+    """The path of another worktree that has `branch` checked out, or None. Git lets one worktree at a
+    time have a branch, so `git checkout` of one that is held elsewhere fails."""
+    if current_branch(c) == branch:
+        return None
+    path = ""
+    for line in c.run("git worktree list --porcelain", hide=True).stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line.removeprefix("worktree ")
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
 @dataclass(frozen=True)
 class PythonProject:
     name: str

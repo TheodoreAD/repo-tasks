@@ -59,6 +59,11 @@ placeholder. Nothing about versions happens: a feature never touches the version
 | **5. finalize**   | `gitflow.release-finalize`           | see below                                                                                                                                                                                                                    | tag `v<ver>` on `main`; `sync/v<ver>` pushed with a PR into `develop`; the release branch deleted          |
 | **6. sync**       | on GitHub                            | **merge commit**                                                                                                                                                                                                             | `develop` contains `main`, and holds the next development version (`<ver>` with its minor raised, `.dev0`) |
 
+**When another worktree has `develop` checked out**, step 1 runs `git checkout --detach develop` in
+place of the checkout, and when one has `main`, step 5 skips the checkout and the fast-forward. The
+rest is the same. See
+[a release from a second worktree](release-flow.md#a-release-from-a-second-worktree).
+
 **What step 1 decides, and refuses.** On a development `develop`, the release is the `--bump` part
 of the _latest release_, never lower than the development base:
 
@@ -84,7 +89,7 @@ git fetch origin main
 git merge-base --is-ancestor HEAD origin/main  # a merge commit leaves the branch inside main; else REFUSED
 git checkout main
 git merge --ff-only origin/main
-git tag v<ver> ; git push origin v<ver>
+git tag v<ver> origin/main ; git push origin v<ver>
 git fetch origin develop
 git checkout -b sync/v<ver> origin/develop     # cut from the TARGET, not from main
 git merge --no-ff -m "Merge v<ver> into develop" v<ver>

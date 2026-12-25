@@ -43,6 +43,7 @@ STATUS = "git status --porcelain"
 FOR_EACH_REF = 'git for-each-ref --format="%(refname:short)" refs/heads/release/*'
 ALL_RELEASES = 'git tag --list "v[0-9]*"'
 LS_REMOTE_RELEASES = 'git ls-remote --heads origin "refs/heads/release/*"'
+WORKTREES = "git worktree list --porcelain"
 PR_URL = "https://github.com/example/repo/pull/42"
 SHA = "0" * 40
 
@@ -72,6 +73,11 @@ def _gh_pr(base, head, title, body):
 
 def _ok(*commands):
     return {c: Result(exited=0) for c in commands}
+
+
+def _held_nowhere(branch="feature/x"):
+    """What `held_elsewhere` asks: which branch this is, and that no other worktree has the one wanted."""
+    return {**_rev_parse(branch), WORKTREES: Result(stdout=f"worktree /repo\nbranch refs/heads/{branch}\n", exited=0)}
 
 
 def _pr_state_command(branch):
@@ -169,13 +175,14 @@ def test_release_start_branches_off_develop_before_bumping_to_rc1(c):
     gitflow.release_start.body(c, bump="minor")
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert call_strings[0] == STATUS  # a dirty tree is refused before any branch is made
-    assert call_strings[1] == "git checkout develop"
-    assert call_strings[2] == "git remote"  # the stale-base check, then the same question for the trunk check
-    assert call_strings[3] == "git remote"
-    assert call_strings[4] == ALL_RELEASES  # what has shipped, which the release's version is counted from
-    assert call_strings[5] == "git tag --list v0.2.0"  # the final version's tag, which is the branch's name
+    assert call_strings[2] == WORKTREES  # another worktree that has develop would refuse the checkout
+    assert call_strings[3] == "git checkout develop"
+    assert call_strings[4] == "git remote"  # the stale-base check, then the same question for the trunk check
+    assert call_strings[5] == "git remote"
+    assert call_strings[6] == ALL_RELEASES  # what has shipped, which the release's version is counted from
+    assert call_strings[7] == "git tag --list v0.2.0"  # the final version's tag, which is the branch's name
     cut = call_strings.index("git checkout -b release/0.2.0")
-    assert set(_not_started("release/0.2.0")) & set(call_strings[6:cut])  # refused if it was started before
+    assert set(_not_started("release/0.2.0")) & set(call_strings[8:cut])  # refused if it was started before
     # A final develop version: rc1 is bump-my-version's own arithmetic for `minor`, no --new-version.
     assert call_strings[cut + 1].startswith("bump-my-version bump minor --config-file ")
     assert "--new-version" not in call_strings[cut + 1]
@@ -194,8 +201,8 @@ def test_a_start_refuses_a_dirty_tree_before_it_makes_a_branch(task):
 def test_hotfix_start_branches_off_main_and_bumps_straight_to_final(c):
     gitflow.hotfix_start.body(c, bump="patch")
     call_strings = [call[0][0] for call in c.run.call_args_list]
-    assert call_strings[1] == "git checkout main"
-    assert call_strings[3] == "git tag --list v0.1.1"
+    assert call_strings[3] == "git checkout main"
+    assert call_strings[5] == "git tag --list v0.1.1"
     cut = call_strings.index("git checkout -b hotfix/0.1.1")
     assert call_strings[cut + 1].startswith("bump-my-version bump patch --config-file ")
     assert call_strings[cut + 1].endswith(" --new-version 0.1.1")
@@ -214,6 +221,7 @@ def _start_context(behind: str, fetch_ok: bool = True) -> MockContext:
     answered so a start that passes it can run to the end."""
     return MockContext(
         run={
+            **_held_nowhere(),
             **_ok("git checkout develop", "git checkout -b release/0.2.0"),
             **_not_started("release/0.2.0"),
             STATUS: Result(stdout="", exited=0),
@@ -263,6 +271,7 @@ def test_a_hotfix_does_not_need_the_trunk_in_develop():
     """develop lacking main is the normal state while a hotfix is cut, so only a release asks."""
     c = MockContext(
         run={
+            **_held_nowhere(),
             **_ok("git checkout main", "git checkout -b hotfix/0.1.1", "git fetch origin main"),
             **_not_started("hotfix/0.1.1"),
             STATUS: Result(stdout="", exited=0),
@@ -358,6 +367,7 @@ def test_start_raises_before_branching_when_the_versions_tag_already_exists():
     the arithmetic land on a version main already shipped. Refused before any branch is cut."""
     c = MockContext(
         run={
+            **_held_nowhere(),
             **_ok("git checkout develop"),
             STATUS: Result(stdout="", exited=0),
             "git remote": Result(stdout="", exited=0),
@@ -589,7 +599,7 @@ def _finalize_context(
     body = f"Merging {tag} (main) into {target}. {target} now holds 0.3.0.dev0. Merge this with a merge commit."
     return MockContext(
         run={
-            **_rev_parse(current_branch),
+            **_held_nowhere(current_branch),
             **_pr_state(current_branch),
             "git fetch origin main": Result(exited=0),
             "git merge-base --is-ancestor HEAD origin/main": Result(exited=0 if merged_with_a_commit else 1),
@@ -602,7 +612,7 @@ def _finalize_context(
             f"git fetch origin tag {tag}": Result(exited=0),
             f"git merge-base --is-ancestor {tag} origin/main": Result(exited=0),
             f"git rev-parse -q --verify refs/tags/{tag}": Result(exited=1),
-            f"git tag {tag}": Result(exited=0),
+            f"git tag {tag} origin/main": Result(exited=0),
             f"git push origin {tag}": Result(exited=0),
             **_open_pr_query(sync_branch, open_sync_pr),
             f"git checkout {current_branch}": Result(exited=0),
@@ -626,11 +636,13 @@ def test_release_finalize_fetches_tags_opens_a_develop_pr_and_deletes_the_branch
         _pr_state_command("release/0.2.0"),
         "git fetch origin main",
         "git merge-base --is-ancestor HEAD origin/main",  # a merge commit leaves the branch inside main
+        "git rev-parse --abbrev-ref HEAD",
+        WORKTREES,  # another worktree that has main would refuse the checkout
         "git checkout main",
         "git merge --ff-only origin/main",
         "git ls-remote --tags origin refs/tags/v0.2.0",  # not published yet, so this run tags it
         "git rev-parse -q --verify refs/tags/v0.2.0",
-        "git tag v0.2.0",
+        "git tag v0.2.0 origin/main",
         "git push origin v0.2.0",
         "gh pr list --head sync/v0.2.0 --state open --json url --jq .[0].url",  # no sync pull request yet
         # merge_into (recorded, tested against real git) cuts sync/v0.2.0 from develop and merges the tag
@@ -704,7 +716,7 @@ def test_finalize_resumes_when_its_tag_is_already_published_inside_the_trunk(cap
     c = _finalize_context("release/0.2.0", "v0.2.0", published_tag=True)
     gitflow.release_finalize.body(c)
     call_strings = [call[0][0] for call in c.run.call_args_list]
-    assert "git tag v0.2.0" not in call_strings
+    assert "git tag v0.2.0 origin/main" not in call_strings
     assert "git push origin v0.2.0" not in call_strings
     assert any(s.startswith("gh pr create --base develop") for s in call_strings)
     assert "already published" in capsys.readouterr().out
@@ -813,11 +825,12 @@ def test_support_start_branches_off_the_given_base(c, capsys):
 def test_support_hotfix_start_branches_off_the_support_branch_before_bumping(c):
     gitflow.support_hotfix_start.body(c, support="1.4.x", bump="patch")
     call_strings = [call[0][0] for call in c.run.call_args_list]
-    assert call_strings[0] == "git checkout support/1.4.x"
-    assert call_strings[1] == "git remote"  # the stale-base check, which a support line gets too
-    assert call_strings[2] == "git tag --list v0.1.1"
-    assert call_strings[3] == "git checkout -b support-hotfix/1.4.x/0.1.1"
-    assert "--config-file" in call_strings[4]
+    assert call_strings[1] == WORKTREES
+    assert call_strings[2] == "git checkout support/1.4.x"
+    assert call_strings[3] == "git remote"  # the stale-base check, which a support line gets too
+    assert call_strings[4] == "git tag --list v0.1.1"
+    assert call_strings[5] == "git checkout -b support-hotfix/1.4.x/0.1.1"
+    assert "--config-file" in call_strings[6]
 
 
 def test_support_hotfix_finish_pr_mode_opens_a_pr_against_the_support_branch(capsys):
@@ -933,7 +946,7 @@ def test_hotfix_start_branches_off_the_configured_trunk(c, monkeypatch):
     `test_projects.py` owns whether the file parses; this owns whether gitflow asks."""
     monkeypatch.setattr(gitflow, "trunk_branch", lambda: "master")
     gitflow.hotfix_start.body(c, bump="patch")
-    assert c.run.call_args_list[1] == (("git checkout master",), {"echo": True})  # after the clean-tree question
+    assert c.run.call_args_list[3] == (("git checkout master",), {"echo": True})  # after the tree and the worktrees
 
 
 def test_feature_start_branches_off_the_configured_development_branch(c, monkeypatch):
@@ -1042,14 +1055,14 @@ def test_a_release_pr_squashed_into_the_trunk_is_refused_before_anything_is_tagg
     with pytest.raises(ValueError, match=r"squashed or rebased.*--allow-squash"):
         gitflow.release_finalize.body(c)
     call_strings = [call[0][0] for call in c.run.call_args_list]
-    assert "git tag v0.2.0" not in call_strings
+    assert "git tag v0.2.0 origin/main" not in call_strings
     assert "git checkout main" not in call_strings
 
 
 def test_allow_squash_goes_on_and_says_what_to_expect(capsys, syncback_calls):
     c = _finalize_context("release/0.2.0", "v0.2.0", merged_with_a_commit=False)
     gitflow.release_finalize.body(c, allow_squash=True)
-    assert "git tag v0.2.0" in [call[0][0] for call in c.run.call_args_list]
+    assert "git tag v0.2.0 origin/main" in [call[0][0] for call in c.run.call_args_list]
     assert "expect a conflict at the next sync" in capsys.readouterr().out
     assert [call[:5] for call in syncback_calls["merge"]] == [("v0.2.0", "develop", "sync/v0.2.0", True, None)]
 
