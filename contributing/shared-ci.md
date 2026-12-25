@@ -39,6 +39,9 @@ trusted publishing does not work from a reusable workflow ("cannot be used from 
 workflow at this time", the README of `pypa/gh-action-pypi-publish`, read 2026-12-23). A job that
 holds a secret should not change without somebody looking at it.]
 
+Since 2026-12-26 `main` moves only by a release or a hotfix, so a change to a shared workflow
+reaches the callers with a release. One that cannot wait is a hotfix.
+
 **A break needs a new name.** When a key of `[ci]` changes its meaning, make `ci-v2` and move the
 callers one at a time.
 

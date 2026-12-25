@@ -103,8 +103,10 @@ decoupled from any single repo's own dependency groups — the point of the runt
 "The runtime/dev-venv split"):
 
 ```shell
-uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks'
+uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@main'
 ```
+
+`@main` is the latest release. Without it you get `develop`, the work after it.
 
 `--with-executables-from invoke` is required, not optional — confirmed hands-on that
 `uv tool
@@ -121,7 +123,7 @@ tagged release); `inv repo-tasks.status`/`.version` inspect what's currently act
 independent of the shared global install:
 
 ```shell
-uv add --dev git+https://github.com/TheodoreAD/repo-tasks
+uv add --dev git+https://github.com/TheodoreAD/repo-tasks@main
 ```
 
 Git-as-artifact-store, no PyPI either way. Under this pinned path, `uv.lock` freezes an exact commit

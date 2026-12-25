@@ -14,6 +14,23 @@ need to repeat them here, only what's specific to this repo.
 - `inv quality.check` — CI-style gate alone, no mutations.
 - `inv quality.type-check` / `inv test.unit` / etc. — individual tasks, see `inv -l`.
 
+## Branches
+
+Gitflow. **`develop` takes the work and is GitHub's default branch**; `main` moves only by a release
+or a hotfix, and only when the owner asks for one.
+
+- Start a branch from `origin/develop` and bring it back by pull request into `develop`, described
+  with the `pr-scribe` skill, once its checks are green. An agent may merge that one. Plans, notes
+  and very small fixes go into `develop` directly.
+- A merge commit where the commits are small and well described, a squash for a branch that is one
+  concern and finished. A release, a hotfix and a `sync/*` are always a merge commit.
+- `develop` holds `X.Y.0.dev0`. Never merge `main` into it by hand: `inv gitflow.release-finalize`
+  opens the pull request that does. `inv semver.verify` says whether a version is right for its
+  branch, and CI runs it.
+- `inv ci.status --branch develop` before a push; without the option it reports on `main`.
+- What other repositories get comes from `main`: the tags they pin, and `inv ci.promote` for the
+  shared workflows. Details: [`contributing/release-flow.md`](contributing/release-flow.md).
+
 ## Where things are written down
 
 - `README.md` — what the tasks are and how to use them.
