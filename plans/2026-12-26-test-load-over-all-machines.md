@@ -215,6 +215,11 @@ user on them; then a scheduler that is always on earns its keep. For the record:
    of what the asking run has read, not of the last 30 s of the machine; a run is one part.
    - [UNVERIFIED: `--client-alive` over a real ssh connection, the sensor server of a real machine,
      a system with systemd older than 253, and anything on the Linux machine.]
+   - **Taking the lease into use on the Linux machine starts with a trial** of `--client-alive` over
+     real ssh, with the sensor server.
+   - [DEFERRED: a run whose inner process dies without a report is told as "it met its memory limit"
+     (`outcome`, `ended.code is None`), whatever ended it, which can mislead whoever reads the
+     record. Seen as a case on Windows; the same branch serves Linux.]
    - [DEFERRED: thinning old records; step 2 writes what there is to thin.]
    - [DEFERRED: priority. A ledger run lowers its own; a leased run keeps the normal one, and takes
      no slot that would lower it.]
