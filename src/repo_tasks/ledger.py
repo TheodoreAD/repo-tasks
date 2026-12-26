@@ -44,6 +44,9 @@ else does), and a run that cannot use it carries on without.
   `precommit` and `related` from their first step to the end of the process; a `pytest` started by
   hand, through the plugin in `repo_tasks_pytest`; and a repo's own heavy task, through `slot`.
 
+Memory is not counted here. `lease run` (`repo_tasks_lease`) promises it, and lives beside this one
+without either waiting for the other: `contributing/lease.md`, "Beside the ledger".
+
 Where it lives: `$XDG_STATE_HOME/repo-tasks/ledger`, else `~/.local/state/repo-tasks/ledger`, on
 every OS — the family follows the XDG directories on Windows too, and a slot is state, not cache.
 Everything that varies is a parameter: the directory, the clock, the liveness probe, the machine's

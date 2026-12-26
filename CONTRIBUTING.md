@@ -41,6 +41,9 @@ tab, so this is what keeps a failed run from going unnoticed; see
   change can affect: the measured cost of the full gate, how a change maps to tests, the rule that
   anything unattributable runs everything and why a selector that selects too little is a silent
   pass, and what is deliberately not built yet.
+- [`contributing/lease.md`](contributing/lease.md) — `lease run`: why the limit is set the way it is
+  on each system, how a holder is known to be alive, what tells the exit codes apart, and how it
+  lives beside the ledger.
 - [`contributing/test-loop.md`](contributing/test-loop.md) — when to run how much: the three sizes
   of run, what makes a selection grow back into the whole suite, and what to read after each merge
   and each batch of work.
