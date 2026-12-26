@@ -44,3 +44,10 @@ None.
 
 Waiting for it: `docs/decisions/4.md` in agent-skills, uncommitted in the worktree
 `decision-ledger`. After the release, agent-skills raises its repo-tasks version.
+
+## Migrated to
+
+- `src/repo_tasks/docs.py`, the comment on `_SCHEME_RE`: what counts as external, and why two
+  characters.
+- `tests/unit/test_docs.py`: the cases.
+- Not migrated: the rejected `pic:` list entry, which the scheme rule makes plain.
