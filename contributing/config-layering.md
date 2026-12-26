@@ -64,6 +64,17 @@ in the table has an additive twin (`extend-select`, `extend-per-file-ignores`, `
 and the ruff stub names the ones that do not. A repo that sets `select` or the `banned-api` table
 restates the whole thing, which is a trap the stub's comment is the only warning of.]
 
+**The bases keep ruff and dprint out of `.claude/worktrees`**, the other checkouts of the same repo
+that agent sessions work in: a format run in the main checkout once rewrote 25 files of another
+session's. Probed on 2026-12-26 with no global git ignore: ruff and dprint walked in, pyrefly did
+not, and the shell, Dockerfile and workflow linters are handed git's file list, which never holds a
+nested checkout's files. Ruff's entry is `../**/.claude/worktrees`, out of the base's own folder;
+`**/` alone looked right on Windows and did nothing on Linux. **Biome walks in where a JavaScript
+root is the repo root**, and stops on the nested `biome.json` it finds there. That exclude cannot
+ship in `biome-base.json`: a base carries no `files.includes`, since Biome concatenates the lists
+and a base's `**` would widen a repo that narrows its own. Such a repo adds
+`"!**/.claude/worktrees"` to its own `biome.json`.
+
 ## Why a base is written for its own directory, and named `*-base.*`
 
 [DECISION: **every path inside a base is relative to `.repo-tasks/`.** A tests tier is
