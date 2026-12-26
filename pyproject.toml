@@ -1,6 +1,6 @@
 [project]
 name = "repo-tasks"
-version = "0.16.0"
+version = "0.16.1"
 requires-python = ">=3.11"
 # The platforms this actually claims, each exercised by a CI job. Windows is not claimed, and the
 # reasons are concrete rather than caution — see plans/. macOS is wanted and not claimed: nothing
