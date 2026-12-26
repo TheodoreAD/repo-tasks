@@ -22,6 +22,9 @@ dependencies = [
 
 [project.scripts]
 repo-tasks = "repo_tasks.cli:program.run"
+# Its own top-level module of standard library Python, so that the file can also be copied to another
+# machine and run there.
+lease = "repo_tasks_lease:main"
 
 # Loads in every pytest run of an environment that has repo-tasks, and does nothing unless the
 # machine set REPO_TASKS_LEDGER. Its own top-level package: importing anything under `repo_tasks`
@@ -92,6 +95,9 @@ dev = [
   # (via pyramid's `<82`), holding two advisories open that nothing here could fix. The JSON branch
   # is served by a stub instead; see contributing/test-tiers.md.
   "pypiserver>=2.4.1",
+  # Property tests of the pure decisions in `repo_tasks_lease`. Not in the manifest above: no
+  # consumer needs it.
+  "hypothesis",
   "testcontainers>=4.15.0",
 ]
 
@@ -118,7 +124,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/repo_tasks", "src/repo_tasks_pytest"]
+packages = ["src/repo_tasks", "src/repo_tasks_pytest", "src/repo_tasks_lease.py"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "pyproject.toml" = "repo_tasks/pyproject.toml"

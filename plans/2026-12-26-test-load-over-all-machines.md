@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 updated: 2026-12-26
 ---
 
@@ -206,7 +206,19 @@ user on them; then a scheduler that is always on earns its keep. For the record:
    It needs nothing but Python, so it can be sent over ssh and started there. **It takes over from
    the pilot in the private game repo**: the look at the machine, the lock, the scope with its
    limits, the number of workers and the end with the connection. The pilot keeps the tree, the
-   parts and the results. Proven by the two trials above as real tests, on both systems.
+   parts and the results. Proven by the two trials above as real tests, on both systems. **Built**:
+   `src/repo_tasks_lease.py`, with the reasons in
+   [`contributing/lease.md`](../contributing/lease.md) and its proof in
+   `tests/integration/test_lease_integration.py`, which is run by hand on both systems since CI runs
+   no integration tier. What was built otherwise than written above: over ssh the client's sign of
+   life is asked for with `--client-alive 45` and not switched on by itself; the watts are the mean
+   of what the asking run has read, not of the last 30 s of the machine; a run is one part.
+   - [UNVERIFIED: `--client-alive` over a real ssh connection, the sensor server of a real machine,
+     a system with systemd older than 253, and anything on the Linux machine.]
+   - [DEFERRED: thinning old records; step 2 writes what there is to thin.]
+   - [DEFERRED: priority. A ledger run lowers its own; a leased run keeps the normal one, and takes
+     no slot that would lower it.]
+   - [DEFERRED: the pilot in the private game repo takes the lease over from here.]
 2. **The record of files and tests**, from the pytest plugin, and `inv test.report`: what grew
    slower or larger, what waited, what was hot.
 3. **The ledger grants by memory and heat** on this machine, with the worker limit as a ceiling

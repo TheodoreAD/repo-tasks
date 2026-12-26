@@ -551,6 +551,58 @@ from repo_tasks.ledger import slot
 def lint_maps(c): ...
 ```
 
+**One command under a lease of memory.** `lease run` starts a command only when the memory it asks
+for is free, holds it to that with a limit of the operating system (a job object on Windows, a
+systemd user scope on Linux, no administrator rights), and records what happened:
+
+```shell
+lease run --memory 3000 --workers 1-4 --minutes 20 -- inv test.unit
+```
+
+- `--memory` is the most the command and everything it starts may hold, in MB. `--minutes` is the
+  longest it may run. Both are required.
+- `--workers` is a count or a range, 1 where left out. The command finds the granted number in
+  `REPO_TASKS_LEASE_WORKERS` and `PYTEST_XDIST_AUTO_NUM_WORKERS`, so `pytest -n auto` obeys.
+- A run that does not fit now waits in line, first come first served, for 30 minutes or `--wait`
+  minutes. `--wait 0` asks once.
+- The command reads nothing from stdin.
+- **Over ssh, pass `--client-alive 45`** and send a line at least that often: the run ends when
+  stdin is silent for that long or closes.
+  `(while echo; do sleep 15; done) | ssh <host> lease run
+  --client-alive 45 …` does it by hand.
+  Without the flag, a lost connection is only noticed when the server hangs up the session.
+
+| Exit code         | What happened                                                  | The way out                                                                        |
+| :---------------- | :------------------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| **the command's** | It ran to its own end inside its limits (its 75 or 76 as 1)    | Read the command's output                                                          |
+| **75**            | Not run: no lease in time, too large for the machine, no limit | The `[lease] not run:` line says which: wait longer, ask for less, fix the machine |
+| **76**            | Ended by its limit of memory or time, or stopped               | The line says which: raise `--memory` or `--minutes`, or run less at a time        |
+
+A machine's own settings are in `~/.config/repo-tasks/lease.toml` (under `$XDG_CONFIG_HOME` where
+set), and every one has a default:
+
+```toml
+reserve-mb = 8000 # nobody is promised this; default: an eighth of the memory, at least 4096
+max-workers = 6 # all leases together; default: 80 percent of the logical cores
+max-memory-mb = 16000 # all leases together; default: no limit beside the reserve
+
+[heat] # no heat line unless it is written
+line-c = 70 # over this, nothing new starts but one worker on an otherwise free machine
+add-below-watts = 40 # a run gets more than its least workers only below this
+url = "http://127.0.0.1:8085/data.json" # a LibreHardwareMonitor web server, with its sensor ids
+temperature = "/sensor/id" # without `url`, files in millidegrees and microwatts
+watts = "/sensor/id"
+```
+
+The record is one file of JSON lines per run under `~/.local/state/repo-tasks/runs/<day>/`.
+
+**The lease and the ledger do not know of each other yet.** A lease counts memory and its own
+workers; the ledger counts the workers of its slots. Neither waits for the other: a command under a
+lease takes no slot, and a `lease run` inside a slot asks for no more workers than the slot has.
+
+`lease` is one file of Python 3.11 that needs only the standard library, so it can be copied to
+another machine and started there: `python3 repo_tasks_lease.py run …`.
+
 **Full speed on Windows.** Windows keeps a process without a visible window, which is every run an
 agent starts, on the processor's efficiency cores. Where asked, a pytest run of an environment with
 repo-tasks, and a `ledger.slot` body, ask it not to, for their own processes only; no setting of
