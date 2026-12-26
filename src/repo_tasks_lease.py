@@ -5,6 +5,7 @@ One file that needs nothing but the standard library, so it can be copied to ano
 started there with that machine's own Python. `contributing/lease.md` has the reasons.
 """
 
+import argparse
 import contextlib
 import ctypes
 import json
@@ -21,7 +22,7 @@ from collections.abc import Callable, Generator, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, NoReturn
 
 # The two codes that are the lease's own. A command that exits with one of them is reported as 1, so
 # that neither is ever mistaken for the command's result, and neither is ever 0.
@@ -425,6 +426,8 @@ class Store:
         if abandoned:
             with contextlib.suppress(OSError):
                 path.unlink()
+                if path.name.startswith("lease-"):
+                    (self.directory / f"report-{path.stem.removeprefix('lease-')}").unlink()  # its run's
             return None
         if not isinstance(data, dict) or self.clock() > _number_of(data, "ends") + _GRACE:  # pyright: ignore[reportUnknownArgumentType]
             return None
@@ -635,6 +638,7 @@ class LimitedRun:
         check = subprocess.run(
             ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "true"],
             env=env,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             check=False,
         )
@@ -1034,11 +1038,355 @@ def _job_usage(name: str) -> tuple[int, int]:
     return used, committed
 
 
+# -- the record: one file of JSON lines per run ----------------------------------------------------
+
+
+class Record:
+    """`runs/<day>/<run>.jsonl`, written as things happen, so a crash leaves what was known. A record
+    that cannot be written never fails a run."""
+
+    def __init__(self, state: Path, ident: str, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+        self.ident = ident
+        self.path = state / "runs" / time.strftime("%Y-%m-%d", time.gmtime(clock())) / f"{ident}.jsonl"
+
+    def line(self, record: str, **what: object) -> None:
+        row = {"v": 1, "record": record, "id": self.ident, "t": round(self.clock(), 1), **what}
+        with contextlib.suppress(OSError):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+
+
+def _tree() -> dict[str, str]:
+    """The repository and tree the run was asked in, where it was asked in one."""
+    # Never this process's stdin: on Windows a child that looks at a pipe somebody is reading waits for it.
+    command = ["git", "rev-parse", "--show-toplevel", "HEAD^{tree}"]
+    try:
+        said = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    lines = said.stdout.split("\n")
+    return {"repo": Path(lines[0]).name, "tree": lines[1]} if said.returncode == 0 else {}
+
+
+def _machine_line(asking: Asking, held: Sequence[dict[str, object]]) -> dict[str, object]:
+    facts = asking.facts()
+    temperature, watts = asking.sensors(asking.settings)
+    row: dict[str, object] = {
+        "available_mb": facts.available_mb,
+        "promised_mb": int(sum(_number_of(one, "limit_mb") for one in held)),
+        "leases": len(held),
+        "temperature_c": temperature,
+        "watts": watts,
+    }
+    if sys.platform != "win32":
+        row["load"] = os.getloadavg()[0]
+        with contextlib.suppress(OSError, ValueError, IndexError):
+            some = Path("/proc/pressure/memory").read_text(encoding="utf-8").split("\n")[0]
+            row["memory_pressure"] = float(some.split("avg10=")[1].split()[0])
+    return row
+
+
+# -- who is still asking ---------------------------------------------------------------------------
+
+
+class Stop:
+    """Why a run has to end before its command does: a signal, or a client that has gone silent."""
+
+    def __init__(self, client_alive: float | None = None, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._within = client_alive
+        self._heard = clock()
+        self._signal = ""
+
+    def heard(self) -> None:
+        self._heard = self._clock()
+
+    def gone(self) -> None:
+        self._heard = -float("inf")
+
+    def signalled(self, number: int, _frame: object = None) -> None:
+        self._signal = f"stopped by signal {number}"
+
+    def client_lost(self) -> str:
+        if self._within is None or self._clock() - self._heard <= self._within:
+            return ""
+        return "the client is gone"
+
+    def __call__(self) -> str:
+        return self._signal or self.client_lost()
+
+    def listen(self) -> None:
+        """Catch the signals that end a session, and read the client's signs of life from stdin."""
+        for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+            if number := getattr(signal, name, None):
+                signal.signal(number, self.signalled)
+        if self._within is None:
+            return
+
+        def read() -> None:
+            with contextlib.suppress(OSError):
+                while os.read(0, 1024):
+                    self.heard()
+            self.gone()
+
+        self.heard()
+        threading.Thread(target=read, daemon=True).start()
+
+
+# -- the command -----------------------------------------------------------------------------------
+
+
+def outcome(ended: Ended, stopped: tuple[str, str] | None) -> tuple[str, int, str]:
+    """How a run ended, as (ending, exit code, why). `stopped` is (ending, why) where the holder
+    ended it. Only a command that came to its own end inside its limits passes its code on."""
+    if stopped is not None:
+        return stopped[0], LIMIT_EXIT, stopped[1]
+    if ended.limit_hit or ended.code is None:
+        return "limit", LIMIT_EXIT, "it met its memory limit"
+    code = ended.code
+    if code < 0:
+        code = 128 - code
+    if code in (NOT_RUN_EXIT, LIMIT_EXIT):
+        code = 1
+    return ("passed" if code == 0 else "failed"), code, ""
+
+
+def newest(leases: Sequence[dict[str, object]], ident: str) -> bool:
+    """Whether the lease `ident` is the last one that was granted, the one to end when the machine
+    runs short."""
+    last = max(leases, key=lambda one: (_number_of(one, "since"), str(one.get("id"))), default=None)
+    return last is not None and last.get("id") == ident
+
+
+@dataclass(frozen=True)
+class Order:
+    """What `lease run` was asked."""
+
+    command: list[str]
+    request: Request
+    minutes: float
+    wait_minutes: float
+    client_alive: float | None
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:  # pyrefly: ignore[missing-override-decorator]  (3.12)
+        self.print_usage(sys.stderr)
+        self.exit(NOT_RUN_EXIT, f"{self.prog}: error: {message}\n")
+
+
+def parse_order(args: Sequence[str]) -> Order:
+    parser = _Parser(
+        prog="lease",
+        description="Run one command under a promise of memory, with a hard limit behind it.",
+        epilog=f"Exit codes: the command's own; {NOT_RUN_EXIT}, not run; {LIMIT_EXIT}, ended by its limit of memory "
+        "or time, or stopped.",
+    )
+    run = parser.add_subparsers(dest="action", required=True, parser_class=_Parser).add_parser(
+        "run", help="ask for a lease and run the command under it", epilog="The command follows `--`."
+    )
+    run.add_argument("--memory", type=int, required=True, metavar="MB", help="the most the command may hold")
+    run.add_argument(
+        "--workers", default="1", type=parse_workers, metavar="LEAST-MOST", help="workers it wants (default 1)"
+    )
+    run.add_argument("--minutes", type=float, required=True, help="the longest it may run")
+    run.add_argument(
+        "--wait", type=float, default=30.0, metavar="MINUTES", help="the longest to wait in line (default 30)"
+    )
+    run.add_argument(
+        "--client-alive",
+        type=float,
+        metavar="SECONDS",
+        help="end the run when stdin brings nothing for this long, or closes; for a run over ssh, with 45",
+    )
+    cut = args.index("--") if "--" in args else len(args)
+    options = parser.parse_args(list(args[:cut]))
+    command = list(args[cut + 1 :])
+    if not command:
+        parser.error("no command after `--`")
+    if options.memory < 1 or options.minutes <= 0 or options.wait < 0:
+        parser.error("memory and minutes must be more than nothing, and a wait not less")
+    least, most = options.workers
+    return Order(command, Request(options.memory, least, most), options.minutes, options.wait, options.client_alive)
+
+
+def under_the_ledger(request: Request, env: dict[str, str]) -> Request:
+    """Inside a slot of the ledger, never more workers than the slot was granted."""
+    held = env.get("REPO_TASKS_LEDGER_WORKERS", "")
+    if not env.get("REPO_TASKS_LEDGER_HELD") or not held.isdigit() or int(held) < 1:
+        return request
+    most = min(request.most_workers, int(held))
+    return Request(request.memory_mb, min(request.least_workers, most), most)
+
+
+def command_env(env: dict[str, str], ident: str, memory_mb: int, workers: int) -> dict[str, str]:
+    """The environment of the command: its workers, for itself, for `pytest -n auto` and for the
+    ledger, which then takes no slot under this run."""
+    return {
+        **env,
+        "REPO_TASKS_LEASE": ident,
+        "REPO_TASKS_LEASE_MEMORY_MB": str(memory_mb),
+        "REPO_TASKS_LEASE_WORKERS": str(workers),
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": str(workers),
+        "REPO_TASKS_LEDGER_HELD": str(os.getpid()),
+        "REPO_TASKS_LEDGER_WORKERS": str(workers),
+    }
+
+
+_GUARD_EVERY, _SAMPLE_EVERY = 1.0, 5.0
+
+
+def _watch(
+    asking: Asking, run: LimitedRun, record: Record, order: Order, ident: str, stop: Stop
+) -> tuple[Ended, tuple[str, str] | None]:
+    """Watch a started run to its end: its time, its client, the machine's last memory, and a line of
+    the machine every 5 s."""
+    deadline = time.monotonic() + order.minutes * 60
+    guard_at, sample_at = 0.0, 0.0
+    stopped: tuple[str, str] | None = None
+    while not run.poll():
+        now = time.monotonic()
+        if why := stop():
+            stopped = ("connection", why)
+        elif now >= deadline:
+            stopped = ("time", f"it ran for its {order.minutes:g} minutes")
+        elif now >= guard_at:
+            guard_at = now + _GUARD_EVERY
+            with contextlib.suppress(OSError):
+                with asking.store.mutex():
+                    held = asking.store.leases()
+                facts = asking.facts()
+                if facts.available_mb < asking.settings.reserve(facts.total_mb) // 2 and newest(held, ident):
+                    stopped = ("limit", f"the machine was down to {facts.available_mb} MB, and this run was the newest")
+                if now >= sample_at:
+                    sample_at = now + _SAMPLE_EVERY
+                    record.line("machine", **_machine_line(asking, held))
+        if stopped is not None:
+            run.stop()
+            break
+        time.sleep(0.05)
+    return run.ended(), stopped
+
+
+def _inside_a_lease(store: Store, env: dict[str, str]) -> bool:
+    ident = env.get("REPO_TASKS_LEASE", "")
+    if not ident.replace("-", "").isalnum():
+        return False
+    with store.mutex():
+        return any(one.get("id") == ident for one in store.leases())
+
+
+def _tell(line: str) -> None:
+    print(f"[lease] {line}", file=sys.stderr, flush=True)
+
+
+def _not_run(record: Record | None, why: str, waited: float = 0.0) -> int:
+    _tell(f"not run: {why}")
+    if record is not None:
+        record.line("run", result="not run", reason=why, waited=round(waited, 1))
+    return NOT_RUN_EXIT
+
+
+def run_order(order: Order, env: dict[str, str], home: Path) -> int:
+    state = state_dir(env, home)
+    store = Store(state / "leases")
+    if _inside_a_lease(store, env):
+        # Already under a limit and counted: a second lease would wait for its own parent's memory.
+        _tell("inside a lease already; running under that one")
+        executable = shutil.which(order.command[0])
+        if executable is None:
+            return _not_run(None, f"no such command: {order.command[0]}")
+        code = subprocess.run([executable, *order.command[1:]], check=False).returncode
+        return outcome(Ended(code, False, None), None)[1]
+    ident = f"{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{os.urandom(3).hex()}"
+    record = Record(state, ident)
+    try:
+        settings = read_settings(config_dir(env, home) / "lease.toml")
+    except SettingsError as error:
+        return _not_run(None, f"{config_dir(env, home) / 'lease.toml'}: {error}")
+    stop = Stop(order.client_alive)
+    stop.listen()
+    asking = Asking(store, settings, stopped=stop)
+    request = under_the_ledger(order.request, env)
+    facts = read_facts()
+    record.line(
+        "run",
+        start=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        command=order.command,
+        folder=str(Path.cwd()),
+        system=sys.platform,
+        cores=facts.cores,
+        memory_total_mb=facts.total_mb,
+        asked={"memory_mb": request.memory_mb, "workers": [request.least_workers, request.most_workers]},
+        minutes=order.minutes,
+        **_tree(),
+    )
+    asked_at = time.monotonic()
+    try:
+        lease = acquire(asking, request, ident=ident, minutes=order.minutes, wait_minutes=order.wait_minutes)
+    except (NotRunError, OSError) as error:
+        return _not_run(record, str(error), time.monotonic() - asked_at)
+    try:
+        return _run_under(asking, lease, order, env, record, stop, time.monotonic() - asked_at)
+    finally:
+        lease.close()
+
+
+def _run_under(
+    asking: Asking, lease: _Owned, order: Order, env: dict[str, str], record: Record, stop: Stop, waited: float
+) -> int:
+    ident, memory = record.ident, order.request.memory_mb
+    workers = int(_number_of(lease.data, "workers"))
+    run = LimitedRun(
+        order.command,
+        memory,
+        ident=ident,
+        seconds=order.minutes * 60,
+        report=asking.store.directory / f"report-{ident}",
+        env=command_env(env, ident, memory, workers),
+    )
+    try:
+        try:
+            where = run.start()
+            with asking.store.mutex():
+                lease.write(where=where)
+        except (LimitError, OSError) as error:
+            return _not_run(record, str(error), waited)
+        _tell(f"{memory} MB and {workers} worker(s); record: {record.path}")
+        started = time.monotonic()
+        run.go()
+        ended, stopped = _watch(asking, run, record, order, ident, stop)
+    finally:
+        run.close()
+        with contextlib.suppress(OSError):
+            run.report.unlink()
+    ending, code, why = outcome(ended, stopped)
+    seconds = round(time.monotonic() - started, 1)
+    record.line(
+        "part",
+        workers=workers,
+        memory_mb=memory,
+        peak_mb=ended.peak_mb,
+        ending=ending,
+        code=ended.code,
+        seconds=seconds,
+    )
+    record.line("run", result=ending, reason=why, seconds=seconds, waited=round(waited, 1))
+    if code == LIMIT_EXIT:
+        peak = f"; it reached {ended.peak_mb} MB of {memory}" if ended.peak_mb is not None else ""
+        _tell(f"ended by its limit: {why}{peak}")
+    return code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["_child"]:
+        signal.signal(signal.SIGINT, lambda *_: None)  # Ctrl-C is the command's and the holder's to act on
         return _child(args[1:])
-    return NOT_RUN_EXIT
+    order = parse_order(args)
+    return run_order(order, dict(os.environ), Path.home())
 
 
 if __name__ == "__main__":

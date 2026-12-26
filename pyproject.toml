@@ -22,6 +22,9 @@ dependencies = [
 
 [project.scripts]
 repo-tasks = "repo_tasks.cli:program.run"
+# Its own top-level module of standard library Python, so that the file can also be copied to another
+# machine and run there.
+lease = "repo_tasks_lease:main"
 
 # Loads in every pytest run of an environment that has repo-tasks, and does nothing unless the
 # machine set REPO_TASKS_LEDGER. Its own top-level package: importing anything under `repo_tasks`
