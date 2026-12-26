@@ -167,6 +167,19 @@ def test_relative_links_skips_external_but_keeps_a_same_file_anchor():
     assert docs._relative_links(text) == [(1, "#a-heading")]
 
 
+@pytest.mark.parametrize(
+    "target", ["pic:e56f482e926999fa.png", "data:image/png;base64,AAAA", "obsidian://open?vault=x", "file:///etc/hosts"]
+)
+def test_relative_links_takes_any_uri_scheme_as_external(target):
+    assert docs._relative_links(f"![a picture]({target})\n") == []
+
+
+@pytest.mark.parametrize("target", ["C:/x.md", "missing.md", "docs/a:b.md"])
+def test_relative_links_keeps_a_path_that_only_looks_like_a_scheme(target):
+    # A drive letter is one character, and a colon after a slash starts no scheme.
+    assert docs._relative_links(f"[x]({target})\n") == [(1, target)]
+
+
 def test_relative_links_skips_fenced_blocks():
     # A code sample showing markdown syntax is documentation, not a link this repo has to keep
     # working — CONTRIBUTING.md and the plan-docs convention are both full of them.
