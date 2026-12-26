@@ -480,8 +480,8 @@ It exists because push-triggered CI on a repo with direct-to-main pushes fails s
 watches the Actions tab.
 
 [DECISION: standalone, not wired into `gitflow`'s push paths. gitflow's `--push` steps cover the
-release flow, which is not where these pushes happen — direct pushes to `main` are. A preflight in
-gitflow would guard the path that needs it least.]
+release flow, which is not where these pushes happened — direct pushes to `main` were, until
+2026-12-26. A preflight in gitflow would guard the path that needs it least.]
 
 ### Action currency has two halves, and each is blind to the other
 
@@ -554,8 +554,8 @@ thing standing between a failed push-triggered run and nobody noticing.
 
 ### The dependency audit runs as its own workflow
 
-`security.yml` runs the audit on push to `main` and on manual dispatch; `security-reusable.yml`
-holds the actual job and every other repo in the family calls it.
+`security.yml` runs the audit on push to `main` and `develop` and on manual dispatch;
+`security-reusable.yml` holds the actual job and every other repo in the family calls it.
 
 [DECISION: a separate workflow, not a step in `ci.yml`. The separation is the signal, not tidiness:
 GitHub gives every workflow its own check run, its own name against the commit, and its own badge,
@@ -615,8 +615,8 @@ whole dev group to shell out to one uv subcommand, and would restrict the workfl
 `canary.yml` checks out `scaffoldapy` beside this repo, installs **this checkout** as the global
 `repo-tasks` uv tool, and runs that consumer's `inv test.integration` — the tier that renders every
 template combination for real and asserts each generated repo's own `inv quality.check` exits 0. On
-push to `main`, on pull requests, and on manual dispatch; unscheduled, per the decision two sections
-up.
+push to `main` and `develop`, on pull requests, and on manual dispatch; unscheduled, per the
+decision two sections up.
 
 It is the only thing here that asks what a change does to a repo this package **generates**, rather
 than to a repo that merely uses it, and the only check that can fail before the change reaches one.
@@ -631,9 +631,8 @@ tool is therefore swapping the thing under test, with nothing in the consumer to
 
 [DECISION: its own workflow, for the reason the dependency audit gives above — GitHub gives each
 workflow its own check run, so `CI ✓` beside `Canary ✗` already reads as "this repo is fine, what it
-does to a consumer is not". `pull_request` is in the trigger list even though this repo pushes
-straight to `main` and reviews no PRs: it costs nothing and is what makes it a pre-merge gate the
-day a PR is used, which is how the plan asked for it.]
+does to a consumer is not". `pull_request` is in the trigger list so that it is a pre-merge gate:
+since 2026-12-26 work reaches `develop` by pull request.]
 
 [DECISION: `scaffoldapy`'s default branch, not a pinned ref. The question the job asks is "does this
 change break the consumer as it stands today", and a pin answers it about a consumer that no longer

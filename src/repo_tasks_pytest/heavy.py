@@ -3,27 +3,18 @@ records. A file with recorded seconds is collected first, longest first, so unde
 minute zero instead of being the tail the other workers wait for. A repo recording none keeps
 pytest's order. Lenient where the file is wrong: the tasks that read it say what is wrong."""
 
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-
-def table(root: Path) -> dict[str, object]:
-    """The `[test]` table, empty where there is none."""
-    try:
-        data = tomllib.loads((root / "repo-tasks.toml").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    test = data.get("test")
-    return cast(dict[str, object], test) if isinstance(test, dict) else {}
+from .repo_toml import read_test_table
 
 
 def declared(root: Path) -> list[tuple[str, float]]:
     """(path glob, seconds) of each heavy entry; 0 where it records none."""
-    entries = table(root).get("heavy")
+    entries = read_test_table(root).get("heavy")
     found: list[tuple[str, float]] = []
     for entry in cast(list[object], entries) if isinstance(entries, list) else []:
         fields = cast(dict[str, object], entry) if isinstance(entry, dict) else {"path": entry}

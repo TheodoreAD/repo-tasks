@@ -9,7 +9,7 @@ instead of reaching the next release.
 
 from invoke import Context, task
 
-from .projects import current_branch, develop_branch, trunk_branch
+from .projects import current_branch, develop_branch, next_part, trunk_branch
 from .refusal import Refusal
 from .tags import latest_release, released_versions
 from .version import Version, current_version, later, next_development, set_version
@@ -201,13 +201,14 @@ def verify(c: Context, group: str | None = None, branch: str | None = None):
 @task(
     help={
         "group": "Version group to move (default: the repo's own root project)",
-        "version": "The development version to state, X.Y.Z.dev0 (default: the minor after the latest release)",
+        "version": "The development version to state, X.Y.Z.dev0 (default: the one after the latest release)",
     }
 )
 def set_next(c: Context, group: str | None = None, version: str | None = None):
     """Put the version file on the development line: the next minor after the latest release, as
     `X.Y.0.dev0`, committed. What the sync after a release does for you, for a repository that is
-    adopting this or whose branch was moved off it by a careless merge.
+    adopting this or whose branch was moved off it by a careless merge. With `[branches] next = "patch"`
+    in `repo-tasks.toml` it is the next patch instead.
 
     Never lowers the version: when the file already holds a later one (a development base raised to a
     major on purpose) that stays, since the later of two always wins. `--version` states one outright
@@ -217,7 +218,7 @@ def set_next(c: Context, group: str | None = None, version: str | None = None):
     if version is None:
         if latest is None:
             raise Refusal("no release has been tagged yet, so there is no next version to derive — pass --version")
-        version = next_development(latest.pep440())
+        version = next_development(latest.pep440(), next_part())
     wanted = Version.parse(version)
     if not wanted.is_development:
         raise Refusal(f"{version!r} is not a development version — expected X.Y.Z.dev0")

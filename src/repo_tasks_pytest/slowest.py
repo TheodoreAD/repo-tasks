@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import pytest
 
 from . import heavy
+from .repo_toml import read_test_table
 
 SHOWN = 10
 # A run of a few tests is someone looking at them: their times are in `--durations`.
@@ -57,7 +58,7 @@ class Slowest:
 
 def declared(root: Path) -> tuple[str, ...] | None:
     """The repo's heavy list where it asks for the table, else None."""
-    if heavy.table(root).get("slowest") is not True:
+    if read_test_table(root).get("slowest") is not True:
         return None
     return tuple(path for path, _ in heavy.declared(root))
 

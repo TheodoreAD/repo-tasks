@@ -103,8 +103,10 @@ decoupled from any single repo's own dependency groups — the point of the runt
 "The runtime/dev-venv split"):
 
 ```shell
-uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks'
+uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@main'
 ```
+
+`@main` is the latest release. Name it: the default branch may become `develop`, the work after it.
 
 `--with-executables-from invoke` is required, not optional — confirmed hands-on that
 `uv tool
@@ -121,7 +123,7 @@ tagged release); `inv repo-tasks.status`/`.version` inspect what's currently act
 independent of the shared global install:
 
 ```shell
-uv add --dev git+https://github.com/TheodoreAD/repo-tasks
+uv add --dev git+https://github.com/TheodoreAD/repo-tasks@main
 ```
 
 Git-as-artifact-store, no PyPI either way. Under this pinned path, `uv.lock` freezes an exact commit
@@ -435,9 +437,10 @@ follows:
 [branches]
 trunk = "master" # default: main — gitflow, trunkflow, ci.status and release.push-tag all read it
 develop = "develop" # default: develop — gitflow only; trunkflow has no such branch
+next = "minor" # default: minor — what develop moves on by after a release; "patch" to stay on X.Y.*
 ```
 
-Both keys are optional and the defaults are this family's convention, so a repo following it writes
+All three are optional and the defaults are this family's convention, so a repo following it writes
 nothing. Without the setting a repo on `master` could not use `inv gitflow.*` at all — its trunk was
 ~20 string literals with no flag to override — and had to pass `--branch master` on every
 `ci.status`, `trunkflow.cut` and `release.push-tag` call.
@@ -476,7 +479,7 @@ builds, pushes, and reads it back on every run of `inv test.integration`.
 `inv repo-tasks.version` prints the currently-active `repo-tasks` version (whatever `inv` process is
 running — normally the global daily-driver install from the "Installing" section above).
 `inv repo-tasks.update` moves that global install forward to the latest tagged release (falls back
-to the default branch with a printed warning if nothing's been tagged yet — true of this repo itself
+to `main` with a printed warning if nothing's been tagged yet — true of this repo itself
 pre-first-release). There's deliberately no version pinning for this day-to-day path: updates are
 manual either way, and reproducibility is handled separately, below.
 
@@ -547,6 +550,16 @@ from repo_tasks.ledger import slot
 @slot("maps.lint", want=1)
 def lint_maps(c): ...
 ```
+
+**Full speed on Windows.** Windows keeps a process without a visible window, which is every run an
+agent starts, on the processor's efficiency cores. Where asked, a pytest run of an environment with
+repo-tasks, and a `ledger.slot` body, ask it not to, for their own processes only; no setting of
+Windows changes, and the worker limit and the lower priority stay. The computer can run warmer
+meanwhile, so it is off unless asked for, ledger or not. `REPO_TASKS_FULL_SPEED=1` turns it on for a
+person or one command, `full-speed = true` under `[test]` in `repo-tasks.toml` for a repo, `0` in
+the variable wins over the file, and `inv doctor` says which holds. A process you start yourself
+asks for itself: `ProcessPoolExecutor(workers, initializer=run_at_full_speed)`, from
+`repo_tasks_pytest.full_speed`. Linux and macOS have no such question.
 
 **For agents**, [`skills/repo-tasks/`](skills/repo-tasks/SKILL.md) is a skill for running these
 tasks, and [`contributing/test-loop.md`](contributing/test-loop.md) says when to run how much.

@@ -47,6 +47,50 @@ def test_a_repository_with_no_checks_requires_none():
         assert protect.check_contexts(item) == []
 
 
+def test_develop_can_take_direct_pushes_and_keeps_its_name_and_the_other_two_rules():
+    main, develop = protect.desired("gitflow", "main", "develop", develop_direct=True)
+    assert [rule["type"] for rule in develop["rules"]] == ["non_fast_forward", "deletion"]
+    before_main, before_develop = protect.desired("gitflow", "main", "develop")
+    assert main == before_main  # a release still comes by pull request
+    assert develop["name"] == before_develop["name"]  # so that applying it replaces the other in place
+
+
+@pytest.mark.parametrize(("model", "checks"), [("trunk", None), ("gitflow", ["check"])])
+def test_direct_pushes_are_refused_where_they_could_not_work(model, checks):
+    with pytest.raises(ValueError, match="--develop-direct is for the gitflow model"):
+        protect.desired(model, "main", "develop", develop_checks=checks, develop_direct=True)
+
+
+@pytest.mark.parametrize(
+    ("live", "wanted", "says"),
+    [
+        (False, True, "develop-takes-squash-and-merge requires a pull request, and should take direct pushes"),
+        (True, False, "develop-takes-squash-and-merge takes direct pushes, and should require a pull request"),
+        (True, True, None),
+    ],
+)
+def test_status_says_when_develop_is_stricter_or_looser_than_wanted(live, wanted, says):
+    rulesets = protect.desired("gitflow", "main", "develop", develop_direct=live)
+    c = MockContext(
+        run={
+            "gh api repos/{owner}/{repo}/rulesets": Result(
+                stdout=json.dumps([{"id": n, "name": item["name"]} for n, item in enumerate(rulesets)])
+            ),
+            **{
+                f"gh api repos/{{owner}}/{{repo}}/rulesets/{n}": Result(stdout=json.dumps(item))
+                for n, item in enumerate(rulesets)
+            },
+            "gh api repos/{owner}/{repo}": Result(stdout=json.dumps(protect._SETTINGS)),
+        }
+    )
+    if says is None:
+        protect.status.body(c, develop_direct=wanted)
+        return
+    with pytest.raises(SystemExit) as raised:
+        protect.status.body(c, develop_direct=wanted)
+    assert str(raised.value) == f"[protect] {says}"
+
+
 def test_an_unknown_model_is_refused():
     with pytest.raises(ValueError, match="gitflow or trunk"):
         protect.desired("github-flow", "main", "develop")

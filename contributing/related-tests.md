@@ -394,6 +394,42 @@ says to stop; there is no separate count of slots beside the workers; and the ty
 threads are not counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not
 ported either: `test.related` detects the base, reading the declared trunk first.
 
+## Full speed on Windows
+
+`src/repo_tasks_pytest/full_speed.py` switches Windows' power throttling (EcoQoS) off for the
+process that calls it. Windows takes a process without a visible window for background work and
+keeps it on the efficiency cores, and every run an agent starts is one: on a processor with 6
+performance and 8 efficiency cores, every test run of every repo stayed on the slow ones
+(2026-12-25, a game repo). It sits beside the ledger's limits because it is the other half of the
+same question, how much of the machine a run takes, and it is independent of the ledger.
+
+- **Who asks**, where it is turned on: every pytest process of an environment with repo-tasks,
+  through the plugin, the controller and each xdist worker, before the conftests load; and
+  `ledger.slot`, for a repo's own heavy task. A child does not take the setting over (read back from
+  a child, 2026-12-25), which is why it is asked in each process and not once by `inv`.
+- **Who does not**: a process a test or a heavy task starts itself, unless it calls
+  `run_at_full_speed`; and the steps that are not Python (ruff, the type checkers, `node --test`),
+  which could only be reached from outside, process by process, with those they start in turn.
+- [DECISION: off unless asked for, ledger or not: `[test] full-speed = true` in `repo-tasks.toml`,
+  or `REPO_TASKS_FULL_SPEED=1`; the variable, set either way, wins. repo-tasks is a tool others
+  depend on, so what Windows does by itself stays the default and the departure is opt-in; it can
+  also run a machine warmer. Somebody who wants it in every project sets the variable in their own
+  environment.]
+- **Never a reason for a run to fail**: a refused call, or one that raises, is said once and the run
+  goes on.
+- **The priority is a different thing and stays.** A run under the ledger is still below normal, so
+  a person's own programs go first, and the budget of workers is the same. The priority class read
+  the same before and after the call.
+- **What it gains depends on where the tests spend their time.** 2026-12-25, two other projects,
+  three runs each way in turns on a busy machine: tests that run inside the pytest process went from
+  a median of 55 s to 19 s (1,733 tests) and from 58 s to 21 s (1,210 tests); 188 tests that spend
+  their time in child processes showed no gain.
+- **Heat.** The efficiency cores draw less, so the switch can run a machine warmer. 2026-12-26, one
+  worker beside other sessions, four runs each way: the package temperature followed the other load
+  more than the switch, above 70 °C with it off too. With 7 or 8 workers out and a switch on, the
+  package was above 70 °C 89% of the time (median 80, max 91), with no run of the same load with it
+  off to compare. The runs: `plans/2026-12-25-test-runs-on-the-fast-cores.md`, "Heat".
+
 ## Measured
 
 **This repo's own suite**, 2026-12-21 on Windows, serial (no xdist here), a one-line change in each

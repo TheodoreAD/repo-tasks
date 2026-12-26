@@ -29,7 +29,7 @@ name: Canary
 # schedule, and that is the decision". `workflow_dispatch` is how it gets run without a push.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 

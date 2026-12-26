@@ -1,8 +1,15 @@
 # Making a change here reach consumers without breaking them
 
-A push to `main` is a deploy to any consumer whose `bootstrap-repo-tasks.sh` still carries the
-unpinned form: its next CI run installs whatever `main` is at that moment, with no consumer-side
-action and no notice.
+A push to the default branch is a deploy to any consumer whose `bootstrap-repo-tasks.sh` still
+carries the unpinned form: its next CI run installs whatever that branch is at that moment, with no
+consumer-side action and no notice. (That is `main`, which only a release moves since 2026-12-26. It
+is meant to become `develop` once nothing installs without a ref.)
+
+**A consumer pins a release tag.** A commit on `develop` can be pinned and stays reachable, since
+nothing here rewrites that branch, but it is work that was not released, and `stamp` cannot write it
+down: it knows tags. When a consumer needs something that is only on `develop`, that is the reason
+to ask for a release. A commit of a feature branch must not be pinned: a squash leaves it on no
+branch at all.
 
 [PITFALL: **that used to be "unpinned until a `vX.Y.Z` tag exists", and the tag stopped being the
 variable on 2026-09-04.** `selfinstall.stamp` does refuse to pin to a tag that isn't real, so the
@@ -102,8 +109,8 @@ three days earlier whose drift nobody had ever measured.
 ## The sweep
 
 **First, a release, whenever what the sweep is for is not tagged yet.** Check with
-`git log --oneline <latest tag>..main -- src/`: anything listed there reaches no consumer, because
-both the update below and the stamp at the end work from tags.
+`git log --oneline <latest tag>..develop -- src/`: anything listed there reaches no consumer,
+because both the update below and the stamp at the end work from tags.
 
 **Before cutting it, run the checks in
 [`../plans/2026-09-28-upstream-waits-behind-shipped-config-workarounds.md`](../plans/2026-09-28-upstream-waits-behind-shipped-config-workarounds.md).**
