@@ -338,3 +338,89 @@ def test_watts_are_the_mean_of_the_last_half_minute():
 def test_the_directories_follow_xdg_on_every_system(directory, variable: str, default: str, tmp_path: Path):
     assert directory({}, tmp_path) == tmp_path / default / "repo-tasks"
     assert directory({variable: str(tmp_path / "x")}, tmp_path) == tmp_path / "x" / "repo-tasks"
+
+
+@pytest.mark.parametrize(
+    ("ended", "stopped", "expected"),
+    [
+        (lease.Ended(0, False, 1), None, ("passed", 0)),
+        (lease.Ended(2, False, 1), None, ("failed", 2)),
+        (lease.Ended(75, False, 1), None, ("failed", 1)),
+        (lease.Ended(76, False, 1), None, ("failed", 1)),
+        (lease.Ended(-9, False, 1), None, ("failed", 137)),
+        (lease.Ended(0, True, 1), None, ("limit", lease.LIMIT_EXIT)),
+        (lease.Ended(None, False, 1), None, ("limit", lease.LIMIT_EXIT)),
+        (lease.Ended(0, False, 1), ("time", "late"), ("time", lease.LIMIT_EXIT)),
+    ],
+    ids=["passed", "red", "own-75", "own-76", "by-signal", "limit", "never-finished", "stopped"],
+)
+def test_only_a_command_that_came_to_its_own_end_passes_its_code_on(
+    ended: lease.Ended, stopped: tuple[str, str] | None, expected: tuple[str, int]
+):
+    assert lease.outcome(ended, stopped)[:2] == expected
+
+
+@given(code=st.integers(-64, 2**32), limit_hit=st.booleans(), stopped=st.booleans())
+def test_a_run_that_was_ended_is_never_green(code: int, limit_hit: bool, stopped: bool):
+    exit_code = lease.outcome(lease.Ended(code, limit_hit, None), ("time", "") if stopped else None)[1]
+    assert (exit_code == 0) == (code == 0 and not limit_hit and not stopped)
+    assert exit_code != lease.NOT_RUN_EXIT
+    assert (exit_code == lease.LIMIT_EXIT) == (limit_hit or stopped)
+
+
+def test_the_newest_lease_is_the_one_to_end():
+    leases: list[dict[str, object]] = [{"id": "b", "since": 2.0}, {"id": "a", "since": 1.0}]
+    assert lease.newest(leases, "b")
+    assert not lease.newest(leases, "a")
+    assert not lease.newest([], "a")
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, (2, 8)),
+        ({"REPO_TASKS_LEDGER_WORKERS": "3"}, (2, 8)),
+        ({"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "3"}, (2, 3)),
+        ({"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "1"}, (1, 1)),
+    ],
+    ids=["no-ledger", "no-slot", "capped", "fewer-than-the-least"],
+)
+def test_inside_a_ledger_slot_a_lease_asks_for_no_more_than_the_slot(env: dict[str, str], expected: tuple[int, int]):
+    request = lease.under_the_ledger(lease.Request(100, 2, 8), env)
+    assert (request.least_workers, request.most_workers) == expected
+
+
+def test_the_command_takes_no_ledger_slot_and_knows_its_workers():
+    env = lease.command_env({"PATH": "p"}, "x", 500, 3)
+    assert env["PATH"] == "p"
+    assert env["REPO_TASKS_LEDGER_HELD"]
+    assert env["REPO_TASKS_LEDGER_WORKERS"] == env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "3"
+    assert env["REPO_TASKS_LEASE_MEMORY_MB"] == "500"
+
+
+def test_an_order_is_read_up_to_the_two_dashes_and_the_rest_is_the_command():
+    order = lease.parse_order(["run", "--memory", "5", "--minutes", "1", "--", "inv", "--help", "--", "x"])
+    assert order.command == ["inv", "--help", "--", "x"]
+    assert order.request == lease.Request(5, 1, 1)
+    assert (order.wait_minutes, order.client_alive) == (30.0, None)
+
+
+def test_a_client_is_lost_when_it_is_silent_too_long_or_gone():
+    now = [0.0]
+    stop = lease.Stop(45, clock=lambda: now[0])
+    now[0] = 45
+    assert stop() == ""
+    now[0] = 46
+    assert stop() == "the client is gone"
+    stop.heard()
+    assert stop() == ""
+    stop.gone()
+    assert stop() == "the client is gone"
+
+
+def test_without_a_client_to_hear_from_only_a_signal_stops_a_run():
+    stop = lease.Stop()
+    stop.gone()
+    assert stop() == ""
+    stop.signalled(15)
+    assert stop() == "stopped by signal 15"

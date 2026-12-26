@@ -1310,7 +1310,10 @@ def run_order(order: Order, env: dict[str, str], home: Path) -> int:
     stop.listen()
     asking = Asking(store, settings, stopped=stop)
     request = under_the_ledger(order.request, env)
-    facts = read_facts()
+    try:
+        facts = read_facts()
+    except OSError as error:
+        return _not_run(record, f"this machine's memory cannot be read: {error}")
     record.line(
         "run",
         start=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
