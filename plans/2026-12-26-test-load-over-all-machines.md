@@ -216,6 +216,8 @@ user on them; then a scheduler that is always on earns its keep. For the record:
    - [UNVERIFIED: `--client-alive` over a real ssh connection, the sensor server of a real machine,
      a system with systemd older than 253, and anything on the Linux machine.]
    - [DEFERRED: thinning old records; step 2 writes what there is to thin.]
+   - [DEFERRED: priority. A ledger run lowers its own; a leased run keeps the normal one, and takes
+     no slot that would lower it.]
    - [DEFERRED: the pilot in the private game repo takes the lease over from here.]
 2. **The record of files and tests**, from the pytest plugin, and `inv test.report`: what grew
    slower or larger, what waited, what was hot.
