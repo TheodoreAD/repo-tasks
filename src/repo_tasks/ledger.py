@@ -26,6 +26,11 @@ else does), and a run that cannot use it carries on without.
   the run exits 3.
 - **First in line.** A run that others wait behind (a merge) asks with `first=True`: it is queued
   ahead of every other waiter and does not start on less than a quarter of the budget.
+- **Holders give way to it.** While a first run waits, or runs on fewer workers than it asked for, a
+  holder that is not first gives up what that run lacks, down to one worker, between two of its
+  commands (`ask_again`). A holder at one worker keeps it, since a run that seems to hang is worse.
+  What a first run that already holds a slot is short of goes to no other run, and the processes it
+  starts may take it: they are the ones that run its commands.
 - **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
   nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
 - **Full speed.** Apart from the priority, and with the ledger off too, a test run that asks for it
@@ -362,11 +367,31 @@ class Ledger:
         finally:
             _remove(mutex)
 
-    def enqueue(self, label: str, *, first: bool = False) -> Path:
+    def _owed(self) -> int:
+        """The workers that runs first in line hold a slot for and are still short of."""
+        total = self.capacity()
+        return sum(max(0, min(_wish(held), total) - _workers(held)) for held in self.holders() if held.get("first"))
+
+    def _short(self) -> int:
+        """The workers that runs first in line lack and nobody has free: what a holder that is not
+        first gives up."""
+        total = self.capacity()
+        waiting = (self._read(path) for path in (self.directory / "waiting").glob("*.json"))
+        wanted = sum(
+            min(_wish(ticket), total)
+            for ticket in waiting
+            if ticket is not None and ticket.get("first") is True and self._runs(ticket.get("pid"))
+        )
+        return wanted + self._owed() - max(0, total - sum(self.claimed()))
+
+    def _runs(self, pid: object) -> bool:
+        return isinstance(pid, int) and self._alive(pid)
+
+    def enqueue(self, label: str, *, first: bool = False, want: int = 0) -> Path:
         """Take a place in the queue. Raises OSError when the directory cannot be written."""
         (self.directory / "waiting").mkdir(parents=True, exist_ok=True)
         ticket = self.directory / "waiting" / f"{self._pid}.json"
-        record = {"pid": self._pid, "label": label, "since": self._clock(), "first": first}
+        record = {"pid": self._pid, "label": label, "since": self._clock(), "first": first, "want": want}
         ticket.write_text(json.dumps(record), encoding="utf-8")
         return ticket
 
@@ -382,10 +407,13 @@ class Ledger:
         holding = self.claimed()
         if len(holding) >= total:
             return None
-        offer = grant_for(want, holding, total, math.ceil(total * FIRST_SHARE) if first else 1)
+        spoken_for = 0 if first or not holding else self._owed()
+        claims = [*holding, spoken_for] if spoken_for else holding
+        offer = grant_for(want, claims, total, math.ceil(total * FIRST_SHARE) if first else 1)
         if offer is None:
             return None
         record = {"pid": self._pid, "label": label, "since": self._clock(), "workers": offer, "first": first}
+        record["want"] = min(want, total)
         for index in range(total):
             path = self.directory / f"slot-{index}.json"
             try:
@@ -397,32 +425,41 @@ class Ledger:
             return Grant(path, offer)
         return None
 
-    def top_up(self, want: int | None) -> int | None:
-        """Raise this process's grant to what has freed since it took it, and return it; None when it
-        holds no slot. Only upwards, never past `want` (else the per-run cap) or the budget, and only
-        as the head of the queue: whoever is waiting is served first, unless this run is first in
-        line. Raises OSError when the directory cannot be written."""
-        mine = next((held for held in self.holders() if held.get("pid") == self._pid), None)
-        if mine is None:
+    def top_up(self, want: int | None, owner: int | None = None) -> int | None:
+        """Set a slot's grant anew between two commands, and return it; None when there is no such
+        slot. The slot is this process's, or `owner`'s when a run first in line asks through a process
+        it started. A holder that is not first gives up what a first run lacks, down to one worker.
+        Otherwise the grant only goes up, never past `want` (else what the slot was taken for, else
+        the per-run cap) or the budget, and only as the head of the queue: whoever is waiting is
+        served first, unless this run is first in line. Raises OSError when the directory cannot be
+        written."""
+        owner = self._pid if owner is None else owner
+        mine = next((held for held in self.holders() if held.get("pid") == owner), None)
+        first = mine is not None and mine.get("first") is True
+        if mine is None or (owner != self._pid and not first):
             return None
         current = _workers(mine)
         path = self.directory / str(mine.pop("file"))
-        ticket = self.enqueue(str(mine.get("label")), first=mine.get("first") is True)
+        if not first and current > 1 and (short := self._short()) > 0:
+            return self._rewrite(path, mine, max(1, current - short))
+        ticket = self.enqueue(str(mine.get("label")), first=first)
         try:
             self.reap()
             queue = self.waiting()
             if queue and queue[0][1] != self._pid:
                 return current
-            left = self.capacity() - (sum(self.claimed()) - current)
-            offer = min(want or self.worker_cap(), left)
-            if offer <= current:
-                return current
-            partial = path.with_name(f"{path.name}.{self._pid}.tmp")
-            partial.write_text(json.dumps({**mine, "workers": offer}), encoding="utf-8")
-            partial.replace(path)
-            return offer
+            left = self.capacity() - (sum(self.claimed()) - current) - (0 if first else self._owed())
+            offer = min(want or _positive(str(mine.get("want"))) or self.worker_cap(), left)
+            return self._rewrite(path, mine, offer) if offer > current else current
         finally:
             _remove(ticket)
+
+    def _rewrite(self, path: Path, record: dict[str, object], workers: int) -> int:
+        """Replace a slot's file with the same record on `workers`, whole or not at all."""
+        partial = path.with_name(f"{path.name}.{self._pid}.tmp")
+        partial.write_text(json.dumps({**record, "workers": workers}), encoding="utf-8")
+        partial.replace(path)
+        return workers
 
     def release(self, grant: Grant) -> None:
         _remove(grant.path)
@@ -449,6 +486,12 @@ class Ledger:
 def _workers(holder: dict[str, object]) -> int:
     value = holder.get("workers")
     return max(1, int(value)) if isinstance(value, int | float) else 1
+
+
+def _wish(record: dict[str, object]) -> int:
+    """The workers a slot or a ticket asked for, 0 where it does not say."""
+    value = record.get("want")
+    return int(value) if isinstance(value, int | float) else 0
 
 
 def _restore(env: MutableMapping[str, str], previous: dict[str, str | None]) -> None:
@@ -480,7 +523,7 @@ def _take(
     passes on the ledger's own clock. Returns None, having said why, when it cannot or does not
     get one. The queue ticket is always removed."""
     try:
-        ticket = ledger.enqueue(label, first=first)
+        ticket = ledger.enqueue(label, first=first, want=want)
     except OSError as error:
         out(f"[ledger] unavailable ({error}); running without a slot")
         return None
@@ -559,16 +602,18 @@ def held_workers(env: MutableMapping[str, str] | None = None) -> int | None:
 
 
 def ask_again(want: int | None, *, ledger: Ledger, env: MutableMapping[str, str] | None = None) -> int | None:
-    """Between two commands of a run under a slot: the workers the next one may start, taking what
-    has freed since. A run granted 2 while others held the rest would otherwise keep 2 long after
-    they had gone. Only the holding process asks the ledger; a child has what its parent was granted.
-    None outside a slot."""
+    """Between two commands of a run under a slot: the workers the next one may start. More where
+    some have freed since (a run granted 2 while others held the rest would otherwise keep 2 long
+    after they had gone), fewer where a run first in line lacks them. The holding process asks for
+    its own slot; a process it started asks only for a first run's, and otherwise has what its
+    parent was granted. None outside a slot."""
     source = os.environ if env is None else env
     held = held_workers(source)
-    if held is None or source.get(HELD_ENV) != str(os.getpid()):
+    holder = _positive(source.get(HELD_ENV))
+    if held is None or holder is None:
         return held
     with contextlib.suppress(OSError):
-        if offer := ledger.top_up(want):
+        if offer := ledger.top_up(want, owner=holder):
             source[WORKERS_ENV] = str(offer)
             return offer
     return held

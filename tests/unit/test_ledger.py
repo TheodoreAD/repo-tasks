@@ -522,3 +522,74 @@ def test_only_the_holding_process_asks_and_a_child_keeps_its_parents_grant(make)
     child = {"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "2"}
     assert ask_again(4, ledger=run, env=child) == 2
     assert ask_again(4, ledger=run, env={}) is None
+
+
+# -- giving way to a run first in line ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("held", "wanted", "kept"),
+    [(8, 3, 5), (8, 8, 1), (6, 4, 4), (1, 4, 1), (6, 2, 6)],
+    ids=["what-it-lacks", "never-below-one", "counting-what-is-free", "one-is-kept", "enough-is-free"],
+)
+def test_a_holder_gives_a_waiting_first_run_what_it_lacks(make, held, wanted, kept):
+    gate, merge = make(1), make(2)
+    assert gate.acquire("gate", held) is not None
+    merge.enqueue("merge", first=True, want=wanted)
+    assert gate.top_up(held) == kept
+    assert gate.claimed() == [kept]
+
+
+def test_a_holder_gives_nothing_to_a_waiter_that_is_not_first(make):
+    gate, other = make(1), make(2)
+    assert gate.acquire("gate", 8) is not None
+    other.enqueue("test.unit", want=4)
+    assert gate.top_up(8) == 8
+
+
+def test_a_first_holder_gives_way_to_nobody(make):
+    merge, other = make(1), make(2)
+    assert merge.acquire("merge", 8, first=True) is not None
+    other.enqueue("another merge", first=True, want=4)
+    assert merge.top_up(8) == 8
+
+
+def test_two_holders_give_a_first_run_no_more_than_it_lacks(make):
+    one, two, merge = make(1), make(2), make(3)
+    assert one.acquire("a", 4) is not None
+    assert two.acquire("b", 4) is not None
+    merge.enqueue("merge", first=True, want=3)
+    assert one.top_up(4) == 1
+    assert two.top_up(4) == 4
+
+
+def test_a_first_run_short_of_its_wish_is_given_way_to_and_nobody_else_takes_it(make):
+    gate, merge, other = make(1), make(2), make(3)
+    assert gate.acquire("gate", 6) is not None
+    grant = merge.acquire("merge", 4, first=True)
+    assert grant is not None
+    assert grant.workers == 2
+    assert gate.top_up(6) == 4
+    assert other.acquire("test.unit", 4) is None
+    assert gate.top_up(6) == 4
+    assert merge.top_up(4) == 4
+
+
+def test_a_process_of_a_first_run_takes_what_was_given_way_to_it(make):
+    gate, merge, child = make(1), make(2), make(3)
+    assert gate.acquire("gate", 6) is not None
+    assert merge.acquire("merge", 4, first=True) is not None
+    env = {"REPO_TASKS_LEDGER_HELD": "2", "REPO_TASKS_LEDGER_WORKERS": "2"}
+    assert gate.top_up(6) == 4
+    assert ask_again(None, ledger=child, env=env) == 4
+    assert env["REPO_TASKS_LEDGER_WORKERS"] == "4"
+    assert sorted(gate.claimed()) == [4, 4]
+
+
+def test_a_process_of_an_ordinary_holder_leaves_its_slot_alone(make):
+    gate, merge, child = make(1), make(2), make(3)
+    assert gate.acquire("gate", 8) is not None
+    merge.enqueue("merge", first=True, want=4)
+    env = {"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "8"}
+    assert ask_again(4, ledger=child, env=env) == 8
+    assert gate.claimed() == [8]

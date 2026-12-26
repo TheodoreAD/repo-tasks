@@ -115,8 +115,8 @@ In the game repo these, with the cache, took one merge of 46 files from 357 test
   selection at `merge` went from 1.39 CPU s to 0.39 warm and from 2.31 to 1.61 cold, with the same
   picks.
 - **A run of several commands asks for freed workers between them** (`ledger.ask_again`): a merge
-  granted 2 workers kept 2 for half an hour after the others had gone. Only upwards, and whoever is
-  waiting is served first.
+  granted 2 workers kept 2 for half an hour after the others had gone. Upwards, whoever is waiting
+  is served first; downwards only for a run that goes first ("Holders give way", below).
 - **`[test] slowest = true` prints the ten slowest tests and files** at the end of every run of 50
   tests or more, marking a unit test over 1 s and a file over 10 s that is not on the heavy list. It
   never fails a run. [DECISION: asked for, not on by default: it would print in every consumer's
@@ -360,6 +360,18 @@ the wrong place regardless: the question is about this machine, not this repo.]
   start on less than a quarter of the budget. For the run others wait behind, such as a merge: in
   the game repo a queued merge was once left with one worker for twelve minutes. Nothing in this
   package asks for it, since which run that is depends on a repo's workflow.
+- **Holders give way** to such a run. In a consumer a merge queued 90 s and then ran on 2 of 4
+  workers, 476 s of pytest for work that all four do in 240, while gates nobody waited for kept
+  theirs. Between two commands (`ledger.ask_again`), a holder that is not first now gives up what
+  the first run lacks, down to one worker, and a first run short of its wish is owed it: no other
+  run takes it, and the processes the first run starts may, since they are the ones that run a
+  merge's commands. The holder ends later, which is the price.
+  - [DECISION: what it lacks, not one worker at a time: a merge offered one worker would start on
+    it, and a merge of a single command stays on what it started with.]
+  - [DECISION: a holder at one worker keeps it. A run that seems to hang is worse than a merge on
+    three.]
+  - Not solved: a gate that is one long pytest run has no point between commands, and a run first in
+    line that is one command keeps what it started with.
 - **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
   +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
   run takes longer for it, which is the choice: the alternative was a machine that stalls under the
