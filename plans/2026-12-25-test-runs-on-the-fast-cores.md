@@ -28,11 +28,17 @@ The switch, its tests and its reasoning are in the repo: `src/repo_tasks_pytest/
 `tests/unit/test_full_speed.py`, [`contributing/related-tests.md`](../contributing/related-tests.md)
 "Full speed on Windows", and the README.
 
+It is off unless asked for (2026-12-26, before any release): what repo-tasks does by default does
+not change under the projects that depend on it, and heat is a limit of the user's. To give the
+user's "Yes, in all my projects" its effect, `REPO_TASKS_FULL_SPEED=1` goes into the user's own
+environment, which is machine setup and not this repo's. The measurements below were taken while it
+was on by default: "off" is the variable at `0`, "on" the variable unset.
+
 ## Left
 
-- A release. A project gets the switch when it raises its repo-tasks pin to it. A project that runs
-  `inv` from the global tool has no repo-tasks in its test environment, so it gets nothing until it
-  pins repo-tasks as a dev dependency (repo mode,
+- A release. A project gets the switch when it raises its repo-tasks pin to it, and turns it on by
+  one of the two settings. A project that runs `inv` from the global tool has no repo-tasks in its
+  test environment, so it gets nothing until it pins repo-tasks as a dev dependency (repo mode,
   [`contributing/modes-and-doctor.md`](../contributing/modes-and-doctor.md)). Pins on 2026-12-25:
   agent-skills and one private game repo at commit `a0517fd`, herdr-tsukimori at `0558f68`,
   power-user-linux-setup at tag `v0.15.0`, invoke-stubs and one private project at `v0.10.0`. Three
@@ -106,7 +112,11 @@ every 3 s, other sessions working throughout. "Before" is the 15 s ahead of each
   above 70 C for most of the off runs too.
 - At one worker the switch showed no higher level that stays, and its runs ended 2 to 6 times
   sooner.
-- [UNVERIFIED: the level with all 8 workers on every core for minutes. That is the case where a
-  higher level could stay, and no run here isolated it.]
+- Read along for 35 minutes on 2026-12-26 (414 samples, one every 5 s) while several sessions of a
+  project with its own switch on tested: 7 or 8 workers were out in 84% of the samples, and there
+  the package was above 70 C 89% of the time, median 80 C, max 91 C, 124 W. With 3 or 4 out: 67%, 74
+  C, 105 W. The ledger was never empty, so what it falls to between runs was not seen; the lowest
+  reading was 62 C. The core clocks held (about 5.2 and 4.0 GHz).
+- [UNVERIFIED: how much of that level is the switch. There was no run of the same load with it off.]
 - A way in between, not built: full speed only while the ledger has few workers out, or only for a
   run that others wait for, such as the gate before a merge.

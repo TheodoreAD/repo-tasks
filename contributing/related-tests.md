@@ -403,18 +403,18 @@ performance and 8 efficiency cores, every test run of every repo stayed on the s
 (2026-12-25, a game repo). It sits beside the ledger's limits because it is the other half of the
 same question, how much of the machine a run takes, and it is independent of the ledger.
 
-- **Who asks**: every pytest process of an environment with repo-tasks, through the plugin, the
-  controller and each xdist worker, before the conftests load; and `ledger.slot`, for a repo's own
-  heavy task. A child does not take the setting over (read back from a child, 2026-12-25), which is
-  why it is asked in each process and not once by `inv`.
+- **Who asks**, where it is turned on: every pytest process of an environment with repo-tasks,
+  through the plugin, the controller and each xdist worker, before the conftests load; and
+  `ledger.slot`, for a repo's own heavy task. A child does not take the setting over (read back from
+  a child, 2026-12-25), which is why it is asked in each process and not once by `inv`.
 - **Who does not**: a process a test or a heavy task starts itself, unless it calls
   `run_at_full_speed`; and the steps that are not Python (ruff, the type checkers, `node --test`),
   which could only be reached from outside, process by process, with those they start in turn.
-- [DECISION: on by default, ledger or not. The user, 2026-12-25, asked whether the tests of all
-  their projects may use the fast cores: "Yes, in all my projects". It changes no result, only where
-  Windows runs the process, so the rule that a departure is opt-in gives way to that answer. Off
-  with `REPO_TASKS_FULL_SPEED=0`, or `[test] full-speed = false` in `repo-tasks.toml`; the variable,
-  set either way, wins.]
+- [DECISION: off unless asked for, ledger or not: `[test] full-speed = true` in `repo-tasks.toml`,
+  or `REPO_TASKS_FULL_SPEED=1`; the variable, set either way, wins. repo-tasks is a tool others
+  depend on, so what Windows does by itself stays the default and the departure is opt-in; it can
+  also run a machine warmer. Somebody who wants it in every project sets the variable in their own
+  environment.]
 - **Never a reason for a run to fail**: a refused call, or one that raises, is said once and the run
   goes on.
 - **The priority is a different thing and stays.** A run under the ledger is still below normal, so
@@ -426,8 +426,9 @@ same question, how much of the machine a run takes, and it is independent of the
   their time in child processes showed no gain.
 - **Heat.** The efficiency cores draw less, so the switch can run a machine warmer. 2026-12-26, one
   worker beside other sessions, four runs each way: the package temperature followed the other load
-  more than the switch, above 70 °C with it off too. With all 8 workers on every core it has not
-  been measured. The runs: `plans/2026-12-25-test-runs-on-the-fast-cores.md`, "Heat".
+  more than the switch, above 70 °C with it off too. With 7 or 8 workers out and a switch on, the
+  package was above 70 °C 89% of the time (median 80, max 91), with no run of the same load with it
+  off to compare. The runs: `plans/2026-12-25-test-runs-on-the-fast-cores.md`, "Heat".
 
 ## Measured
 

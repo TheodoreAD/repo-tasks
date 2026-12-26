@@ -7,8 +7,8 @@ setting over, so the plugin calls this in the controller and in every xdist work
 processes passes `run_at_full_speed` to them (a pool's initializer). It changes no setting of
 Windows and nothing about the priority. A no-op off Windows. See `contributing/related-tests.md`.
 
-On by default. `REPO_TASKS_FULL_SPEED=0` turns it off, and so does `[test] full-speed = false` in
-`repo-tasks.toml`; the variable, set either way, wins over the file.
+Off unless asked for, with `[test] full-speed = true` in `repo-tasks.toml` or
+`REPO_TASKS_FULL_SPEED=1`; the variable, set either way, wins over the file.
 
 Here and not under `repo_tasks`, which the plugin cannot import without building the whole task
 collection.
@@ -35,9 +35,10 @@ def setting(env: Mapping[str, str], root: Path) -> tuple[bool, str]:
     chosen = env.get(ENV, "").strip().lower()
     if chosen in _TRUE or chosen in _FALSE:
         return chosen in _TRUE, f"{ENV}={chosen}"
-    if read_test_table(root).get("full-speed") is False:
-        return False, "repo-tasks.toml [test] full-speed = false"
-    return True, "the default"
+    declared = read_test_table(root).get("full-speed")
+    if isinstance(declared, bool):
+        return declared, f"repo-tasks.toml [test] full-speed = {str(declared).lower()}"
+    return False, "the default"
 
 
 def unthrottle() -> str | None:
@@ -77,7 +78,7 @@ def run_at_full_speed(
     call: Callable[[], str | None] = unthrottle,
     out: Callable[[str], object] = print,
 ) -> None:
-    """Let this process run on every core, unless switched off. Never raises for a refusal: a test
+    """Let this process run on every core, where that is asked for. Never raises for a refusal: a test
     run is not stopped for want of speed."""
     if platform != "win32" or not setting(os.environ if env is None else env, root or Path())[0]:
         return
