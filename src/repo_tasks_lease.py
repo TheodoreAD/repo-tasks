@@ -16,10 +16,12 @@ import sys
 import threading
 import time
 import tomllib
-from collections.abc import Generator, Sequence
+import urllib.request
+from collections.abc import Callable, Generator, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 # The two codes that are the lease's own. A command that exits with one of them is reported as 1, so
 # that neither is ever mistaken for the command's result, and neither is ever 0.
@@ -257,6 +259,286 @@ def parse_workers(text: str) -> tuple[int, int]:
     if not 1 <= least <= most:
         raise ValueError(f"not a count of workers or a range: {text!r}")
     return least, most
+
+
+# -- reading the machine ---------------------------------------------------------------------------
+
+
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [
+        ("length", wintypes.DWORD),
+        ("load", wintypes.DWORD),
+        ("total_physical", ctypes.c_uint64),
+        ("available_physical", ctypes.c_uint64),
+        ("total_commit", ctypes.c_uint64),
+        ("available_commit", ctypes.c_uint64),
+        ("total_virtual", ctypes.c_uint64),
+        ("available_virtual", ctypes.c_uint64),
+        ("available_extended", ctypes.c_uint64),
+    ]
+
+
+def read_facts() -> Facts:
+    cores = os.cpu_count() or 1
+    if sys.platform == "win32":
+        status = _MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if not ctypes.WinDLL("kernel32", use_last_error=True).GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return Facts(status.total_physical // MB, status.available_physical // MB, cores, status.available_commit // MB)
+    lines = Path("/proc/meminfo").read_text(encoding="utf-8").splitlines()
+    kilobytes = {name: int(rest.split()[0]) for name, _, rest in (line.partition(":") for line in lines)}
+    return Facts(kilobytes["MemTotal"] // 1024, kilobytes["MemAvailable"] // 1024, cores)
+
+
+def _sensor_values(node: object) -> Generator[tuple[str, str]]:
+    """Every (sensor id, value) of a sensor server's tree."""
+    if not isinstance(node, dict):
+        return
+    if "SensorId" in node:
+        yield str(node["SensorId"]), str(node.get("Value", ""))  # pyright: ignore[reportUnknownArgumentType,reportUnknownMemberType]
+    for child in node.get("Children", []):  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
+        yield from _sensor_values(child)  # pyright: ignore[reportUnknownArgumentType]
+
+
+def _reading(text: str, scale: float = 1.0) -> float | None:
+    """The number at the start of `text`, which may use a comma and carry a unit."""
+    try:
+        return float(text.split(maxsplit=1)[0].replace(",", ".")) / scale
+    except (IndexError, ValueError):
+        return None
+
+
+def read_sensors(settings: Settings) -> tuple[float | None, float | None]:
+    """The processor's temperature and watts, None for what is not named or cannot be read."""
+    named = (settings.temperature_sensor, settings.watts_sensor)
+    if not any(named):
+        return None, None
+    if settings.sensor_url:
+        found: dict[str, str] = {}
+        if settings.sensor_url.startswith(("http://", "https://")):
+            url = settings.sensor_url
+            with contextlib.suppress(OSError, ValueError), urllib.request.urlopen(url, timeout=2) as page:
+                found = dict(_sensor_values(json.load(page)))
+        temperature, watts = (_reading(found.get(name or "", "")) for name in named)
+        return temperature, watts
+    values: list[float | None] = []
+    for name, scale in zip(named, (1e3, 1e6), strict=True):
+        value = None
+        if name:
+            with contextlib.suppress(OSError):
+                value = _reading(Path(name).read_text(encoding="utf-8"), scale)
+        values.append(value)
+    return values[0], values[1]
+
+
+# -- who holds what: files, and the operating system's locks on them --------------------------------
+
+# Windows' locks also stop readers, so the byte that is locked lies far behind anything written.
+_FAR = 1 << 30
+# How long to wait for the one lock under which leases are looked at and written.
+_MUTEX_SECONDS = 30.0
+# A lease or a place in line that is this long past its end belongs to a holder that hangs.
+_GRACE = 60.0
+
+
+def _try_lock(handle: "IO[bytes]") -> bool:
+    """Take the operating system's lock on an open file, which lasts until the file is closed or its
+    process ends, however it ends."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415  (only Windows has it)
+
+            handle.seek(_FAR)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl  # noqa: PLC0415  (only POSIX has it)
+
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+class _Owned:
+    """A file this process holds the lock of: a lease, or a place in line."""
+
+    def __init__(self, path: Path, data: dict[str, object]) -> None:
+        self.path = path
+        self.data = data
+        self._handle = path.open("w+b")
+        if not _try_lock(self._handle):
+            self._handle.close()
+            raise OSError(f"cannot lock {path}")
+        self.write()
+
+    def write(self, **more: object) -> None:
+        self.data.update(more)
+        self._handle.seek(0)
+        self._handle.truncate()
+        self._handle.write(json.dumps(self.data).encode())
+        self._handle.flush()
+
+    def close(self) -> None:
+        if not self._handle.closed:
+            self._handle.close()
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+
+
+def _number_of(data: dict[str, object], key: str) -> float:
+    value = data.get(key)
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
+class Store:
+    """The leases and the line of one machine, as files in `directory`. Every method but `mutex` is to
+    be called inside it, so that looking, subtracting and writing are one step."""
+
+    def __init__(self, directory: Path, *, clock: Callable[[], float] = time.time) -> None:
+        self.directory = directory
+        self.clock = clock
+
+    @contextlib.contextmanager
+    def mutex(self) -> Generator[None]:
+        (self.directory / "queue").mkdir(parents=True, exist_ok=True)
+        with (self.directory / "mutex").open("a+b") as handle:
+            deadline = time.monotonic() + _MUTEX_SECONDS
+            while not _try_lock(handle):
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"{self.directory / 'mutex'} has been locked for {_MUTEX_SECONDS:.0f} s")
+                time.sleep(0.005)
+            yield
+
+    def _live(self, path: Path) -> dict[str, object] | None:
+        """What the file at `path` says, when somebody holds its lock and its end has not passed. A
+        file nobody holds is removed."""
+        data: object = None
+        try:
+            with path.open("r+b") as handle:
+                abandoned = _try_lock(handle)
+                if not abandoned:
+                    handle.seek(0)
+                    data = json.loads(handle.read())
+        except (OSError, ValueError):
+            return None
+        if abandoned:
+            with contextlib.suppress(OSError):
+                path.unlink()
+            return None
+        if not isinstance(data, dict) or self.clock() > _number_of(data, "ends") + _GRACE:  # pyright: ignore[reportUnknownArgumentType]
+            return None
+        return data  # pyright: ignore[reportUnknownVariableType]
+
+    def leases(self) -> list[dict[str, object]]:
+        read = (self._live(path) for path in sorted(self.directory.glob("lease-*.json")))
+        return [data for data in read if data is not None]
+
+    def queue(self) -> list[Path]:
+        """The places in line that are taken, first come first."""
+        return [path for path in sorted((self.directory / "queue").glob("*.json")) if self._live(path) is not None]
+
+    def join(self, ident: str, ends: float) -> _Owned:
+        name = f"{int(self.clock() * 1e9):020d}-{ident}.json"
+        return _Owned(self.directory / "queue" / name, {"ends": ends})
+
+    def add(self, ident: str, data: dict[str, object]) -> _Owned:
+        return _Owned(self.directory / f"lease-{ident}.json", data)
+
+
+def held_by(leases: Sequence[dict[str, object]], usage: Callable[[dict[str, str]], tuple[int, int]]) -> list[Held]:
+    found: list[Held] = []
+    for one in leases:
+        where = one.get("where")
+        used, committed = usage(where) if isinstance(where, dict) else (0, 0)  # pyright: ignore[reportUnknownArgumentType]
+        found.append(Held(int(_number_of(one, "limit_mb")), int(_number_of(one, "workers")), used, committed))
+    return found
+
+
+# How often one who waits looks again, and says so.
+_POLL = 0.5
+_REPORT_EVERY = 20.0
+_WATTS_WINDOW = 30.0
+
+
+class NotRunError(Exception):
+    """No lease, so nothing was started."""
+
+
+class Watts:
+    """The mean of the watts read over the last 30 s, since watts lead and temperature follows."""
+
+    def __init__(self) -> None:
+        self._seen: list[tuple[float, float]] = []
+
+    def mean(self, now: float, watts: float | None) -> float | None:
+        if watts is not None:
+            self._seen.append((now, watts))
+        self._seen = [(at, value) for at, value in self._seen if now - at <= _WATTS_WINDOW]
+        return sum(value for _, value in self._seen) / len(self._seen) if self._seen else None
+
+
+@dataclass(frozen=True)
+class Asking:
+    """What `acquire` looks through: the settings, and how the machine is read."""
+
+    store: Store
+    settings: Settings
+    facts: Callable[[], Facts] = read_facts
+    sensors: Callable[[Settings], tuple[float | None, float | None]] = read_sensors
+    usage: Callable[[dict[str, str]], tuple[int, int]] = lambda where: usage_mb(where)  # noqa: PLW0108  (defined below)
+    sleep: Callable[[float], object] = time.sleep
+    say: Callable[[str], object] = lambda line: print(line, file=sys.stderr, flush=True)
+    stopped: Callable[[], str] = lambda: ""
+
+
+def acquire(asking: Asking, request: Request, *, ident: str, minutes: float, wait_minutes: float) -> _Owned:
+    """A lease for `request`: granted now, or after waiting in line, or `NotRunError`. Its `workers`
+    are in its data."""
+    store, settings = asking.store, asking.settings
+    if refusal := never_fits(request, asking.facts(), settings):
+        raise NotRunError(refusal)
+    started = store.clock()
+    deadline = started + wait_minutes * 60
+    place: _Owned | None = None
+    watts, said_at = Watts(), -_REPORT_EVERY
+    try:
+        while True:
+            temperature, now_watts = asking.sensors(settings)
+            heat = heat_of(temperature, watts.mean(store.clock(), now_watts), settings)
+            with store.mutex():
+                place = place or store.join(ident, deadline + _GRACE)
+                line = store.queue()
+                ahead = line.index(place.path) if place.path in line else 0
+                answer = Answer(None, f"{ahead} ahead in line")
+                if not ahead:
+                    held = held_by(store.leases(), asking.usage)
+                    answer = decide(request, asking.facts(), held, settings, others_wait=len(line) > 1, heat=heat)
+                if answer.workers is not None:
+                    now = store.clock()
+                    return store.add(
+                        ident,
+                        {
+                            "id": ident,
+                            "pid": os.getpid(),
+                            "limit_mb": request.memory_mb,
+                            "workers": answer.workers,
+                            "since": now,
+                            "ends": now + minutes * 60,
+                        },
+                    )
+            waited = store.clock() - started
+            if reason := asking.stopped():
+                raise NotRunError(reason)
+            if store.clock() >= deadline:
+                raise NotRunError(f"waited {waited:.0f} s: {answer.reason}")
+            if waited - said_at >= _REPORT_EVERY:
+                said_at = waited
+                asking.say(f"[lease] waiting: {answer.reason}")
+            asking.sleep(_POLL)
+    finally:
+        if place is not None:
+            place.close()
 
 
 # -- the limit: a systemd scope on Linux, a job object on Windows ----------------------------------
