@@ -115,8 +115,13 @@ every 3 s, other sessions working throughout. "Before" is the 15 s ahead of each
 - Read along for 35 minutes on 2026-12-26 (414 samples, one every 5 s) while several sessions of a
   project with its own switch on tested: 7 or 8 workers were out in 84% of the samples, and there
   the package was above 70 C 89% of the time, median 80 C, max 91 C, 124 W. With 3 or 4 out: 67%, 74
-  C, 105 W. The ledger was never empty, so what it falls to between runs was not seen; the lowest
-  reading was 62 C. The core clocks held (about 5.2 and 4.0 GHz).
+  C, 105 W (33 samples). The ledger was never empty, so what it falls to between runs was not seen;
+  the lowest reading was 62 C. The core clocks held (about 5.2 and 4.0 GHz).
+- How it was read, and how to read it again:
+  [`read-heat.py`](2026-12-25-test-runs-on-the-fast-cores/read-heat.py), the sensors and the
+  ledger's slot files, without administrator rights.
+- After those numbers, on 2026-12-26, the ledger's capacity on that machine was lowered from 8 to 4
+  (its `capacity` file), by the session that drove this work. What the heat is at 4 is its reading.
 - [UNVERIFIED: how much of that level is the switch. There was no run of the same load with it off.]
 - A way in between, not built: full speed only while the ledger has few workers out, or only for a
   run that others wait for, such as the gate before a merge.
