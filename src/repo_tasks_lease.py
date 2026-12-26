@@ -5,8 +5,19 @@ One file that needs nothing but the standard library, so it can be copied to ano
 started there with that machine's own Python. `contributing/lease.md` has the reasons.
 """
 
+import contextlib
+import ctypes
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -246,3 +257,507 @@ def parse_workers(text: str) -> tuple[int, int]:
     if not 1 <= least <= most:
         raise ValueError(f"not a count of workers or a range: {text!r}")
     return least, most
+
+
+# -- the limit: a systemd scope on Linux, a job object on Windows ----------------------------------
+
+_WINDOWS = os.name == "nt"
+# How long the process that is to run the command has to say that its limit holds.
+_START_SECONDS = 60.0
+_CGROUPS = Path("/sys/fs/cgroup")
+
+
+class LimitError(Exception):
+    """The limit could not be put in place, so nothing was started."""
+
+
+@dataclass(frozen=True)
+class Ended:
+    """How a limited command ended. `code` is None where it did not come to its own end."""
+
+    code: int | None
+    limit_hit: bool
+    peak_mb: int | None
+
+
+def _read_report(path: Path) -> dict[str, object]:
+    """What the process inside the limit has said so far, later lines winning."""
+    found: dict[str, object] = {}
+    with contextlib.suppress(OSError):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(ValueError):
+                found.update(json.loads(line))  # pyright: ignore[reportAny]
+    return found
+
+
+def _say(path: Path, **what: object) -> None:
+    with path.open("a", encoding="utf-8") as report:
+        report.write(json.dumps(what) + "\n")
+
+
+class LimitedRun:
+    """One command under a memory limit of the operating system.
+
+    The command is not started here but by a second process of this file, which first puts itself
+    under the limit (Windows) or is started under it (Linux), reads back that it holds, says so, and
+    waits for `go`. It ends everything when this process lets go of its stdin, so a holder that is
+    killed takes its command with it; on Windows the job does that by itself as well."""
+
+    def __init__(
+        self, command: Sequence[str], memory_mb: int, *, ident: str, seconds: float, report: Path, env: dict[str, str]
+    ) -> None:
+        self.command = list(command)
+        self.memory = memory_mb * MB
+        self.ident = ident
+        self.seconds = seconds
+        self.report = report
+        self.env = env
+        self._job: _Job | None = None
+        self._process: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> dict[str, str]:
+        """Put the limit in place. Returns where the run's memory can be read, for other leases; raises
+        `LimitError` where it does not hold, with nothing left running."""
+        self.report.unlink(missing_ok=True)
+        name = f"repo-tasks-lease-{self.ident}"
+        shim = [sys.executable, "-I", str(Path(__file__).resolve()), "_child", str(self.report), str(self.memory)]
+        shim += [str(self.seconds), name, "--", *self.command]
+        if _WINDOWS:
+            self._job = _Job.create(f"Global\\{name}", self.memory)
+            self._process = subprocess.Popen(shim, stdin=subprocess.PIPE, env=self.env)
+        else:
+            self._start_scope(name, shim)
+        deadline = time.monotonic() + _START_SECONDS
+        while True:
+            said = _read_report(self.report)
+            if said.get("ready"):
+                break
+            if "error" in said or self.poll() or time.monotonic() > deadline:
+                self.close()
+                raise LimitError(str(said.get("error", "the process under the limit did not start")))
+            time.sleep(0.01)
+        return {"job": f"Global\\{name}"} if _WINDOWS else {"cgroup": str(said.get("cgroup"))}
+
+    def _start_scope(self, name: str, shim: list[str]) -> None:
+        if not shutil.which("systemd-run"):
+            raise LimitError("no systemd-run on this machine, so no limit can be set")
+        env = dict(self.env)
+        runtime = Path(f"/run/user/{os.getuid()}")
+        if "XDG_RUNTIME_DIR" not in env and runtime.is_dir():
+            env["XDG_RUNTIME_DIR"] = str(runtime)  # not set in every non-login ssh session
+        scope = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={name}"]
+        for prop in (f"MemoryMax={self.memory}", "MemorySwapMax=0", f"RuntimeMaxSec={int(self.seconds) + 30}"):
+            scope += ["-p", prop]
+        # A scope would otherwise be stopped whole at the first process the kernel ends, before
+        # anybody has read why. Versions of systemd that do not know the property do not do that.
+        check = subprocess.run(
+            ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "true"],
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        if check.returncode == 0:
+            scope += ["-p", "OOMPolicy=continue"]
+        self._process = subprocess.Popen([*scope, "--", *shim], stdin=subprocess.PIPE, env=env)
+
+    def go(self) -> None:
+        process = self._process
+        if process is not None and process.stdin is not None:
+            with contextlib.suppress(OSError):
+                process.stdin.write(b"go\n")
+                process.stdin.flush()
+
+    def poll(self) -> bool:
+        """Whether the run is over."""
+        return self._process is None or self._process.poll() is not None
+
+    def stop(self) -> None:
+        """End the command and all it started."""
+        process = self._process
+        if process is None:
+            return
+        if process.stdin is not None:
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+        if self._job is not None:
+            self._job.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def ended(self) -> Ended:
+        """What happened, once `poll` says the run is over."""
+        said = _read_report(self.report)
+        code = said.get("code")
+        code = code if isinstance(code, int) else None
+        if self._job is not None:
+            peak = self._job.peak()
+            # A refused allocation is reported by the job; the peak catches a report that was not sent.
+            hit = self._job.limit_was_hit() or (code != 0 and peak >= self.memory * 0.97)
+            return Ended(code, hit and code != 0, peak // MB)
+        peak = said.get("peak")
+        kills = said.get("oom_kill")
+        # Without the last line the process inside was itself ended: by the kernel or by the scope.
+        hit = code is None or (isinstance(kills, int) and kills > 0)
+        return Ended(code, hit, peak // MB if isinstance(peak, int) else None)
+
+    def close(self) -> None:
+        self.stop()
+        if self._job is not None:
+            self._job.close()
+            self._job = None
+
+
+def usage_mb(where: dict[str, str]) -> tuple[int, int]:
+    """What a lease uses now, as (held memory, promised by the system), 0 for what cannot be read, so
+    that a lease nobody can look into counts with all it was promised."""
+    with contextlib.suppress(OSError, ValueError, LimitError):
+        if "job" in where:
+            used, committed = _job_usage(where["job"])
+            return used // MB, committed // MB
+        if "cgroup" in where:
+            return _stat(Path(where["cgroup"]) / "memory.stat", "anon") // MB, 0
+    return 0, 0
+
+
+def _stat(path: Path, key: str) -> int:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, _, value = line.partition(" ")
+        if name == key:
+            return int(value)
+    return 0
+
+
+# -- the process inside the limit ------------------------------------------------------------------
+
+
+def _own_cgroup() -> Path:
+    line = Path("/proc/self/cgroup").read_text(encoding="utf-8").splitlines()[0]
+    return _CGROUPS / line.split(":", 2)[2].lstrip("/")
+
+
+def _verify_scope(cgroup: Path, memory: int) -> None:
+    try:
+        limit = (cgroup / "memory.max").read_text(encoding="utf-8").strip()
+    except OSError as error:
+        raise LimitError(f"the scope has no memory controller ({error})") from error
+    if limit == "max" or int(limit) > memory:
+        raise LimitError(f"the scope's limit is {limit}, not {memory}")
+    swap = cgroup / "memory.swap.max"
+    if swap.exists() and swap.read_text(encoding="utf-8").strip() != "0":
+        raise LimitError("the scope may still swap")
+
+
+def _others(cgroup: Path) -> list[int]:
+    listed = (cgroup / "cgroup.procs").read_text(encoding="utf-8").split()
+    return [int(pid) for pid in listed if int(pid) != os.getpid()]
+
+
+def _kill_others(cgroup: Path) -> None:
+    for _ in range(50):
+        left = _others(cgroup)
+        if not left:
+            return
+        for pid in left:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+        time.sleep(0.02)
+
+
+def _child(argv: list[str]) -> int:
+    """`_child <report> <bytes> <seconds> <name> -- <command>`: see `LimitedRun`."""
+    report, memory, seconds, name = Path(argv[0]), int(argv[1]), float(argv[2]), argv[3]
+    command = argv[5:]
+    try:
+        cgroup, executable = _under_the_limit(name, memory, command[0])
+    except (LimitError, OSError, ValueError) as error:
+        _say(report, error=str(error))
+        return NOT_RUN_EXIT
+    _say(report, ready=True, cgroup=str(cgroup or ""))
+    if os.read(0, 3) != b"go\n":
+        return NOT_RUN_EXIT
+    _end_with_the_holder(cgroup, name, seconds)
+    process = _start_marked([executable, *command[1:]], marked=cgroup is not None)
+    if cgroup is None:
+        _say(report, code=process.wait())
+    else:
+        _follow_scope(report, cgroup, process)
+    return 0
+
+
+def _under_the_limit(name: str, memory: int, command: str) -> tuple[Path | None, str]:
+    """Put or find this process under the limit and read that back. Returns the scope's cgroup (None
+    on Windows) and the command's executable."""
+    cgroup = None
+    if _WINDOWS:
+        _join_job(f"Global\\{name}", memory)
+    else:
+        cgroup = _own_cgroup()
+        _verify_scope(cgroup, memory)
+    executable = shutil.which(command)
+    if executable is None:
+        raise LimitError(f"no such command: {command}")
+    return cgroup, executable
+
+
+def _end_with_the_holder(cgroup: Path | None, name: str, seconds: float) -> None:
+    """End everything when the holder lets go of stdin, or some time after the lease's end where the
+    holder hangs."""
+
+    def end_everything() -> None:
+        if cgroup is not None:
+            _kill_others(cgroup)
+        else:
+            _terminate_job(f"Global\\{name}")
+        os._exit(LIMIT_EXIT)
+
+    def watch_holder() -> None:
+        while os.read(0, 1024):
+            pass
+        end_everything()
+
+    threading.Thread(target=watch_holder, daemon=True).start()
+    timer = threading.Timer(seconds + 15, end_everything)
+    timer.daemon = True
+    timer.start()
+
+
+def _start_marked(command: list[str], *, marked: bool) -> "subprocess.Popen[bytes]":
+    """Start the command. On Linux it is marked as the first the kernel should end when the whole
+    machine runs out: set on this process, inherited, and taken back, since this one has the report
+    to write."""
+    score = Path("/proc/self/oom_score_adj")
+    before = ""
+    if marked:
+        with contextlib.suppress(OSError):
+            before = score.read_text(encoding="utf-8")
+            score.write_text("500", encoding="utf-8")
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+    if before:
+        with contextlib.suppress(OSError):
+            score.write_text(before, encoding="utf-8")
+    return process
+
+
+def _follow_scope(report: Path, cgroup: Path, process: "subprocess.Popen[bytes]") -> None:
+    events = cgroup / "memory.events"
+    while process.poll() is None:
+        if _stat(events, "oom_kill"):
+            _kill_others(cgroup)  # one process is gone, so the run's result is already worth nothing
+            break
+        time.sleep(0.1)
+    code = process.wait()
+    peak = None
+    with contextlib.suppress(OSError, ValueError):
+        peak = int((cgroup / "memory.peak").read_text(encoding="utf-8"))
+    _say(report, code=code, oom_kill=_stat(events, "oom_kill"), peak=peak)
+    _kill_others(cgroup)  # what it left running holds memory nobody has promised
+
+
+# -- Windows job objects ---------------------------------------------------------------------------
+
+
+class _BasicLimits(ctypes.Structure):
+    _fields_ = [
+        ("process_time", ctypes.c_int64),
+        ("job_time", ctypes.c_int64),
+        ("flags", wintypes.DWORD),
+        ("min_working_set", ctypes.c_size_t),
+        ("max_working_set", ctypes.c_size_t),
+        ("active_processes", wintypes.DWORD),
+        ("affinity", ctypes.c_size_t),
+        ("priority", wintypes.DWORD),
+        ("scheduling", wintypes.DWORD),
+    ]
+
+
+class _ExtendedLimits(ctypes.Structure):
+    _fields_ = [
+        ("basic", _BasicLimits),
+        ("io", ctypes.c_uint64 * 6),
+        ("process_memory", ctypes.c_size_t),
+        ("job_memory", ctypes.c_size_t),
+        ("peak_process_memory", ctypes.c_size_t),
+        ("peak_job_memory", ctypes.c_size_t),
+    ]
+
+
+class _Port(ctypes.Structure):
+    _fields_ = [("key", ctypes.c_void_p), ("port", wintypes.HANDLE)]
+
+
+class _ProcessIds(ctypes.Structure):
+    _fields_ = [("assigned", wintypes.DWORD), ("listed", wintypes.DWORD), ("ids", ctypes.c_size_t * 4096)]
+
+
+class _MemoryCounters(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.DWORD),
+        ("faults", wintypes.DWORD),
+        *[(f"usage_{index}", ctypes.c_size_t) for index in range(8)],
+        ("private_commit", ctypes.c_size_t),
+        ("private_working_set", ctypes.c_size_t),
+        ("shared_commit", ctypes.c_uint64),
+    ]
+
+
+_LIMIT_FLAGS = 0x200 | 0x2000  # JOB_MEMORY | KILL_ON_JOB_CLOSE
+_EXTENDED, _PIDS, _PORT = 9, 3, 7  # JOBOBJECTINFOCLASS
+_ASSIGN, _QUERY, _TERMINATE = 0x1, 0x4, 0x8  # job object access rights
+_MEMORY_LIMIT_MESSAGES = frozenset({9, 10})  # PROCESS_MEMORY_LIMIT, JOB_MEMORY_LIMIT
+
+
+def _kernel32() -> "ctypes.CDLL":
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # pyrefly: ignore[missing-attribute]
+    handle, dword, pointer = wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p
+    signatures: dict[str, tuple[object, list[object]]] = {
+        "CreateJobObjectW": (handle, [pointer, wintypes.LPCWSTR]),
+        "OpenJobObjectW": (handle, [dword, wintypes.BOOL, wintypes.LPCWSTR]),
+        "SetInformationJobObject": (wintypes.BOOL, [handle, ctypes.c_int, pointer, dword]),
+        "QueryInformationJobObject": (wintypes.BOOL, [handle, ctypes.c_int, pointer, dword, pointer]),
+        "AssignProcessToJobObject": (wintypes.BOOL, [handle, handle]),
+        "IsProcessInJob": (wintypes.BOOL, [handle, handle, ctypes.POINTER(wintypes.BOOL)]),
+        "TerminateJobObject": (wintypes.BOOL, [handle, wintypes.UINT]),
+        "GetCurrentProcess": (handle, []),
+        "OpenProcess": (handle, [dword, wintypes.BOOL, dword]),
+        "CloseHandle": (wintypes.BOOL, [handle]),
+        "CreateIoCompletionPort": (handle, [handle, handle, ctypes.c_size_t, dword]),
+        "GetQueuedCompletionStatus": (
+            wintypes.BOOL,
+            [handle, ctypes.POINTER(dword), ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(pointer), dword],
+        ),
+        "K32GetProcessMemoryInfo": (wintypes.BOOL, [handle, pointer, dword]),
+    }
+    for name, (result, arguments) in signatures.items():
+        function = getattr(kernel32, name)  # pyright: ignore[reportAny]
+        function.restype, function.argtypes = result, arguments
+    return kernel32
+
+
+def _failed(what: str) -> LimitError:
+    return LimitError(f"{what} failed with Windows error {ctypes.get_last_error()}")  # pyrefly: ignore[missing-attribute]
+
+
+class _Job:
+    """The job object a lease's holder keeps open. Closing it, or dying, ends every process in it."""
+
+    def __init__(self, handle: int, port: int) -> None:
+        self.handle = handle
+        self.port = port
+        self._hit = False
+
+    @classmethod
+    def create(cls, name: str, memory: int) -> "_Job":
+        kernel32 = _kernel32()
+        handle = kernel32.CreateJobObjectW(None, name)
+        if not handle:
+            raise _failed("CreateJobObjectW")
+        port = kernel32.CreateIoCompletionPort(wintypes.HANDLE(-1), None, 0, 1)
+        job = cls(handle, port)
+        limits = _ExtendedLimits()
+        limits.basic.flags = _LIMIT_FLAGS
+        limits.job_memory = memory
+        told = _Port(None, port)
+        if not (
+            port
+            and kernel32.SetInformationJobObject(handle, _EXTENDED, ctypes.byref(limits), ctypes.sizeof(limits))
+            and kernel32.SetInformationJobObject(handle, _PORT, ctypes.byref(told), ctypes.sizeof(told))
+        ):
+            error = _failed("setting the job's limit")
+            job.close()
+            raise error
+        return job
+
+    def limit_was_hit(self) -> bool:
+        kernel32 = _kernel32()
+        message, key, overlapped = wintypes.DWORD(), ctypes.c_size_t(), ctypes.c_void_p()
+        while kernel32.GetQueuedCompletionStatus(
+            self.port, ctypes.byref(message), ctypes.byref(key), ctypes.byref(overlapped), 0
+        ):
+            self._hit = self._hit or message.value in _MEMORY_LIMIT_MESSAGES
+        return self._hit
+
+    def peak(self) -> int:
+        limits = _ExtendedLimits()
+        ok = _kernel32().QueryInformationJobObject(
+            self.handle, _EXTENDED, ctypes.byref(limits), ctypes.sizeof(limits), None
+        )
+        return int(limits.peak_job_memory) if ok else 0
+
+    def terminate(self) -> None:
+        _kernel32().TerminateJobObject(self.handle, LIMIT_EXIT)
+
+    def close(self) -> None:
+        kernel32 = _kernel32()
+        for handle in (self.handle, self.port):
+            if handle:
+                kernel32.CloseHandle(handle)
+        self.handle = self.port = 0
+
+
+@contextlib.contextmanager
+def _opened_job(name: str, access: int) -> "Generator[tuple[ctypes.CDLL, int]]":
+    kernel32 = _kernel32()
+    handle = kernel32.OpenJobObjectW(access, False, name)
+    if not handle:
+        raise _failed("OpenJobObjectW")
+    try:
+        yield kernel32, handle
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _join_job(name: str, memory: int) -> None:
+    """Put this process into the job and read back that it is in it, under that limit."""
+    with _opened_job(name, _ASSIGN | _QUERY) as (kernel32, job):
+        me = kernel32.GetCurrentProcess()
+        if not kernel32.AssignProcessToJobObject(job, me):
+            raise _failed("AssignProcessToJobObject")
+        inside = wintypes.BOOL()
+        limits = _ExtendedLimits()
+        if not (
+            kernel32.IsProcessInJob(me, job, ctypes.byref(inside))
+            and inside.value
+            and kernel32.QueryInformationJobObject(job, _EXTENDED, ctypes.byref(limits), ctypes.sizeof(limits), None)
+        ):
+            raise _failed("reading the job back")
+        if limits.basic.flags & _LIMIT_FLAGS != _LIMIT_FLAGS or limits.job_memory > memory:
+            raise LimitError("the job does not hold the limit that was asked")
+
+
+def _terminate_job(name: str) -> None:
+    with contextlib.suppress(LimitError), _opened_job(name, _TERMINATE) as (kernel32, job):
+        kernel32.TerminateJobObject(job, LIMIT_EXIT)
+
+
+def _job_usage(name: str) -> tuple[int, int]:
+    """The private working set and the private commit of the job's processes, in bytes."""
+    used = committed = 0
+    with _opened_job(name, _QUERY) as (kernel32, job):
+        ids = _ProcessIds()
+        if not kernel32.QueryInformationJobObject(job, _PIDS, ctypes.byref(ids), ctypes.sizeof(ids), None):
+            raise _failed("listing the job's processes")
+        for pid in ids.ids[: ids.listed]:
+            process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not process:
+                continue
+            counters = _MemoryCounters()
+            counters.size = ctypes.sizeof(counters)
+            if kernel32.K32GetProcessMemoryInfo(process, ctypes.byref(counters), counters.size):
+                used += counters.private_working_set
+                committed += counters.private_commit
+            kernel32.CloseHandle(process)
+    return used, committed
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["_child"]:
+        return _child(args[1:])
+    return NOT_RUN_EXIT
+
+
+if __name__ == "__main__":
+    sys.exit(main())
