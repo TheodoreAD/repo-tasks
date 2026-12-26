@@ -1101,3 +1101,36 @@ def test_a_helper_change_no_test_takes_selects_nothing_and_is_not_left_over(tmp_
     )
     picked = select(tmp_path, ["tests/unit/builders.py"], scope="merge", before={"tests/unit/builders.py": before})
     assert (picked.tests, picked.unattributed, picked.left) == ((), (), {})
+
+
+@pytest.mark.parametrize("scope", ["merge", "branch"])
+def test_not_ids_takes_a_data_files_bare_name_away_and_says_what_that_cost(tmp_path, scope):
+    _write(
+        tmp_path,
+        {
+            "assets/colony.yaml": "x\n",
+            "tests/unit/test_colony.py": "X = 1\n",
+            "tests/unit/test_colony_growth.py": "X = 1\n",
+            "tests/unit/test_quoted.py": 'N = "colony"\n',
+            "tests/unit/test_reads.py": 'P = "assets/colony.yaml"\n',
+        },
+    )
+    picked = select(tmp_path, ["assets/colony.yaml"], scope=scope, rules=Rules(not_ids=("assets/**",)))
+    mentioning = ("tests/unit/test_reads.py",) if scope == "merge" else ()
+    assert picked.tests == mentioning
+    silenced = picked.silenced["assets/colony.yaml"]
+    assert "tests/unit/test_colony.py" in silenced
+    assert any(line.startswith("not-ids: the name of assets/colony.yaml") for line in scope_lines(picked))
+
+
+def test_not_ids_leaves_a_python_module_named_for_its_test(tmp_path):
+    _write(tmp_path, {"src/pkg/colony.py": "X = 1\n", "tests/unit/test_colony.py": "X = 1\n"})
+    picked = select(tmp_path, ["src/pkg/colony.py"], scope="merge", rules=Rules(not_ids=("**",)))
+    assert picked.tests == ("tests/unit/test_colony.py",)
+    assert picked.silenced == {}
+
+
+def test_not_ids_is_read_from_repo_tasks_toml(tmp_path):
+    _write(tmp_path, {"repo-tasks.toml": '[test]\nnot-ids = ["assets/**"]\n'})
+    rules = projects.selection_rules(tmp_path)
+    assert (rules.not_ids, rules.unknown) == (("assets/**",), ())

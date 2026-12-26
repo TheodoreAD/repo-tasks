@@ -403,6 +403,7 @@ _TEST_KEYS = frozenset(
         "wide-cause",
         "slowest",
         "mentioned",
+        "not-ids",
         # Read by the pytest plugin (`repo_tasks_pytest.full_speed`); checked here, not used.
         "full-speed",
     }
@@ -437,6 +438,7 @@ def selection_rules(root: Path = _CWD) -> Rules:
         depth={tier: _count(hops, "[test.depth]") for tier, hops in cast(dict[str, object], depth).items()},
         wide_cause=_count(test.get("wide-cause", 0), "[test] wide-cause"),
         mentioned=_strings(test.get("mentioned", []), "[test] mentioned"),
+        not_ids=_strings(test.get("not-ids", []), "[test] not-ids"),
         unknown=tuple(sorted(set(test) - _TEST_KEYS)),
     )
 

@@ -581,6 +581,7 @@ full-run-only = ["src/pkg/config.py"] # merge, branch: its importers wait for th
 hub = 12 # branch: a module more unit tests import is left to the merge
 wide-cause = 25 # say when one cause picks more test files than this
 mentioned = ["docs/**"] # merge, branch: documents whose mention still picks tests
+not-ids = ["assets/tiles/**"] # merge, branch: data files whose bare name is an ordinary word
 
 [test.depth] # merge: how many import hops, per tier
 "tests/unit" = 3

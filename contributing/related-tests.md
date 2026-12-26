@@ -90,6 +90,13 @@ adds tests, and the answer without it was a silent miss.]
 - **A data file is tied to the tests with its id inside their file name** (`doors.ink` to
   `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`),
   whose name is an ordinary word.
+- **A data file named by an ordinary word is silenced only where the repo says so.**
+  `[test] not-ids` lists path globs of changed data files whose bare name counts neither as an id
+  nor as "named for": in a consumer `colony.yaml` picked every test with `"colony"` in quotes, 53 s
+  it alone caused. The path or the file name in a test still counts, and so do couplings. What it
+  can miss is a test that reads such a file by its id, so every narrowed run names the files it
+  silenced and the tests. One setting for both kinds of name, and no built-in list of common words:
+  that would differ between repos, and nobody would see it work.
 - **A document is read by name only where the repo says so.** A changed `.md` or `.rst` outside
   `tests/` picks no test for being named or mentioned: a docstring citing a doc is not a test of it,
   and an ordinary word is a document's id (up to 13 files a diff in the game repo). A coupling says
