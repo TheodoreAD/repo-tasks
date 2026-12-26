@@ -187,9 +187,72 @@ def _bindings(source: str) -> dict[str, str] | None:
     return found
 
 
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
+def _parameters(given: ast.arguments) -> set[str]:
+    every = [*given.posonlyargs, *given.args, *given.kwonlyargs, given.vararg, given.kwarg]
+    return {arg.arg for arg in every if arg is not None}
+
+
+def _bound_in(node: ast.AST) -> set[str]:
+    """The names this part of a function's body binds in the function's own scope. A nested function,
+    class or comprehension keeps what it binds to itself, all but its own name."""
+    match node:
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+            return {name}
+        case ast.Lambda() | ast.ListComp() | ast.SetComp() | ast.GeneratorExp() | ast.DictComp():
+            return set()
+        case ast.Name(id=name, ctx=ast.Store() | ast.Del()):
+            found = {name}
+        case ast.Import() | ast.ImportFrom():
+            found = {alias.asname or alias.name.partition(".")[0] for alias in node.names}
+        case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)):
+            found = {name}
+        case _:
+            found = set()
+    return found.union(*(_bound_in(child) for child in ast.iter_child_nodes(node)))
+
+
+def _globals_of(body: Iterable[ast.AST]) -> set[str]:
+    return {name for part in body for node in ast.walk(part) if isinstance(node, ast.Global) for name in node.names}
+
+
+def _function_refers(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, local: frozenset[str]) -> set[str]:
+    """`_refers` of a function: its decorators, defaults and annotations are read outside it, its
+    body without the names the function binds itself. A fixture and a test are handed their
+    parameters by name, so for those a parameter is a use of the fixture it names."""
+    body: list[ast.AST] = [node.body] if isinstance(node, ast.Lambda) else list(node.body)
+    parameters = _parameters(node.args)
+    inside = local | parameters.union(*(_bound_in(part) for part in body))
+    inside -= _globals_of(body)
+    outer = [part for part in ast.iter_child_nodes(node) if part not in body]
+    found = set[str]().union(*(_refers(part, local) for part in outer))
+    found |= set[str]().union(*(_refers(part, inside) for part in body))
+    if not isinstance(node, ast.Lambda) and (node.name.startswith("test_") or _declared_fixture(node)):
+        found |= parameters
+    return found
+
+
+def _refers(node: ast.AST, local: frozenset[str] = frozenset()) -> set[str]:
+    """The names `node` says that may be its module's own: every name but those a function or a
+    comprehension around the mention binds. A class body hides nothing, since its methods do not see
+    its names."""
+    if isinstance(node, ast.Name):
+        return set() if node.id in local else {node.id}
+    if isinstance(node, _FUNCTIONS):
+        return _function_refers(node, local)
+    if isinstance(node, _COMPREHENSIONS):
+        targets = (part for generator in node.generators for part in ast.walk(generator.target))
+        local = local | {part.id for part in targets if isinstance(part, ast.Name)}
+    return set[str]().union(*(_refers(child, local) for child in ast.iter_child_nodes(node)))
+
+
 def changed_names(before: str, after: str) -> frozenset[str] | None:
     """The top-level names that differ between two versions of a module, and every name defined in
-    it that refers to one of those; None when that cannot be told."""
+    it that refers to one of those (`_refers`: a local of the same name is not a use); None when that
+    cannot be told."""
     old, new = _bindings(before), _bindings(after)
     tree = _parsed(after)
     if old is None or new is None or tree is None:
@@ -198,7 +261,7 @@ def changed_names(before: str, after: str) -> frozenset[str] | None:
     refers: dict[str, set[str]] = {}
     for node in tree.body:
         for name in _assigned(node) or ():
-            refers.setdefault(name, set()).update(n.id for n in ast.walk(node) if isinstance(n, ast.Name))
+            refers.setdefault(name, set()).update(_refers(node))
     while more := {name for name, said in refers.items() if name not in changed and said & changed}:
         changed |= more
     return frozenset(changed)

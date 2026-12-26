@@ -132,3 +132,47 @@ def flying():
     assert brought["game"] == {"pkg.town", "pkg.world"}
     assert brought["saved"] == {"pkg.town", "pkg.world", "pkg.types", "pkg.save"}
     assert brought["flying"] == {"pkg.state"}
+
+
+_ROUTE = "def route():\n    return 1\n\n\n"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "def other(route):\n    return route\n",
+        "def other(*route):\n    return route\n",
+        "def other():\n    route = 2\n    return route\n",
+        "def other():\n    for route in ():\n        print(route)\n",
+        "def other(path):\n    with open(path) as route:\n        return route\n",
+        "def other():\n    return [route for route in ()]\n",
+        "def other():\n    import route\n\n    return route\n",
+        "def other():\n    return lambda route: route\n",
+        "def other(route):\n    def inner():\n        return route\n\n    return inner\n",
+    ],
+    ids=["parameter", "star", "assigned", "loop", "with", "comprehension", "import", "lambda", "closure"],
+)
+def test_a_local_name_is_not_a_use_of_the_definition_it_shares_it_with(other):
+    before, after = _ROUTE + other, _ROUTE.replace("1", "2") + other
+    assert changed_names(before, after) == {"route"}
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        "def user():\n    return route()\n",
+        "def user(route=route):\n    return route\n",
+        "def user():\n    global route\n    route = route\n",
+        "def user():\n    [route for route in ()]\n    return route()\n",
+        "class user:\n    route = 1\n\n    def m(self):\n        return route()\n",
+        "@pytest.fixture\ndef user(route):\n    return route\n",
+        "@pytest.fixture\ndef user(route):\n    return 1\n",
+        "def test_user(route):\n    assert route\n",
+        "@route\ndef user():\n    return 1\n",
+    ],
+    ids=["call", "default", "global", "comprehension", "method", "fixture", "fixture-unused", "test", "decorator"],
+)
+def test_a_real_use_of_a_changed_definition_is_still_followed(user):
+    before, after = _ROUTE + user, _ROUTE.replace("1\n", "2\n", 1) + user
+    found = changed_names(before, after) or frozenset()
+    assert found & {"user", "test_user"}

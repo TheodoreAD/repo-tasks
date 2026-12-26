@@ -109,6 +109,11 @@ adds tests, and the answer without it was a silent miss.]
   more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
   alone. Each such test is listed as left to the full gate. Without the key nothing changes.
 
+- **A local name is not a use** (`helper_names._refers`). A helper function with a parameter or a
+  variable called like another top-level definition was tied to it, so a change to that one picked
+  every user of the first. A fixture's and a test's parameters still count, since pytest fills them
+  by name. What it can miss: a fixture asked through a decorator this does not know as one.
+
 In the game repo these, with the cache, took one merge of 46 files from 357 test files to 135.
 
 ## Speed: the cache, freed workers, the slowest tests
