@@ -45,8 +45,9 @@ _CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)*\1")
 
 # Anything with a URI scheme (RFC 3986) is somebody else's uptime, not this repo's correctness: a web
 # address, `mailto:`, and also a mark some tool reads, such as `pic:<hash>.png`. At least two
-# characters, so that a Windows drive letter is still a path.
-_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+# characters, so that a Windows drive letter is still a path, and not a file name with a line number
+# (`notes.md:12`), though a scheme may hold dots.
+_SCHEME_RE = re.compile(r"^(?![^/:]*\.[A-Za-z0-9]+:\d)[A-Za-z][A-Za-z0-9+.-]+:")
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 

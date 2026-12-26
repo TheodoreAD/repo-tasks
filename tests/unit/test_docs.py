@@ -174,9 +174,10 @@ def test_relative_links_takes_any_uri_scheme_as_external(target):
     assert docs._relative_links(f"![a picture]({target})\n") == []
 
 
-@pytest.mark.parametrize("target", ["C:/x.md", "missing.md", "docs/a:b.md"])
+@pytest.mark.parametrize("target", ["C:/x.md", "missing.md", "docs/a:b.md", "notes.md:12", "plans.py:40"])
 def test_relative_links_keeps_a_path_that_only_looks_like_a_scheme(target):
-    # A drive letter is one character, and a colon after a slash starts no scheme.
+    # A drive letter is one character, a colon after a slash starts no scheme, and a file extension
+    # followed by digits is a path with a line number.
     assert docs._relative_links(f"[x]({target})\n") == [(1, target)]
 
 
