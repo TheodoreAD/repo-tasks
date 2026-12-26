@@ -552,14 +552,14 @@ def lint_maps(c): ...
 ```
 
 **Full speed on Windows.** Windows keeps a process without a visible window, which is every run an
-agent starts, on the processor's efficiency cores. A pytest run of an environment with repo-tasks,
-and a `ledger.slot` body, ask it not to, for their own processes only; no setting of Windows
-changes, and the worker limit and the lower priority stay. The computer runs warmer meanwhile. On by
-default, ledger or not. `REPO_TASKS_FULL_SPEED=0` turns it off for a person or one command,
-`full-speed = false` under `[test]` in `repo-tasks.toml` for a repo, and `inv doctor` says which
-holds. A process you start yourself asks for itself:
-`ProcessPoolExecutor(workers, initializer=run_at_full_speed)`, from `repo_tasks_pytest.full_speed`.
-Linux and macOS have no such question.
+agent starts, on the processor's efficiency cores. Where asked, a pytest run of an environment with
+repo-tasks, and a `ledger.slot` body, ask it not to, for their own processes only; no setting of
+Windows changes, and the worker limit and the lower priority stay. The computer can run warmer
+meanwhile, so it is off unless asked for, ledger or not. `REPO_TASKS_FULL_SPEED=1` turns it on for a
+person or one command, `full-speed = true` under `[test]` in `repo-tasks.toml` for a repo, `0` in
+the variable wins over the file, and `inv doctor` says which holds. A process you start yourself
+asks for itself: `ProcessPoolExecutor(workers, initializer=run_at_full_speed)`, from
+`repo_tasks_pytest.full_speed`. Linux and macOS have no such question.
 
 **For agents**, [`skills/repo-tasks/`](skills/repo-tasks/SKILL.md) is a skill for running these
 tasks, and [`contributing/test-loop.md`](contributing/test-loop.md) says when to run how much.

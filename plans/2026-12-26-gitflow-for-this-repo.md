@@ -109,8 +109,9 @@ that means the default branch: every fresh machine would have got unreleased wor
 
 ## The next release, 0.16.0, prepared and not started
 
-The user's word is missing, and it waits for what full speed on Windows does to the processor's
-temperature (plans/2026-12-25-test-runs-on-the-fast-cores.md): it is on by default in this release.
+The user's word is missing. Full speed on Windows is off unless asked for in this release, so what
+it does to the processor's temperature (plans/2026-12-25-test-runs-on-the-fast-cores.md) changes
+nothing for a project that only raises its pin.
 
 - **The version** is 0.16.0. `[ci]`, `[docs.pages]`, `[branches] next` and new `[test]` keys are new
   in `repo-tasks.toml`, and new tasks came, so it is a minor by contributing/versioning.md.
