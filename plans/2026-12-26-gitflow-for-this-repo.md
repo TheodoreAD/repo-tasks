@@ -118,6 +118,12 @@ nothing for a project that only raises its pin.
 - **The notes** are drafted with release-herald from `develop` at ae2428f, on the computer that did
   it. After more work on `develop`, `collect --proposed 0.16.0 --head develop` renews the list and
   keeps the words.
+- **The notes' words are stale, and must change before they are published**: they were renewed from
+  `develop` at 1f11978, and still say under "Action required" that a run on Windows uses the fast
+  cores. It does not unless asked. Remove that section; end the overview with "No action is required
+  to upgrade." in place of "1 change may require action, see below."; and add to "Try it":
+  "`REPO_TASKS_FULL_SPEED=1` on Windows: test runs may use the processor's fast cores, so tests that
+  run inside pytest finish sooner and the computer can run warmer." Then `herald.py check`.
 - **How it goes**: `inv gitflow.release-start --bump minor`, the tests of a release on that branch
   (`inv quality.check`, `inv test.integration`, the gitflow lab, the canary), `release-push`,
   `release-finish`, a merge commit into `main`, `release-finalize`, the sync into `develop`, then
