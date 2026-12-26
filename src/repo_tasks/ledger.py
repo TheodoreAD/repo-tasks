@@ -28,8 +28,8 @@ else does), and a run that cannot use it carries on without.
   ahead of every other waiter and does not start on less than a quarter of the budget.
 - **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
   nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
-- **Full speed.** Apart from the priority, and with the ledger off too, a test run switches Windows'
-  power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
+- **Full speed.** Apart from the priority, and with the ledger off too, a test run that asks for it
+  switches Windows' power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
 - **A failure to read or write the state directory never fails a run.** It prints one line and the
   run goes ahead without a slot.
 - **Nesting**: a holder sets `REPO_TASKS_LEDGER_HELD` and `REPO_TASKS_LEDGER_WORKERS`, which its
@@ -609,8 +609,9 @@ def slot(label: str, want: int | None = None, *, first: bool = False) -> Generat
     (yields what the holder has, at most `want`). `first` puts the run at the head of the queue, for
     one that other work waits behind.
 
-    The body runs on every core of a Windows machine, ledger or not (`repo_tasks_pytest.full_speed`);
-    processes it starts ask for themselves, with `run_at_full_speed` as their initializer."""
+    Where full speed is asked for, the body runs on every core of a Windows machine, ledger or not
+    (`repo_tasks_pytest.full_speed`); processes it starts ask for themselves, with
+    `run_at_full_speed` as their initializer."""
     run_at_full_speed()
     ledger = default_ledger()
     if not enabled():

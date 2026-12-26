@@ -419,7 +419,7 @@ def selection_rules(root: Path = _CWD) -> Rules:
     scope = test.get("scope")
     if scope is not None and scope not in SCOPES:
         raise Refusal(f"{_REPO_TASKS_TOML}: [test] scope must be one of {', '.join(SCOPES)} ({scope!r})")
-    if not isinstance(speed := test.get("full-speed", True), bool):
+    if not isinstance(speed := test.get("full-speed", False), bool):
         raise Refusal(f"{_REPO_TASKS_TOML}: [test] full-speed must be true or false ({speed!r})")
     couplings = test.get("couplings", [])
     if not isinstance(couplings, list):
