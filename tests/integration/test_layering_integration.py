@@ -85,6 +85,22 @@ def test_dprint_applies_the_extended_base(repo: Path):
     assert "Found 1 not formatted file" in checked.stderr
 
 
+def test_ruff_and_dprint_stay_out_of_another_sessions_worktree(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    """With no git ignore file naming the folder, as on a machine that has no global one: the shipped
+    bases alone keep a run in the main checkout off another session's files."""
+    for name in ("HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(repo / "nobody"))
+    worktree = repo / ".claude" / "worktrees" / "other"
+    _write(worktree / "bad.md", "*   a\n")
+    _write(worktree / "bad.py", "import os\n")
+
+    linted = _run("ruff", "check", ".", cwd=repo)
+    formatted = _run("dprint", "check", "--config-discovery=ignore-descendants", cwd=repo)
+
+    assert linted.returncode == 0, linted.stdout + linted.stderr
+    assert "bad.md" not in formatted.stdout + formatted.stderr
+
+
 def test_pyrefly_applies_the_tests_tier_from_the_dot_directory(repo: Path):
     """`tests/t.py` has an untyped parameter that the strict preset rejects everywhere but the tier."""
     checked = _run("pyrefly", "--color", "never", "check", cwd=repo)
