@@ -43,8 +43,10 @@ _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
 # the fence skip: a code sample that happens to read as markdown is documentation, not a link.
 _CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)*\1")
 
-# Anything with a scheme is somebody else's uptime, not this repo's correctness.
-_EXTERNAL = ("http://", "https://", "mailto:", "tel:", "ftp://")
+# Anything with a URI scheme (RFC 3986) is somebody else's uptime, not this repo's correctness: a web
+# address, `mailto:`, and also a mark some tool reads, such as `pic:<hash>.png`. At least two
+# characters, so that a Windows drive letter is still a path.
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 
 _HEADING_RE = re.compile(r"^#{1,6}\s+(.+?)\s*$")
 
@@ -89,7 +91,7 @@ def _relative_links(text: str) -> list[tuple[int, str]]:
             # A bare `#heading` is kept: it is a link into this same document, and the anchor half
             # of the check is exactly what it needs. It used to be dropped here, back when the
             # fragment was never looked at.
-            if not target.startswith(_EXTERNAL):
+            if not _SCHEME_RE.match(target):
                 found.append((number, target))
     return found
 
@@ -412,7 +414,7 @@ def _relink(text: str, source: Path, page: Path, places: Mapping[Path, Path]) ->
         # From the last link to the first, so that a changed one does not move those still to do.
         for match in reversed(list(_LINK_RE.finditer(prose))):
             path, hash_mark, fragment = match.group(1).partition("#")
-            if not path or path.startswith((*_EXTERNAL, "/")):
+            if not path or path.startswith("/") or _SCHEME_RE.match(path):
                 continue
             target = Path(os.path.normpath(source.parent / path))
             into = [folder for folder in places if target.is_relative_to(folder)]
