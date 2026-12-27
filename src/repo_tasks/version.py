@@ -31,6 +31,7 @@ from .projects import (
     not_version_tags,
 )
 from .refusal import Refusal
+from .shell import quote_program
 
 _PEP440 = re.compile(
     r"(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)"
@@ -426,7 +427,10 @@ def _run_bump(
     with tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False) as f:
         _ = f.write(config)
         config_path = Path(f.name)
-    cmd = f"bump-my-version bump {component} --config-file {config_path.as_posix()}"
+    # As a module of this interpreter, never by name: a global `uv tool install` puts invoke's
+    # commands on PATH and not those of repo-tasks' dependencies, so a consumer that declares no
+    # bump-my-version of its own has none to find.
+    cmd = f"{quote_program(sys.executable)} -m bumpversion bump {component} --config-file {config_path.as_posix()}"
     if outright is not None:
         cmd += f" --new-version {outright}"
     try:
