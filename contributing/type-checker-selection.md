@@ -190,7 +190,7 @@ and 8 deliberate misuses (wrong attribute, wrong assignment, wrong arguments).
 - **basedpyright**: unchanged baseline: `pyrightconfig.json`, `executionEnvironments`, mature
   baseline, the only one of the four with a per-rule severity ladder that this family already tuned.
 - **Licence**: ty, pyrefly and basedpyright are all MIT (ty's source lives in ruff's MIT tree).
-- **Not measured**: editor behaviour in a real editor, peak memory, and the 10M-line `ataraxia`
+- **Not measured**: editor behaviour in a real editor, peak memory, and the 10M-line private game
   tree, whose layout was not inspected, so the large-repo claim above rests on agent-skills at 86k
   lines. The language server and a uv monorepo were measured later; see the sections below.
 

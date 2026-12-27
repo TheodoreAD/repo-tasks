@@ -59,12 +59,12 @@ inv consumers.diff          # what every consumer is behind on — reads only, w
 | `power-user-linux-setup` | pinned in its own `uv.lock`                  | task code **and** configs                       |
 | `scaffoldapy`            | the global `uv tool` install                 | configs only — **plus every repo it generates** |
 | `agent-skills`           | the global `uv tool` install                 | configs only                                    |
-| `ingesta`                | the global `uv tool` install                 | configs only                                    |
+| a private app            | the global `uv tool` install                 | configs only                                    |
 | `invoke-stubs`           | `repo-tasks` as its own dependency           | task code **and** configs                       |
-| `hekate`                 | its own `uv.lock` **and** a pinned bootstrap | task code **and** configs                       |
+| a second private app     | its own `uv.lock` **and** a pinned bootstrap | task code **and** configs                       |
 
-The `*-polite-mcp` repos and `product-research-pipeline` are not consumers — they predate the
-template and are its migration backlog, not a sweep target.
+The private MCP server repos and research pipeline are not consumers — they predate the template and
+are its migration backlog, not a sweep target.
 
 **A public consumer is declared, so that a missing checkout is loud** (`NOT FOUND`). A private one
 is not: cloning it beside the others is enough, and its name stays out of this public repository.
@@ -263,9 +263,10 @@ repo rather than a mistake in the split.]
 `repo-tasks` still will.** Its array regex stopped at the first `]`, which in `"pkg[extra]"` is
 inside the string, so it read the group as declaring nothing, reported every manifest entry as
 added, and spliced all of them into the middle of that string — leaving a `pyproject.toml` that no
-longer parsed as TOML. Hit live in `ingesta` on 2026-09-13, where only `uv lock --check` stood
-between that and a commit. **Fixed 2026-09-26**: membership now comes from tomllib, the same reader
-`configs.diff` always used, and the write offsets from a scan that skips strings and comments.
+longer parsed as TOML. Hit live in a private consumer on 2026-09-13, where only `uv lock --check`
+stood between that and a commit. **Fixed 2026-09-26**: membership now comes from tomllib, the same
+reader `configs.diff` always used, and the write offsets from a scan that skips strings and
+comments.
 
 Kept because the sweep runs whatever tool the consumer has, not this working tree. The tell is the
 two commands disagreeing in one run — `diff` naming two missing entries while `ensure-deps` prints
@@ -322,10 +323,10 @@ It is not a config refresh. Measured 2026-08-27, sweeping one release that added
 - **Where the sweep starts by raising that consumer's floor, budget for a lint red rather than a
   type-check red.** The shipped `ruff.toml` carries no `target-version` and reads the floor from
   `requires-python`, so the edit that settles the floor question also turns on the syntax-upgrade
-  rules at the new floor: `ingesta` raising `>=3.11` to `>=3.14` on 2026-09-13 took two `UP047` hits
-  on generics still written with a `TypeVar`, a `UP043`, and a formatter change dropping the
-  parentheses from a multi-exception `except`. The derived `pythonVersion` that everyone expects to
-  fail never got the chance — the floor moved up to meet the code instead.
+  rules at the new floor: a private consumer raising `>=3.11` to `>=3.14` on 2026-09-13 took two
+  `UP047` hits on generics still written with a `TypeVar`, a `UP043`, and a formatter change
+  dropping the parentheses from a multi-exception `except`. The derived `pythonVersion` that
+  everyone expects to fail never got the chance — the floor moved up to meet the code instead.
 
 [PITFALL: a green consumer gate on this machine is not a green CI run there, and
 `filterwarnings =
@@ -421,7 +422,7 @@ these, and a sweep that skips them reports success:
   wait for a run: run what the workflow ran on Linux locally, as that repo's `AGENTS.md` says.
 
 [PITFALL: **both new checks landed by finding something in a repo that looked finished.** The pin
-check named `ingesta`, swept and reported up to date hours earlier; the caller check named
+check named a private consumer, swept and reported up to date hours earlier; the caller check named
 `power-user-linux-setup`, the most-swept consumer in the family and clean on every other line.
 Neither had been missed by a sweep — both items were on the complement list, which is exactly the
 list no command read. So "swept recently" is not evidence about anything a sweep does not measure,
