@@ -58,7 +58,7 @@ class Lab:
         self.merge_oids: dict[str, str] = {}
         self.opened: dict[str, tuple[str, str]] = {}  # head branch -> (title, body)
         self.drafts: set[str] = set()
-        # main's first commit: all of the project, or hekate's shape, a README and nothing else
+        # main's first commit: all of the project, or one consumer's shape, a README and nothing else
         _write(self.dev / "README.md", README)
         if trunk_only:
             _write(self.dev / "pyproject.toml", self._pyproject("0.1.0"))

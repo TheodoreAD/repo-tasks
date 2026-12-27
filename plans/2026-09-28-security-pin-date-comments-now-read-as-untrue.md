@@ -33,7 +33,7 @@ The date comment was written before this repo had tags, and the check now report
 Found adding CI to invoke-stubs 2026-09-28, which started from the scaffoldapy template's
 `security.yml`. That exact line is in four files:
 `scaffoldapy/template/.github/workflows/security.yml` (so every newly generated project gets it),
-and the `security.yml` of `scaffoldapy`, `ingesta` and `power-user-linux-setup`.
+and the `security.yml` of `scaffoldapy`, a private consumer and `power-user-linux-setup`.
 
 `security-reusable.yml` is byte-identical between `d17c607` and `v0.5.0`
 (`git diff --stat d17c607 v0.5.0 -- .github/workflows/security-reusable.yml` is empty). So

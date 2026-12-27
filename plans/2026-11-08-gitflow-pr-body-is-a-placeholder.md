@@ -1,7 +1,7 @@
 ---
 status: idea
 updated: 2026-11-08
-source_repo: github.com-personal/hekate
+source_repo: a private repo
 source_session: 5f84bc91-7291-42b4-9474-846d42d45b23.jsonl
 source_moment: 2026-11-08T16:47:49Z
 source_plan:
@@ -21,13 +21,13 @@ from whatever the merger types. A placeholder there either lands on `develop` ve
 replaced by hand every time. The home instructions apply the full commit-body rule to
 `gh pr create --body` for exactly this reason.
 
-Hit while dogfooding the task in hekate, which uses gitflow with squash-merge only: PR #1
-(`TheodoreAD/hekate#1`) opened as "Feature: scaffold" with the placeholder body, and was fixed by
-hand with `gh pr edit` before merging.
+Hit while dogfooding the task in a private project, which uses gitflow with squash-merge only: PR #1
+opened as "Feature: scaffold" with the placeholder body, and was fixed by hand with `gh pr edit`
+before merging.
 
 ## Evidence
 
-- hekate PR #1, opened by `inv gitflow.feature-finish scaffold` from repo-tasks v0.6.0, then
+- That project's PR #1, opened by `inv gitflow.feature-finish scaffold` from repo-tasks v0.6.0, then
   retitled and re-described with `gh pr edit 1` before `gh pr merge 1 --squash`.
 - The cited session, at `source_moment`.
 

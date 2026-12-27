@@ -3,7 +3,7 @@
 The other half of `configs.py`'s subject, seen from the producer. `configs.diff` answers "is the
 repo I am standing in behind", which is the question a consumer's own session asks; this answers
 "which of them are, and on what", which is the question that goes unasked until something breaks —
-`ingesta` and `invoke-stubs` each drifted for weeks with nothing looking at them, and both were
+a private consumer and `invoke-stubs` each drifted for weeks with nothing looking at them, and both were
 found by hand on 2026-09-13 rather than by anything that runs.
 
 It also reports the two things `configs.diff` cannot, both of which are files at known paths rather

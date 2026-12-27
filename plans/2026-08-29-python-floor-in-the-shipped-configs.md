@@ -15,11 +15,11 @@ The household rule, restated by the user 2026-08-29 and now explicit about both 
 An application controls its own runtime, so it may use whatever syntax that runtime supports.
 Anything someone else installs into their own project does not, and 3.11 is where that floor sits.
 
-The design question — how a project declares which tier it is in — is owned by
-`ingesta/plans/2026-08-29-python-version-floors.md`, which named `repo-tasks` as the thing to check
-first: "it runs the tools; it does not decide what they target. Anything in it that hardcodes a
-version is the thing to find first — if it does, that is the actual blocker, because every consumer
-inherits it."
+The design question — how a project declares which tier it is in — is owned by a private consumer's
+`plans/2026-08-29-python-version-floors.md`, which named `repo-tasks` as the thing to check first:
+"it runs the tools; it does not decide what they target. Anything in it that hardcodes a version is
+the thing to find first — if it does, that is the actual blocker, because every consumer inherits
+it."
 
 It does. This plan is that half.
 
@@ -42,7 +42,7 @@ Measured here 2026-08-29, in a scratch project, both directions:
   byte-identical everywhere.
 - **basedpyright does not.** Same tree, `requires-python = ">=3.11"`, the same PEP 695 file: 0
   errors, 0 warnings. It uses the interpreter it finds. Independently reproduces the disagreement
-  `ingesta`'s plan measured.
+  that consumer's plan measured.
 
 [PITFALL: the declared floor is enforced today by exactly one of the two tools, by accident. Every
 consumer of this package inherits both halves — a ruff pin nobody chose per project, and a type
@@ -184,7 +184,7 @@ to answer and carrying them here blocked a plan that cannot resolve them:
 - **What a 3.11 floor means for skills**, which run as bare `python3` with no resolver in the
   picture — filed for `power-user-linux-setup` as `2026-08-30-python-floor-wording-for-skills.md`,
   whose `2026-08-29-python-floor-rule-in-the-global-agents-md.md` is taking the rule to a permanent
-  home in `~/AGENTS.md`. (Filed for `ingesta` first, on the grounds that its
+  home in `~/AGENTS.md`. (Filed for that private consumer first, on the grounds that its
   `2026-08-29-python-version-floors.md` owns the tier design; moved the same day, because this is a
   question about the rule's wording rather than its mechanism.) Rehoming it turned up one correction
   worth having: bare `python3` resolves to an active venv's interpreter, not the distro's, so the
@@ -215,7 +215,7 @@ that plan's whole sweep that found a defect rather than a difference**, three co
 | repo                     | where the above-floor syntax was                | resolved                           |
 | ------------------------ | ----------------------------------------------- | ---------------------------------- |
 | `power-user-linux-setup` | two test modules, `from typing import override` | 2026-09-05, `typing_extensions`    |
-| `ingesta`                | four modules, **two shipped in the wheel**      | 2026-09-13, floor raised to `3.14` |
+| a private app            | four modules, **two shipped in the wheel**      | 2026-09-13, floor raised to `3.14` |
 | `agent-skills`           | one test module                                 | not yet — filed there              |
 
 All three declared `>=3.11`, developed on a 3.14 venv, and carried no `pythonVersion`. The first
@@ -227,8 +227,8 @@ any of the three was failing. A suite run on 3.14 and a type check run on 3.14 a
 a green gate is exactly what a repo with no floor check looks like. Each occurrence reads as that
 repo's own small oversight until they are put side by side.]
 
-`ingesta` answered it the other way round from the expected one — the floor moved up to meet the
-code rather than the code down to the floor — and that is a valid answer too. The claim this
+The private app answered it the other way round from the expected one — the floor moved up to meet
+the code rather than the code down to the floor — and that is a valid answer too. The claim this
 derivation makes is that it forces the question to be asked, not which way it is answered. And
 raising a floor turns the pulled `ruff.toml`'s `UP` rules on at the new floor, so that sweep's first
 red was lint, not the type check; that consequence is recorded in `consumer-sweep.md`.
