@@ -445,6 +445,19 @@ nothing. Without the setting a repo on `master` could not use `inv gitflow.*` at
 ~20 string literals with no flag to override — and had to pass `--branch master` on every
 `ci.status`, `trunkflow.cut` and `release.push-tag` call.
 
+**If this repo tagged by date before it took semantic versions**, name the old tags, so that
+`v2026.09.28` is not read as a release far above `v0.2.0`:
+
+```toml
+[tags]
+not-versions = ["v20[0-9][0-9].*"] # shell patterns, matched on the whole tag name
+```
+
+The tags stay where they are; `semver.*`, `gitflow.*`, `release.push-tag`, `release.create` and
+`version.set-dev` pass over them. A pattern that would hide a real version (`v*`, `v0.*`) is
+refused. Until the first semantic version is tagged there is no release to derive from, so
+`semver.set-next` needs `--version`.
+
 The gitflow tasks use two agent skills when they are installed and need neither: `pr-scribe` writes
 the description of the pull request that carries a release back into `develop`, and `release-herald`
 drafts the release notes. They are looked for in `.agents/skills/` and `.claude/skills/`, in the

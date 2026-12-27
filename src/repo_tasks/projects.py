@@ -9,6 +9,7 @@ import os
 import re
 import tomllib
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import cast
 
@@ -172,6 +173,47 @@ def next_part(root: Path = _CWD) -> str:
     if value not in ("minor", "patch"):
         raise Refusal(f'{_REPO_TASKS_TOML}: [branches] next must be "minor" or "patch", not {value!r}')
     return value
+
+
+_TAG_PATTERN_RE = re.compile(r"[A-Za-z0-9._+/*?!\[\]-]+")
+# A major from here up is a year or a date (`v2026.09.28`, `v20260928`), never a release of this scheme.
+DATE_MAJOR = 1000
+
+
+def not_version_tags(root: Path = _CWD) -> list[str]:
+    """Shell patterns for tags that are not versions — `repo-tasks.toml`'s `[tags] not-versions`,
+    empty when the file or the key is absent. For a repository that tagged by date before it took
+    semantic versions: the old tags stay, and no task counts them.
+
+    A pattern is matched on the tag's whole name, case included. One that would hide a release is
+    refused, since a hidden release is a number that gets used twice. The characters allowed are
+    those that fnmatch and git's `--exclude` read alike and that need no quoting on either shell."""
+    data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
+    tags = cast(dict[str, object], data.get("tags", {}))
+    entries = tags.get("not-versions", [])
+    patterns = cast(list[object], entries) if isinstance(entries, list) else []
+    if not isinstance(entries, list) or not all(isinstance(p, str) and _TAG_PATTERN_RE.fullmatch(p) for p in patterns):
+        raise Refusal(
+            f"{_REPO_TASKS_TOML}: [tags] not-versions must be a list of shell patterns made of letters, digits "
+            f"and . _ + / - * ? [ ] ! ({entries!r})"
+        )
+    found = [str(p) for p in patterns]
+    for pattern in found:
+        _refuse_hiding_a_release(pattern)
+    return found
+
+
+def _refuse_hiding_a_release(pattern: str) -> None:
+    versions = (f"v{major}.{minor}.{patch}" for major in range(20) for minor in range(50) for patch in range(10))
+    hidden = next((name for name in versions if fnmatchcase(name, pattern)), None)
+    if hidden is None:
+        return
+    every = fnmatchcase("v0.0.0", pattern) and fnmatchcase(f"v{DATE_MAJOR * 2}.1.1", pattern)
+    what = "every version tag" if every else f"{hidden}, a real version"
+    raise Refusal(
+        f"{_REPO_TASKS_TOML}: [tags] not-versions pattern {pattern!r} would hide {what} — name only the old tags, "
+        'as "v20[0-9][0-9].*" does for dates'
+    )
 
 
 def docs_generators(root: Path = _CWD) -> list[str]:
