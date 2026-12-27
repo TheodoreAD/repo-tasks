@@ -1,7 +1,7 @@
 """`consumers.diff` — the read-only cross-repo drift report.
 
-The behaviour worth pinning is mostly about what it refuses to do: derive its own consumer list,
-skip a declared consumer silently, or write anything into a tree it is only reading.
+The behaviour worth pinning is mostly about what it refuses to do: skip a declared consumer
+silently, or write anything into a tree it is only reading.
 """
 
 import re
@@ -89,13 +89,40 @@ def test_consumers_come_from_declared_entries(tmp_cwd, monkeypatch):
     assert [c.name for c in projects.discover_consumers()] == ["alpha", "beta"]
 
 
-def test_a_repo_that_looks_like_a_consumer_is_not_one_unless_declared(tmp_cwd, monkeypatch):
-    """The whole point of declaring the list. Three attempts to derive it each encoded a path shape
-    some real consumer did not have, and a derived list that misses one reports success."""
+def _clone(parent: Path, name: str, file: str, text: str) -> Path:
+    path = parent / name
+    (path / ".git").mkdir(parents=True)
+    (path / file).parent.mkdir(parents=True, exist_ok=True)
+    (path / file).write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("pyproject.toml", '[dependency-groups]\ndev = ["repo-tasks"]\n'),
+        ("uv.lock", 'name = "repo-tasks"\n'),
+        ("bootstrap-repo-tasks.sh", "uv tool install repo-tasks\n"),
+        ("tasks.py", "from repo_tasks import ns\n"),
+        ("tasks/__init__.py", "from repo_tasks import quality\n"),
+    ],
+)
+def test_a_clone_that_names_the_package_is_measured_without_being_declared(tmp_cwd, monkeypatch, file, text):
     _declare(tmp_cwd, '[[consumer]]\nname = "alpha"\n')
     monkeypatch.setenv("REPO_TASKS_PROJECTS_ROOT", str(tmp_cwd))
-    undeclared = _consumer_tree(tmp_cwd, "looks-like-one")
-    (undeclared / "tasks.py").write_text("from repo_tasks import ns\n", encoding="utf-8")
+    clone = _clone(tmp_cwd, "my-project", file, text)
+    assert [(c.name, c.path) for c in projects.discover_consumers()][1:] == [("my-project", clone)]
+
+
+def test_what_is_not_a_consumer_is_left_out(tmp_cwd, monkeypatch):
+    _declare(tmp_cwd, '[[consumer]]\nname = "alpha"\n')
+    monkeypatch.setenv("REPO_TASKS_PROJECTS_ROOT", str(tmp_cwd))
+    _clone(tmp_cwd, "alpha", "tasks.py", "from repo_tasks import ns\n")  # declared: listed once
+    _clone(tmp_cwd, "unrelated", "tasks.py", "from invoke import task\n")
+    _clone(tmp_cwd, "second-checkout", "pyproject.toml", '[project]\nname = "repo-tasks"\n')
+    worktree = _clone(tmp_cwd, "a-worktree", "tasks.py", "from repo_tasks import ns\n")
+    (worktree / ".git").rmdir()
+    (worktree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
     assert [c.name for c in projects.discover_consumers()] == ["alpha"]
 
 
@@ -107,6 +134,13 @@ def test_no_entries_means_no_consumers(tmp_cwd):
 def test_projects_root_defaults_to_this_repos_parent(tmp_cwd, monkeypatch):
     monkeypatch.delenv("REPO_TASKS_PROJECTS_ROOT", raising=False)
     assert projects.projects_root() == tmp_cwd.parent
+
+
+def test_projects_root_from_a_worktree_is_the_main_checkouts_parent(tmp_cwd, monkeypatch):
+    monkeypatch.delenv("REPO_TASKS_PROJECTS_ROOT", raising=False)
+    main = tmp_cwd / "projects" / "main"
+    (tmp_cwd / ".git").write_text(f"gitdir: {(main / '.git' / 'worktrees' / 'side').as_posix()}\n", encoding="utf-8")
+    assert projects.projects_root() == main.parent
 
 
 def test_an_entry_may_name_a_checkout_outside_the_root(tmp_cwd, monkeypatch):
@@ -152,7 +186,7 @@ def test_an_unknown_name_is_an_error_not_an_empty_run(tmp_cwd, monkeypatch):
     """A typo must not look like a clean report."""
     _declare(tmp_cwd, _REPO_TASKS_TOML)
     monkeypatch.setenv("REPO_TASKS_PROJECTS_ROOT", str(tmp_cwd))
-    with pytest.raises(Exit, match=r"entry named 'gamma' in repo-tasks\.toml"):
+    with pytest.raises(Exit, match=r"no consumer named 'gamma'"):
         consumers.diff.body(_ctx(), name="gamma")
 
 
