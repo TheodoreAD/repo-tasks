@@ -1006,7 +1006,7 @@ wheels = [
 
 [[package]]
 name = "repo-tasks"
-version = "0.17.0.dev0"
+version = "0.18.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "bump-my-version" },
