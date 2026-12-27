@@ -36,7 +36,7 @@ import re
 import sys
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -104,6 +104,7 @@ class Rules:
     wide_cause: int = 0
     unknown: tuple[str, ...] = ()
     mentioned: tuple[str, ...] = ()
+    not_ids: tuple[str, ...] = ()
 
 
 # The declaration of a repo that declares nothing, as a constant so it can be a parameter default.
@@ -147,6 +148,8 @@ class Selection:
     left: dict[str, str] = field(default_factory=dict)
     hubs: dict[str, int] = field(default_factory=dict)
     smoke: tuple[str, ...] = ()
+    # Per changed file `[test] not-ids` covers, the tests its bare name would have added.
+    silenced: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     @property
     def everything(self) -> bool:
@@ -808,6 +811,7 @@ class _Picks:
     hub: int = 0
     by_name: bool = False  # a helper read by name: an empty answer is an answer
     weak: set[str] = field(default_factory=set)  # tied by a document's name or a mention of it
+    silenced: set[str] = field(default_factory=set)  # what `[test] not-ids` kept the name from picking
 
 
 def _left_out(tree: _Tree, test: str, hops: int, note: str, hub: int) -> str | None:
@@ -858,10 +862,16 @@ def _follow_imports(tree: _Tree, path: str, picks: _Picks) -> None:
             picks.why.setdefault(test, note)
 
 
+def _nameless(tree: _Tree, path: str) -> bool:
+    """Whether `[test] not-ids` says this data file's bare name ties it to no test. Never a Python
+    file, whose `test_<name>.py` is a convention and not chance."""
+    return not path.endswith(".py") and bool(_matching([path], tree.rules.not_ids))
+
+
 def _follow_name(tree: _Tree, path: str, picks: _Picks) -> None:
     # A branch reads no test's text, so there the name is what ties a data file to its test too.
     module = path in tree.graph.paths and not _is_test_file(path)
-    if not (module or (tree.branch and not path.endswith(".py"))):
+    if _nameless(tree, path) or not (module or (tree.branch and not path.endswith(".py"))):
         return
     names = _named_for(PurePosixPath(path).stem.replace("-", "_"))
     for test in tree.tier:
@@ -874,7 +884,7 @@ def _follow_stem(tree: _Tree, path: str, picks: _Picks) -> None:
     """A narrowed scope also ties a data file to the tests with its id inside their file name:
     `doors.ink` to `test_iso_doors.py`."""
     stem = _asset_id(path)
-    if stem is None or PurePosixPath(path).suffix.lower() in _DOCUMENTS:
+    if stem is None or PurePosixPath(path).suffix.lower() in _DOCUMENTS or _nameless(tree, path):
         return
     wanted = stem.lower().replace("-", "_")
     for test in tree.tier:
@@ -943,7 +953,7 @@ def _follow_mentions(tree: _Tree, path: str, picks: _Picks) -> None:
     mentions = _mentions(tree.texts, path)
     # A narrowed scope also reads a data file's id. Not `safe`, where it would turn "every test" into
     # a selection.
-    if tree.narrowed:
+    if tree.narrowed and not _nameless(tree, path):
         mentions = {**_id_mentions(tree.texts, path), **mentions}
     for test, note in mentions.items():
         if tree.branch:
@@ -979,6 +989,9 @@ def _tests_for(tree: _Tree, path: str, exists: bool, follow: bool) -> _Picks:
             for test in _matching(tree.tier, coupling.tests):
                 picks.why.setdefault(test, f"{_COUPLED}{path}: {coupling.why}")
                 picks.own.add(test)
+    if tree.narrowed and _nameless(tree, path):
+        named = _tests_for(replace(tree, rules=replace(tree.rules, not_ids=())), path, exists, follow)
+        picks.silenced = {*named.why, *named.cut} - {*picks.why, *picks.cut}
     return picks
 
 
@@ -1001,6 +1014,7 @@ class _Found:
     triggers: list[str] = field(default_factory=list)
     left: dict[str, str] = field(default_factory=dict)
     hubs: dict[str, int] = field(default_factory=dict)
+    silenced: dict[str, set[str]] = field(default_factory=dict)
 
     def give_up(self, tree: _Tree, path: str, why: str) -> None:
         """A change nothing can place: every test in `safe`, and said to wait for the full gate in a
@@ -1037,6 +1051,7 @@ def _place(tree: _Tree, found: _Found, path: str, exists: bool, held_back: froze
     found.picked.update(why)
     if picks.hub:
         found.hubs[path] = picks.hub
+    found.silenced[path] = picks.silenced
     for test, note in picks.cut.items():
         found.cut.setdefault(test, note)
     # A deleted test has nothing to run and nothing left to attribute.
@@ -1143,6 +1158,8 @@ class Selector:
             left=found.left,
             hubs=found.hubs,
             smoke=smoke,
+            # Only what nothing else brought in: a test another file picked was not lost.
+            silenced={path: tuple(sorted(tests - picked)) for path, tests in found.silenced.items() if tests - picked},
         )
 
 
@@ -1319,6 +1336,10 @@ _MISSES = {
 }
 
 
+# The most test files one line about a silenced name lists.
+_NAMED = 3
+
+
 def scope_lines(selection: Selection) -> list[str]:
     """What a narrowed scope accepts missing, then each thing it left for a later step. Nothing in
     `safe`, and nothing for a selection that fell back to every test."""
@@ -1330,6 +1351,11 @@ def scope_lines(selection: Selection) -> list[str]:
         for path, count in selection.hubs.items()
     )
     lines.extend(f"left to the full gate: {path} {why}" for path, why in selection.left.items())
+    lines.extend(
+        f"not-ids: the name of {path} ties it to no test, so {len(tests)} it would have tied are not run: "
+        f"{', '.join(tests[:_NAMED])}{' ...' if len(tests) > _NAMED else ''}"
+        for path, tests in selection.silenced.items()
+    )
     return lines
 
 

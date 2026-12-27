@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,73 @@ def test_processes_that_all_try_at_once_take_exactly_as_many_slots_as_there_are(
             child.wait()
     assert sorted(answers).count("granted") == 2
     assert sorted(answers).count("refused") == 4
+
+
+# A gate that holds what it is granted and, at each line on its input, asks again as it does between
+# two commands, then runs a command on what it may start now.
+_GATE = textwrap.dedent(
+    """
+    import os, subprocess, sys
+    from pathlib import Path
+    from repo_tasks.ledger import Ledger, ask_again, hold
+
+    ledger = Ledger(Path(sys.argv[1]))
+    with hold("gate", ledger=ledger, want=4) as grant:
+        print(grant.workers, flush=True)
+        for _ in sys.stdin:
+            workers = ask_again(4, ledger=ledger)
+            subprocess.run([sys.executable, "-c", "pass"], check=True)
+            print(workers, flush=True)
+    """
+)
+
+# A merge: first in line, wanting three, saying what it got and keeping it until its input closes.
+_MERGE = textwrap.dedent(
+    """
+    import sys
+    from pathlib import Path
+    from repo_tasks.ledger import Ledger, hold
+
+    ledger = Ledger(Path(sys.argv[1]))
+    with hold("merge", ledger=ledger, want=3, poll=0.05, first=True, out=lambda line: None) as grant:
+        print(grant.workers, flush=True)
+        sys.stdin.read()
+    """
+)
+
+
+def test_a_first_run_gets_its_workers_at_the_holders_next_command_and_the_holder_ends_green(tmp_path):
+    directory = tmp_path / "ledger"
+    env = {name: value for name, value in os.environ.items() if not name.startswith("REPO_TASKS_LEDGER")}
+    env[_ENV_CAPACITY] = "4"
+    watched = Ledger(directory, env=env)
+
+    def start(script: str) -> subprocess.Popen[str]:
+        command = [sys.executable, "-c", script, str(directory)]
+        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+
+    gate = start(_GATE)
+    merge = None
+    try:
+        assert _answer(gate) == "4"
+        merge = start(_MERGE)
+        deadline = time.monotonic() + 30
+        while not watched.waiting():
+            assert time.monotonic() < deadline, "the merge never queued"
+            time.sleep(0.05)
+        assert gate.stdin is not None
+        print("next", file=gate.stdin, flush=True)
+        assert _answer(gate) == "1"
+        assert _answer(merge) == "3"
+        merge.communicate(timeout=30)
+        gate.communicate(timeout=30)
+    finally:
+        for child in (gate, merge):
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.wait()
+    assert merge is not None
+    assert (gate.returncode, merge.returncode) == (0, 0)
 
 
 @pytest.fixture

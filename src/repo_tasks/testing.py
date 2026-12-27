@@ -197,7 +197,7 @@ def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
     wished, shared = _wished_workers(args), default_ledger()
     if held := held_workers():
         # A gate above this run holds the slot: start no more than it was granted.
-        yield Grant(shared.directory, held)
+        yield Grant(shared.directory, ask_again(wished, ledger=shared) or held)
         return
     with hold(label, ledger=shared, want=wished) as grant:
         wanted = wished or shared.worker_cap()
@@ -209,8 +209,8 @@ def _ledger_slot(label: str, args: str) -> Generator[Grant | None]:
 
 
 def _asked_again(grant: Grant | None) -> Grant | None:
-    """The grant for the next command of a run that holds a slot, with the workers that have freed
-    since it was taken."""
+    """The grant for the next command of a run that holds a slot: with the workers that have freed
+    since it was taken, or without those a run first in line lacks."""
     if grant is None:
         return None
     shared = default_ledger()

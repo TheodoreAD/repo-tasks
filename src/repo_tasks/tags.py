@@ -7,8 +7,12 @@ never at a released number), and how much the merged work has moved the surface 
 (so a release cannot be cut with a smaller part than the work recorded).
 """
 
+from fnmatch import fnmatchcase
+
 from invoke import Context
 
+from .projects import DATE_MAJOR, not_version_tags
+from .refusal import Refusal
 from .version import Version
 
 # What a merged commit says it changed, as pr-scribe writes it in an `Impact:` trailer, smallest first.
@@ -22,7 +26,9 @@ def released_versions(c: Context, ref: str | None = None) -> list[Version]:
     repository, which is what "has that number ever been used" means.
 
     A tag that is not `v` and a final version (a candidate `v1.4.0rc1`, a tag of something else) is
-    skipped, never an error: a repository's tags are not all this package's to parse."""
+    skipped, never an error: a repository's tags are not all this package's to parse. So is a tag that
+    `[tags] not-versions` names (`projects.not_version_tags`), unless it is plainly a release."""
+    ignored = not_version_tags()
     merged = f" --merged {ref}" if ref else ""
     names = c.run(f'git tag --list "{_TAG_PREFIX}[0-9]*"{merged}', hide=True).stdout.split()
     found: list[Version] = []
@@ -30,6 +36,14 @@ def released_versions(c: Context, ref: str | None = None) -> list[Version]:
         try:
             parsed = Version.parse(name.removeprefix(_TAG_PREFIX))
         except ValueError:
+            continue
+        pattern = next((p for p in ignored if fnmatchcase(name, p)), None)
+        if pattern is not None:
+            if parsed.major < DATE_MAJOR:
+                raise Refusal(
+                    f"repo-tasks.toml: [tags] not-versions pattern {pattern!r} would hide {name}, a real version "
+                    "this repository has tagged — narrow the pattern"
+                )
             continue
         if parsed.is_final:
             found.append(parsed)

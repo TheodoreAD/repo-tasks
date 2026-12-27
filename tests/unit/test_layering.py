@@ -356,9 +356,11 @@ def test_pull_never_runs_the_migration(tmp_cwd):
 
 def test_the_legacy_copies_are_what_this_repos_last_shipped_whole():
     """`migrate` recognises an unedited file by these, so they must stay the text it was. A
-    pre-change root `ruff.toml` and the new base differ in their comments only."""
+    pre-change root `ruff.toml` and the new base differ in their comments, and in what the base has
+    gained since."""
     legacy = tomllib.loads(_legacy("ruff.toml.txt"))
     base = tomllib.loads(layering.packaged_text("ruff-base.toml"))
+    assert base.pop("extend-exclude") == ["../**/.claude/worktrees"]
     assert legacy == base
     assert tomllib.loads(_legacy("pyrefly-base.toml.txt"))["sub-config"][0]["matches"] == "tests/**"
 

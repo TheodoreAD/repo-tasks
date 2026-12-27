@@ -10,6 +10,7 @@ SemVer 2 in `Chart.yaml` and as the docker tag (`1.1.0-rc.1`). Nothing translate
 another; `docker.py`/`helm.py` ask for `semver()` and `dist.py` reads the PEP 440 form as-is. See
 contributing/versioning.md."""
 
+import fnmatch
 import json
 import re
 import subprocess
@@ -27,6 +28,7 @@ from .projects import (
     discover_helm_charts,
     discover_python_projects,
     javascript_versioned,
+    not_version_tags,
 )
 from .refusal import Refusal
 
@@ -478,7 +480,9 @@ def _dev_version(commit_length: int = 7, committed: Version | None = None) -> Ve
     `X.Y.0.devN+gHASH`, agrees with the file, and sorts above the committed `.dev0` and below every
     candidate of `X.Y.0`. Without this a build from `develop` said `0.1.1.dev5` while the file said
     `0.2.0.dev0`, and the two were different numbers for one tree."""
-    git = GitVersion.from_git(commit_length=commit_length)
+    # A tag `[tags] not-versions` names is passed over: dunamai puts the prefix right after the pattern's `^`.
+    ignored = "|".join(fnmatch.translate(pattern) for pattern in not_version_tags())
+    git = GitVersion.from_git(commit_length=commit_length, pattern_prefix=f"(?!{ignored})" if ignored else None)
     if git.distance == 0:
         return Version.parse(git.base if git.stage is None else f"{git.base}rc{git.revision}")
     if committed is not None and committed.is_development:

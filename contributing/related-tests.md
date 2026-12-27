@@ -90,6 +90,13 @@ adds tests, and the answer without it was a silent miss.]
 - **A data file is tied to the tests with its id inside their file name** (`doors.ink` to
   `test_iso_doors.py`). Neither this nor the any-case reading applies to a document (`.md`, `.rst`),
   whose name is an ordinary word.
+- **A data file named by an ordinary word is silenced only where the repo says so.**
+  `[test] not-ids` lists path globs of changed data files whose bare name counts neither as an id
+  nor as "named for": in a consumer `colony.yaml` picked every test with `"colony"` in quotes, 53 s
+  it alone caused. The path or the file name in a test still counts, and so do couplings. What it
+  can miss is a test that reads such a file by its id, so every narrowed run names the files it
+  silenced and the tests. One setting for both kinds of name, and no built-in list of common words:
+  that would differ between repos, and nobody would see it work.
 - **A document is read by name only where the repo says so.** A changed `.md` or `.rst` outside
   `tests/` picks no test for being named or mentioned: a docstring citing a doc is not a test of it,
   and an ordinary word is a document's id (up to 13 files a diff in the game repo). A coupling says
@@ -101,6 +108,11 @@ adds tests, and the answer without it was a silent miss.]
 - **With `[test] hub` declared, `merge` follows no chain of three imports through a hub**, a module
   more than `hub` files outside `tests/` import, and a change to a hub reaches its direct importers
   alone. Each such test is listed as left to the full gate. Without the key nothing changes.
+
+- **A local name is not a use** (`helper_names._refers`). A helper function with a parameter or a
+  variable called like another top-level definition was tied to it, so a change to that one picked
+  every user of the first. A fixture's and a test's parameters still count, since pytest fills them
+  by name. What it can miss: a fixture asked through a decorator this does not know as one.
 
 In the game repo these, with the cache, took one merge of 46 files from 357 test files to 135.
 
@@ -115,8 +127,8 @@ In the game repo these, with the cache, took one merge of 46 files from 357 test
   selection at `merge` went from 1.39 CPU s to 0.39 warm and from 2.31 to 1.61 cold, with the same
   picks.
 - **A run of several commands asks for freed workers between them** (`ledger.ask_again`): a merge
-  granted 2 workers kept 2 for half an hour after the others had gone. Only upwards, and whoever is
-  waiting is served first.
+  granted 2 workers kept 2 for half an hour after the others had gone. Upwards, whoever is waiting
+  is served first; downwards only for a run that goes first ("Holders give way", below).
 - **`[test] slowest = true` prints the ten slowest tests and files** at the end of every run of 50
   tests or more, marking a unit test over 1 s and a file over 10 s that is not on the heavy list. It
   never fails a run. [DECISION: asked for, not on by default: it would print in every consumer's
@@ -360,6 +372,18 @@ the wrong place regardless: the question is about this machine, not this repo.]
   start on less than a quarter of the budget. For the run others wait behind, such as a merge: in
   the game repo a queued merge was once left with one worker for twelve minutes. Nothing in this
   package asks for it, since which run that is depends on a repo's workflow.
+- **Holders give way** to such a run. In a consumer a merge queued 90 s and then ran on 2 of 4
+  workers, 476 s of pytest for work that all four do in 240, while gates nobody waited for kept
+  theirs. Between two commands (`ledger.ask_again`), a holder that is not first now gives up what
+  the first run lacks, down to one worker, and a first run short of its wish is owed it: no other
+  run takes it, and the processes the first run starts may, since they are the ones that run a
+  merge's commands. The holder ends later, which is the price.
+  - [DECISION: what it lacks, not one worker at a time: a merge offered one worker would start on
+    it, and a merge of a single command stays on what it started with.]
+  - [DECISION: a holder at one worker keeps it. A run that seems to hang is worse than a merge on
+    three.]
+  - Not solved: a gate that is one long pytest run has no point between commands, and a run first in
+    line that is one command keeps what it started with.
 - **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
   +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
   run takes longer for it, which is the choice: the alternative was a machine that stalls under the
