@@ -2,13 +2,16 @@
 logic — the per-group config bump-my-version actually reads) plus bump's overall command shape,
 following test_quality.py's existing MockContext style."""
 
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 from invoke import MockContext, Result
 
-from repo_tasks import projects, version
+from repo_tasks import projects, shell, version
+
+BUMP_COMMAND = f"{shell.quote_program(sys.executable)} -m bumpversion bump"
 
 
 def _absolute(name: str) -> str:
@@ -113,10 +116,10 @@ def test_bump_invokes_bumpversion_with_a_generated_config_file_and_returns_new_v
 
     call_args = c.run.call_args_list[0]
     command = call_args[0][0]
-    assert command.startswith("bump-my-version bump minor --config-file ")
+    assert command.startswith(f"{BUMP_COMMAND} minor --config-file ")
     assert call_args[1] == {"echo": True}
 
-    config_path = Path(command.removeprefix("bump-my-version bump minor --config-file "))
+    config_path = Path(command.removeprefix(f"{BUMP_COMMAND} minor --config-file "))
     assert not config_path.exists()  # cleaned up after the run
 
     # `_bump` returns the version re-read from disk after the run, and MockContext never really runs
@@ -257,7 +260,7 @@ def test_bumpversion_config_declares_the_rc_scheme():
 def test_bump_maps_parts_onto_bumpversion_components(c, part, rc, expected_tail):
     version.bump.body(c, part=part, rc=rc)
     command = c.run.call_args_list[0][0][0]
-    assert command.startswith(f"bump-my-version {expected_tail}")
+    assert command.startswith(f"{BUMP_COMMAND.removesuffix(' bump')} {expected_tail}")
     assert "--new-version" not in command
 
 
@@ -265,7 +268,7 @@ def test_bump_states_the_final_version_outright_when_rc_is_off(c):
     # bump-my-version's own arithmetic can only land on rc1; the hotfix path names the final.
     version.bump.body(c, part="patch", rc=False)
     command = c.run.call_args_list[0][0][0]
-    assert command.startswith("bump-my-version bump patch --config-file ")
+    assert command.startswith(f"{BUMP_COMMAND} patch --config-file ")
     assert command.endswith(" --new-version 0.1.1")
 
 
@@ -509,7 +512,7 @@ def test_a_development_build_is_not_a_development_line_version():
 def test_set_version_states_the_version_outright_in_one_bump(c):
     version.set_version(c, "1.1.0.dev0")
     command = c.run.call_args_list[0][0][0]
-    assert command.startswith("bump-my-version bump patch --config-file ")
+    assert command.startswith(f"{BUMP_COMMAND} patch --config-file ")
     assert command.endswith(" --new-version 1.1.0.dev0")
 
 
