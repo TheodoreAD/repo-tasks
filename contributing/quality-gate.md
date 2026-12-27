@@ -705,6 +705,18 @@ adds exactly one package, and FastAPI's `TestClient` with `httpx2` installed was
 under `-W error`. Suppression would have left every generated web service on a deprecated path with
 a filter hiding the notice.]
 
+[DECISION: **a temporary `ignore` carries no expiry machinery. 2026-09-26.** Matched on its exact
+message, it matches nothing once upstream ships the fix, so keeping it too long costs nothing;
+removing it too early turns a consumer with an old lock red. Rejected for that reason: a trigger on
+upstream releases, which fires at exactly the too-early moment; a machine-readable expiry read by an
+off-gate task, which measures the release rather than the consumers' locks; and a canary test that
+imports the library with the ignore removed, which costs test dependencies for one line. The rule
+itself is at the head of `filterwarnings` in `pytest.ini`.]
+
+[PITFALL: **a minimal probe of starlette's `BlockingPortal` warning misses it.** Without `httpx2`
+installed, `starlette.testclient` raises an earlier deprecation and collection stops there, which
+reads as the bug reproducing when it is a different one.]
+
 **`ruff.toml`'s `select`** carries `PT` (flake8-pytest-style), `FURB` (refurb), and `PGH`
 (blanket-suppression hygiene), select-then-triage as with `PL`/`TRY`: turn on, run, ignore
 individual codes with a stated reason rather than pre-guessing.

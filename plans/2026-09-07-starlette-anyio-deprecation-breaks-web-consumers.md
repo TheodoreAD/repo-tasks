@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-09-26
+status: landed
+updated: 2026-12-27
 source_repo: github.com-personal/scaffoldapy
 source_session: 7a3f34e6-b0c7-4532-8c89-ec43239414e7.jsonl
 source_moment: 2026-09-07T20:45:00Z
@@ -183,3 +183,13 @@ longer exists. That six-day blind window is the whole argument for the canary.]
 
 The expiry question was answered 2026-09-26 (no trigger; see Open questions). What keeps this plan
 open is the DEFERRED drop of the entry itself, once consumer locks have moved past starlette 1.6.0.
+
+## Migrated to
+
+- `pytest.ini` and `src/repo_tasks/configs/pytest.ini`: the entry and the rule for temporary
+  ignores, already there.
+- `contributing/quality-gate.md`, "What the gate's shipped configs commit every consumer to": no
+  expiry machinery and what was rejected; the probe pitfall.
+- `plans/2026-09-28-upstream-waits-behind-shipped-config-workarounds.md`: the deferred removal.
+- Not migrated: the verification log and the consumer's stale CI badge, which
+  `contributing/quality-gate.md` already tells.

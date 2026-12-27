@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-26
+status: landed
+updated: 2026-12-27
 source_repo: a private repo
 source_session: 91f90cc4-dbef-4a37-b6ad-7b8c2aaa3be9.jsonl
 source_moment: 2026-12-26T13:26:00Z
@@ -30,3 +30,8 @@ nothing on PATH.
 `inv protect.apply` on a private repo on the free plan sets the merge settings, then fails with a
 raw HTTP 403 from the rulesets listing. It could say that rulesets need a paid plan or a public
 repo, and exit cleanly after the settings.
+
+## Migrated to
+
+- `src/repo_tasks/version.py`: bump-my-version runs through the running interpreter.
+- `src/repo_tasks/protect.py`: a repository that cannot have rulesets is told so.
