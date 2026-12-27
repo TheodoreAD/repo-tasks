@@ -15,7 +15,7 @@ tag can sit unpublished indefinitely and be released later by naming it.
 from invoke import Context, task
 
 from .nextsteps import next_steps
-from .projects import trunk_branch
+from .projects import not_version_tags, trunk_branch
 from .refusal import Refusal
 from .requirements import GH, NETWORK, requires
 from .shell import text_option
@@ -23,7 +23,8 @@ from .shell import text_option
 
 def _latest_tag(c: Context) -> str:
     """The most recent tag reachable from HEAD, which is the one a release almost always means."""
-    result = c.run("git describe --tags --abbrev=0", hide=True, warn=True)
+    excluded = "".join(f' --exclude="{pattern}"' for pattern in not_version_tags())
+    result = c.run(f"git describe --tags --abbrev=0{excluded}", hide=True, warn=True)
     tag = result.stdout.strip()
     if not result.ok or not tag:
         raise Refusal(

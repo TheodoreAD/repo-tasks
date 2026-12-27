@@ -221,6 +221,22 @@ pull request.
 8. **A dev build of a tree holding `X.Y.0.dev0` is `X.Y.0.devN+gHASH`**, so the artifact agrees with
    the file.
 
+#### Tags that are not versions
+
+A tag is a release when it is `v` and a final version, so `v2026.09.28` is one, above every `v0.x`.
+A repository that tagged by date keeps those tags (somebody may have pinned one) and names them in
+`repo-tasks.toml`'s `[tags] not-versions`.
+
+[DECISION: a declared list, not a rule that guesses that a four-digit major is a date. A repository
+that releases by date on purpose would lose its releases without a word.]
+
+Three readers honor it: `tags.released_versions`, `git describe` in `release.py` and dunamai in
+`version.set-dev`. A new reader of release tags takes `projects.not_version_tags` too.
+
+A hidden release is a number used twice, so a pattern that matches a version below major 20 is
+refused before any tag is read, and hiding a tagged version below major 1000 is refused when it is
+read. Above that a number is taken for a year.
+
 #### A repository that goes on by patches
 
 `[branches] next = "patch"` is for a project that means to stay on one minor for many releases.
