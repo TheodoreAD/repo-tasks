@@ -1,6 +1,6 @@
 ---
-status: blocked on actionlint, act and invoke fixing what three shipped-config workarounds cover, checked at every consumer sweep
-updated: 2026-09-29
+status: blocked on upstream fixes and consumer locks behind four shipped-config workarounds, checked at every consumer sweep
+updated: 2026-12-27
 ---
 
 # Workarounds in the shipped configs that wait on an upstream fix
@@ -12,7 +12,8 @@ the workaround simply keeps working, in this repo and in every consumer that pul
 configs. So this plan is the trigger. `contributing/consumer-sweep.md` points here, so every sweep
 re-runs the checks below. Two wait on actionlint and act, which is what this plan was first filed
 for; the third, on invoke, moved here 2026-09-29 from the retired
-`plans/2026-08-29-pytest-ini-anyio-mode.md`, where it had no trigger at all.
+`plans/2026-08-29-pytest-ini-anyio-mode.md`, where it had no trigger at all. The fourth, on
+starlette, waits on the consumers' locks, since upstream has shipped its fix.
 
 [DEFERRED: **re-enable zizmor's `self-repository` audit** once both actionlint and act accept
 GitHub's self-repository form, `uses: $/...` (announced 2026-07-30). It is disabled in the shipped
@@ -36,6 +37,13 @@ pipes (`invoke/runners.py:1363`) and `Local.stop` (`:1420`) closes only `self.pa
 on the PTY path, so the two read pipes are closed by nothing — unmet upstream, not merely
 unreleased. Re-checked 2026-09-29: invoke 3.0.3 is still the latest release, with no push in 174
 days, and the probe below still prints two `unclosed file` lines.]
+
+[DEFERRED: **drop `ignore:The anyio.abc.BlockingPortal alias is deprecated` from the shipped
+`pytest.ini`** at the first consumer sweep after every web-service consumer's `uv.lock` resolves
+starlette 1.7.0 or newer. Upstream has shipped the fix, so this one waits on the consumers' locks:
+`rg -A1 '^name = "starlette"' <consumer>/uv.lock`. Until then the entry is harmless on current
+installs and still needed on old locks. Moved here from the retired
+`plans/2026-09-07-starlette-anyio-deprecation-breaks-web-consumers.md`.]
 
 ## The checks
 
@@ -99,4 +107,5 @@ When actionlint knows `ubuntu-26.04`, close the second `DEFERRED`, with no actio
 When the invoke probe prints nothing, remove the `ResourceWarning` ignore and its comment from
 `src/repo_tasks/configs/pytest.ini`, run `inv configs.pull` and the gate, and close the third.
 
-Retire the plan once all three are closed.
+The starlette ignore is removed the same way, with its comment. Retire the plan once all four are
+closed.
