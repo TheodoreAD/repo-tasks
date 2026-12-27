@@ -1,5 +1,5 @@
 ---
-status: blocked on the user saying yes to release 0.17.0
+status: landed
 updated: 2026-12-27
 source_repo: personal/power-user-linux-setup
 source_session: 6064be50-647e-4d6d-b16f-55427ad069dc.jsonl
@@ -72,18 +72,13 @@ Two things it will meet. `semver.set-next` needs `--version` until 0.2.0 is tagg
 picks the previous release by version and knows nothing of this setting, so 0.2.0 will have no
 previous release there.
 
-## What waits: the release, 0.17.0
+## Migrated to
 
-`develop` holds `0.17.0.dev0` and nothing is released. On the user's yes, by
-`contributing/release-flow.md`, from a checkout of an up to date `develop`:
-
-1. `inv gitflow.release-start --bump minor`, then `inv gitflow.release-finish`: the pull request
-   into `main`.
-2. Notes with `release-herald`, proposed on that pull request.
-3. Merge it with a merge commit, `inv gitflow.release-finalize`, merge the sync into `develop`,
-   publish the notes. No shared workflow changed since `v0.16.1`, so no `inv ci.promote`.
-4. Tell `power-user-linux-setup` that `v0.17.0` is out, then retire this plan.
-
-It would also ship what reached `develop` since `v0.16.1`: #12 to #17.
-
-- [NEEDS CLARIFICATION: release 0.17.0? Only the user can say.]
+- The setting, its usage and why it is a declared list: `contributing/versioning.md`, "Tags that are
+  not versions", and `README.md`.
+- The seven-tag case: `tests/integration/test_date_tags_integration.py`.
+- The release: `v0.17.0`, tagged at `527f1c0` and published on 2026-12-27 after the user's yes, with
+  its notes on the GitHub release.
+- What the asking repository has to raise goes to it by message, from the session that drives both.
+- Not migrated: the evidence from 0.16.0 and the release steps, which `contributing/release-flow.md`
+  already holds.
