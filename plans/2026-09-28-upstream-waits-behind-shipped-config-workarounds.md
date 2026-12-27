@@ -12,7 +12,8 @@ the workaround simply keeps working, in this repo and in every consumer that pul
 configs. So this plan is the trigger. `contributing/consumer-sweep.md` points here, so every sweep
 re-runs the checks below. Two wait on actionlint and act, which is what this plan was first filed
 for; the third, on invoke, moved here 2026-09-29 from the retired
-`plans/2026-08-29-pytest-ini-anyio-mode.md`, where it had no trigger at all.
+`plans/2026-08-29-pytest-ini-anyio-mode.md`, where it had no trigger at all. The fourth, on
+starlette, waits on the consumers' locks, since upstream has shipped its fix.
 
 [DEFERRED: **re-enable zizmor's `self-repository` audit** once both actionlint and act accept
 GitHub's self-repository form, `uses: $/...` (announced 2026-07-30). It is disabled in the shipped
