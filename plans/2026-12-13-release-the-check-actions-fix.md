@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-13
+status: landed
+updated: 2026-12-27
 ---
 
 # Release the check actions fix
@@ -16,3 +16,8 @@ behind". Found 2026-12-13.
 ## Recommended direction
 
 Ship it with the next release and the consumer sweep that follows; it does not warrant one alone.
+
+## Migrated to
+
+- The code itself: `01e846a`, released in v0.11.0 and every release since.
+- Not migrated: nothing else was decided here.

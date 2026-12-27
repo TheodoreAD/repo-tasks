@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-23
+status: landed
+updated: 2026-12-27
 source_repo: personal/herdr-tsukimori
 source_session: 19c93ef0-7326-4e2a-9826-d76a594a40f1.jsonl
 source_moment: 2026-12-22T19:11:00Z
@@ -46,3 +46,10 @@ instructions. Any repo that locks the same version and runs the same audit will 
 
 Nothing. Checked 2026-12-27: power-user-linux-setup, the last one, locks 13.0.2 and its Security run
 on `develop` is green.
+
+## Migrated to
+
+- The code itself: `uv.lock` here locks wcmatch 13.0.2 (`1f336c2`); the other repositories have
+  their own locks.
+- Not migrated: the advisory's details and the per-repository progress, which matter only while a
+  lock holds 12.
