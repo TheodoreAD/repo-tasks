@@ -120,8 +120,23 @@ def test_ruff_with_every_sentinel_overridden_is_still_ok_on_a_clean_exit(tmp_cwd
 
     probe = _probe(MockContext(run={_RUFF: Result(stdout=_RUFF_DEFAULTS)}), "ruff")
 
+    assert probe.level == "warn"  # it loads, but the empty table lifts every shipped ban
+    assert "leaves out:" in probe.what
+    assert "sys.path" in probe.what
+
+
+def test_ruff_with_the_bases_bans_restated_beside_its_own_is_ok(tmp_cwd):
+    _repo(tmp_cwd, "ruff")
+    base = (tmp_cwd / ".repo-tasks" / "ruff-base.toml").read_text(encoding="utf-8")
+    header = "\n[lint.flake8-tidy-imports.banned-api]\n"  # the header's comment names the table too
+    bans = header + base.split(header, 1)[1].split("\n[", 1)[0]
+    (tmp_cwd / "ruff.toml").write_text(
+        f'extend = ".repo-tasks/ruff-base.toml"\n{bans}\n"os.system" = {{ msg = "no" }}\n', encoding="utf-8"
+    )
+
+    probe = _probe(MockContext(run={_RUFF: Result(stdout=_RUFF_LOADED)}), "ruff")
+
     assert probe.level == "ok"
-    assert "also set by ruff.toml" in probe.what or "set by ruff.toml too" in probe.what
 
 
 def test_dprint_that_resolves_the_bases_plugin_settings_is_loading_it(tmp_cwd):
