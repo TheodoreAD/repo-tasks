@@ -506,11 +506,12 @@ def security_caller_declined(root: Path = _CWD) -> str | None:
 
 def locked_dev_packages(root: Path = _CWD) -> set[str]:
     """The names of the packages `uv.lock` installs for working on this project: what each project
-    in it depends on, with every dependency group, followed through. Empty without a lock.
+    in it depends on, with the dependency groups a plain `uv sync` installs, followed through. Empty
+    without a lock.
 
-    Not "every package in the lock": the lock also resolves the extras nobody asked for, and a
-    plugin that only an extra pulls in is absent from the venv the gate runs in. Markers are
-    ignored, so a platform-only dependency counts everywhere."""
+    Not "every package in the lock": the lock also resolves the extras and the groups nobody asked
+    for, and a plugin that only one of those pulls in is absent from the venv the gate runs in.
+    Markers are ignored, so a platform-only dependency counts everywhere."""
     lock = root / "uv.lock"
     if not lock.exists():
         return set()
@@ -518,7 +519,8 @@ def locked_dev_packages(root: Path = _CWD) -> set[str]:
     for entry in cast(list[dict[str, object]], _load_toml(lock).get("package", [])):
         packages.setdefault(str(entry["name"]), []).append(entry)
 
-    pending = [wanted for entries in packages.values() for entry in entries for wanted in _own_needs(entry)]
+    groups = _default_groups(root)
+    pending = [wanted for entries in packages.values() for entry in entries for wanted in _own_needs(entry, groups)]
     seen: set[tuple[str, str | None]] = set()
     while pending:
         item = pending.pop()
@@ -544,14 +546,25 @@ def _wanted(dependencies: object) -> list[tuple[str, str | None]]:
     return wanted
 
 
-def _own_needs(entry: dict[str, object]) -> list[tuple[str, str | None]]:
+def _default_groups(root: Path) -> set[str] | None:
+    """The dependency groups `uv sync` installs unasked, from `[tool.uv] default-groups`: `dev` when
+    it says nothing, and None for `"all"`."""
+    pyproject = root / "pyproject.toml"
+    data = _load_toml(pyproject) if pyproject.exists() else {}
+    uv = cast(dict[str, object], cast(dict[str, object], data.get("tool", {})).get("uv", {}))
+    named = uv.get("default-groups", ["dev"])
+    return None if named == "all" else set(cast(list[str], named))
+
+
+def _own_needs(entry: dict[str, object], groups: set[str] | None) -> list[tuple[str, str | None]]:
     """What a lock entry needs for development if it is a project of this repo, else nothing."""
     source = cast(dict[str, str], entry.get("source", {}))
     if "editable" not in source and "virtual" not in source:
         return []
     needs = _wanted(entry.get("dependencies"))
-    for group in cast(dict[str, object], entry.get("dev-dependencies", {})).values():
-        needs.extend(_wanted(group))
+    for name, group in cast(dict[str, object], entry.get("dev-dependencies", {})).items():
+        if groups is None or name in groups:
+            needs.extend(_wanted(group))
     return needs
 
 
