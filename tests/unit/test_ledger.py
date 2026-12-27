@@ -76,6 +76,24 @@ def make(tmp_path: Path, clock: _Clock, alive: _Alive):
     return build
 
 
+@pytest.mark.parametrize("busy", ["reap.lock", "slot-0.json"])
+def test_a_file_windows_is_still_deleting_counts_as_taken(make, monkeypatch, busy):
+    """Windows answers PermissionError there. Let through, the run went on without a slot."""
+    real_open = os.open
+
+    def deleting(path, flags, *rest):
+        if Path(path).name == busy:
+            raise PermissionError(13, "Access is denied", str(path))
+        return real_open(path, flags, *rest)
+
+    monkeypatch.setattr(ledger.os, "open", deleting)
+    first = make(1)
+    _ = first.enqueue("run")
+    grant = first.acquire("run", 1)
+    assert grant is not None
+    assert grant.path.name == ("slot-1.json" if busy == "slot-0.json" else "slot-0.json")
+
+
 # -- where it lives and how big the budget is -------------------------------------------------
 
 

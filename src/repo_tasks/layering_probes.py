@@ -30,6 +30,7 @@ from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from invoke import Context
 
@@ -143,7 +144,29 @@ def _ruff(c: Context, root_file: Path) -> Probe:
             "the banned-api table",
         ),
     ]
-    return _judge(RUFF, root_file, _run(c, f"ruff check --show-settings {root_file.as_posix()}"), sentinels)
+    probe = _judge(RUFF, root_file, _run(c, f"ruff check --show-settings {root_file.as_posix()}"), sentinels)
+    dropped = _dropped_bans(root_file) if probe.level == "ok" else []
+    if not dropped:
+        return probe
+    return Probe(
+        "warn",
+        f"{root_file.as_posix()} replaces the banned-api table of {RUFF.base_path} and leaves out:"
+        f" {', '.join(dropped)}",
+        f"restate those entries in {root_file.as_posix()}, or leave them out on purpose",
+    )
+
+
+def _dropped_bans(root_file: Path) -> list[str]:
+    """The base's `banned-api` entries a repo's own table does not restate. `extend` replaces that table
+    whole, so one added ban silently lifts every shipped one."""
+    table = ("lint", "flake8-tidy-imports", "banned-api")
+    mine = _lookup(parse_config(RUFF, root_file.read_text(encoding="utf-8")) or {}, table)
+    if not isinstance(mine, dict):
+        return []
+    base = _lookup(parse_config(RUFF, Path(RUFF.base_path).read_text(encoding="utf-8")) or {}, table)
+    if not isinstance(base, dict):
+        return []
+    return sorted(set(cast(dict[str, object], base)) - set(cast(dict[str, object], mine)))
 
 
 # `dprint output-resolved-config` resolves the plugins, which are remote and fetched into a cache on the
