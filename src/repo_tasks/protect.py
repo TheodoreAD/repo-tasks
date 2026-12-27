@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from invoke import Context, task
+from invoke.exceptions import UnexpectedExit
 
 from .projects import develop_branch, trunk_branch
 from .refusal import Refusal
@@ -168,7 +169,16 @@ def _split(text: str) -> list[str]:
 def _existing(c: Context) -> dict[str, int]:
     """The repository's rulesets, by name. The whole list is read and parsed here, because filtering it in
     `gh`'s own jq needs a quoted expression, and a quote that works in one shell breaks in another."""
-    listed = cast(list[dict[str, object]], json.loads(c.run("gh api repos/{owner}/{repo}/rulesets", hide=True).stdout))
+    result = c.run("gh api repos/{owner}/{repo}/rulesets", hide=True, warn=True)
+    if not result.ok:
+        # GitHub's words for a private repository on the free plan. Any other failure is shown as it came.
+        if "Upgrade to GitHub" in result.stderr:
+            raise Refusal(
+                "[protect] GitHub keeps rulesets for public repositories and paid plans, so this repository can have"
+                " none (HTTP 403). `protect.apply` sets the merge settings before it gets here, and those are set."
+            )
+        raise UnexpectedExit(result)
+    listed = cast(list[dict[str, object]], json.loads(result.stdout))
     return {str(item["name"]): cast(int, item["id"]) for item in listed}
 
 
