@@ -12,6 +12,7 @@ because it shells out for real (git commits, git tags, a subprocess), which is p
 unit tier promises not to do.
 """
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -64,6 +65,26 @@ def test_group_bump_moves_project_and_chart_together(c, tmp_path, monkeypatch, s
     # One commit and one tag for the whole group — not one per file.
     assert _git(tmp_path, "tag", "--list") == "v0.2.0"
     assert _git(tmp_path, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_bump_needs_no_bump_my_version_on_path(c, tmp_path, monkeypatch):
+    # A global `uv tool install` puts invoke's commands on PATH and not those of repo-tasks'
+    # dependencies, so a consumer that declares no bump-my-version of its own has none to find.
+    git = shutil.which("git")
+    assert git is not None
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "sample-service"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    _init_repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(Path(git).parent))
+    project = PythonProject(name="sample-service", path=Path(), version="0.1.0")
+    monkeypatch.setattr(version, "discover_python_projects", lambda c: [project])
+    monkeypatch.setattr(version, "discover_helm_charts", lambda c: [])
+
+    version.bump.body(c, part="patch", rc=False)
+
+    assert 'version = "0.1.1"' in (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
 
 
 _LOCKABLE_PYPROJECT = """\

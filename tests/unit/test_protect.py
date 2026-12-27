@@ -7,8 +7,10 @@ import re
 
 import pytest
 from invoke import MockContext, Result
+from invoke.exceptions import UnexpectedExit
 
 from repo_tasks import protect
+from repo_tasks.refusal import Refusal
 
 
 def test_a_gitflow_repository_gets_a_ruleset_per_branch_with_the_methods_that_branch_needs():
@@ -117,6 +119,28 @@ def test_apply_creates_what_is_missing_and_updates_what_has_the_same_name(capsys
     assert any("-X PUT" in x and "/rulesets/77" in x for x in commands)  # the one that exists is updated in place
     assert sum("-X POST" in x for x in commands) == 1  # develop's is created
     assert "2 ruleset(s) applied" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("stderr", "raised", "says"),
+    [
+        (
+            "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+            Refusal,
+            "public repositories and paid plans",
+        ),
+        ("gh: Resource not accessible by personal access token (HTTP 403)", UnexpectedExit, "bad command exit code"),
+    ],
+)
+def test_a_repository_that_cannot_have_rulesets_is_told_so_and_other_failures_stay_as_they_are(stderr, raised, says):
+    c = MockContext(
+        run={
+            "gh api repos/{owner}/{repo}/rulesets": Result(stderr=stderr, exited=1),
+            re.compile(r"gh api -X PATCH repos/\{owner\}/\{repo\} --input .*"): Result(),
+        }
+    )
+    with pytest.raises(raised, match=says):
+        protect.apply.body(c)
 
 
 def test_a_dry_run_prints_the_rulesets_and_sends_nothing(capsys):

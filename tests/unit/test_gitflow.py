@@ -7,12 +7,16 @@ repo's real pyproject.toml version (same fixture value test_version.py relies on
 actually running bump-my-version."""
 
 import re
+import shlex
+import sys
 
 import pytest
 from invoke import MockContext, Result
 
 from repo_tasks import gitflow, shell
 from repo_tasks.version import Version
+
+BUMP_COMMAND = f"{shlex.quote(sys.executable)} -m bumpversion bump"
 
 
 @pytest.fixture(autouse=True)
@@ -187,7 +191,7 @@ def test_release_start_branches_off_develop_before_bumping_to_rc1(c):
     cut = call_strings.index("git checkout -b release/0.2.0")
     assert set(_not_started("release/0.2.0")) & set(call_strings[8:cut])  # refused if it was started before
     # A final develop version: rc1 is bump-my-version's own arithmetic for `minor`, no --new-version.
-    assert call_strings[cut + 1].startswith("bump-my-version bump minor --config-file ")
+    assert call_strings[cut + 1].startswith(f"{BUMP_COMMAND} minor --config-file ")
     assert "--new-version" not in call_strings[cut + 1]
 
 
@@ -207,7 +211,7 @@ def test_hotfix_start_branches_off_main_and_bumps_straight_to_final(c):
     assert call_strings[3] == "git checkout main"
     assert call_strings[5] == "git tag --list v0.1.1"
     cut = call_strings.index("git checkout -b hotfix/0.1.1")
-    assert call_strings[cut + 1].startswith("bump-my-version bump patch --config-file ")
+    assert call_strings[cut + 1].startswith(f"{BUMP_COMMAND} patch --config-file ")
     assert call_strings[cut + 1].endswith(" --new-version 0.1.1")
 
 
@@ -235,7 +239,7 @@ def _start_context(behind: str, fetch_ok: bool = True) -> MockContext:
             "git merge-base --is-ancestor origin/main develop": Result(exited=0),
             ALL_RELEASES: Result(stdout="", exited=0),
             **_tag_list("v0.2.0"),
-            re.compile(r"bump-my-version bump minor .*"): Result(exited=0),
+            re.compile(re.escape(BUMP_COMMAND) + " minor .*"): Result(exited=0),
         }
     )
 
@@ -282,7 +286,7 @@ def test_a_hotfix_does_not_need_the_trunk_in_develop():
             "git rev-list --count main..origin/main": Result(stdout="0\n", exited=0),
             "git merge-base --is-ancestor origin/main develop": Result(exited=1),
             **_tag_list("v0.1.1"),
-            re.compile(r"bump-my-version bump patch .*"): Result(exited=0),
+            re.compile(re.escape(BUMP_COMMAND) + " patch .*"): Result(exited=0),
         }
     )
     gitflow.hotfix_start.body(c, bump="patch")
@@ -993,7 +997,7 @@ def test_a_release_from_a_development_develop_states_its_first_candidate_outrigh
     call_strings = [call[0][0] for call in c.run.call_args_list]
     assert "git checkout -b release/1.4.0" in call_strings
     assert written == ["1.4.0rc1"]
-    assert not any(s.startswith("bump-my-version") for s in call_strings)  # no part arithmetic on a .dev
+    assert not any(s.startswith(BUMP_COMMAND) for s in call_strings)  # no part arithmetic on a .dev
 
 
 def test_a_release_may_be_higher_than_the_development_base(develop_at):

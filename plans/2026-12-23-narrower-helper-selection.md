@@ -1,7 +1,7 @@
 ---
 status: idea
 updated: 2026-12-23
-source_repo: personal/ataraxia
+source_repo: a private repo
 source_session: 3ed4952a-3294-406b-8c5c-d2d3a9d15d62.jsonl
 source_moment: 2026-12-23T13:49:00Z
 source_plan:

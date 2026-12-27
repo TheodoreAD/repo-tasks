@@ -1,7 +1,7 @@
 ---
 status: in-progress
 updated: 2026-12-21
-source_repo: personal/ataraxia
+source_repo: a private repo
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
 source_moment: 2026-12-13T00:17:00Z
 source_plan: # blank: this is the user's direction, and the owner of the plans it lists
@@ -144,7 +144,7 @@ also the machine tools `power-user-linux-setup` installs? This plan assumes the 
 
 ### Config layering, carried from the Windows quoting and shipped-config plan
 
-The design idea, from measuring a consumer (ataraxia, not yet onboarded) on 2026-11-27:
+The design idea, from measuring a consumer (a private game repo, not yet onboarded) on 2026-11-27:
 `configs.pull` writes the shipped base files to `.repo-tasks/`, and root configs inherit from them
 (ruff `extend`, basedpyright `extends`, dprint `extends`) with a repo layer on top; pytest extras
 come from a `[pytest]` table in `repo-tasks.toml`. The type checker needs none of it since pyrefly,
@@ -153,8 +153,8 @@ parent's `banned-api` table instead of merging it, and the shipped basedpyright 
 switches off its `src` lookup, so a src-layout app without `py.typed` gets missing-stub warnings for
 its own package.
 
-[DEFERRED: whether ataraxia is onboarded partially (dev dependency plus the venv, deps and ci tasks)
-or only after this redesign.]
+[DEFERRED: whether that repo is onboarded partially (dev dependency plus the venv, deps and ci
+tasks) or only after this redesign.]
 
 ## Recommended direction
 

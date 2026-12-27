@@ -357,7 +357,8 @@ class Ledger:
         mutex = self.directory / "reap.lock"
         try:
             fd = os.open(mutex, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
+        # Windows answers PermissionError, not FileExistsError, for a file another process is deleting.
+        except (FileExistsError, PermissionError):
             with contextlib.suppress(OSError):
                 if self._clock() - mutex.stat().st_mtime > 30:
                     mutex.unlink()
@@ -421,7 +422,7 @@ class Ledger:
             path = self.directory / f"slot-{index}.json"
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
+            except (FileExistsError, PermissionError):  # as in reap(): taken, or just being freed
                 continue
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(record, handle)

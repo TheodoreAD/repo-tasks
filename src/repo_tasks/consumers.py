@@ -3,7 +3,7 @@
 The other half of `configs.py`'s subject, seen from the producer. `configs.diff` answers "is the
 repo I am standing in behind", which is the question a consumer's own session asks; this answers
 "which of them are, and on what", which is the question that goes unasked until something breaks —
-`ingesta` and `invoke-stubs` each drifted for weeks with nothing looking at them, and both were
+a private consumer and `invoke-stubs` each drifted for weeks with nothing looking at them, and both were
 found by hand on 2026-09-13 rather than by anything that runs.
 
 It also reports the two things `configs.diff` cannot, both of which are files at known paths rather
@@ -28,8 +28,8 @@ anything would run unprompted. Nothing here writes into a consumer's tree — no
 manual and stays a session in that repo, because sweeping a consumer means running its tasks in its
 tree.
 
-See contributing/consumer-sweep.md, "What counts as a consumer", for why the list of consumers is
-declared rather than derived, and the rest of that file for what to do about what this prints.
+See contributing/consumer-sweep.md, "What counts as a consumer", for how the consumers are found,
+and the rest of that file for what to do about what this prints.
 """
 
 import contextlib
@@ -367,12 +367,11 @@ def _report(
 @task(
     help={
         "source": "Where the canonical configs come from, as `configs.diff` takes it — the packaged copies by default.",
-        "name": "Measure only the consumer with this name, instead of every declared one.",
+        "name": "Measure only the consumer with this name, instead of every one.",
     }
 )
 def diff(c: Context, source: str | None = None, name: str | None = None):
-    """Report what every repo declared as a consumer of this package is behind on, writing nothing
-    anywhere.
+    """Report what every consumer of this package is behind on, writing nothing anywhere.
 
     That is drifted config files, dev-group entries the manifest has grown, constraints it declares
     without, an unpinned or stale `bootstrap-repo-tasks.sh` or git-declared `repo-tasks`, and a
@@ -383,14 +382,15 @@ def diff(c: Context, source: str | None = None, name: str | None = None):
     workflows is an open question about it, not drift from here. So is one that declines the
     security caller with a reason, under `[security]` in its own repo-tasks.toml.
 
-    The consumers are `repo-tasks.toml`'s `[[consumer]]` entries, resolved under
-    `$REPO_TASKS_PROJECTS_ROOT` or this repo's parent directory. Acting on the result is manual and
-    belongs in that repo's own session — see contributing/consumer-sweep.md."""
+    The consumers are `repo-tasks.toml`'s `[[consumer]]` entries and every other clone that names
+    this package, under `$REPO_TASKS_PROJECTS_ROOT` or the parent of this repo's main checkout.
+    Acting on the result is manual and belongs in that repo's own session — see
+    contributing/consumer-sweep.md."""
     consumers = discover_consumers()
     if name is not None:
         consumers = [consumer for consumer in consumers if consumer.name == name]
         if not consumers:
-            raise Exit(f"[consumers.diff] no [[consumer]] entry named {name!r} in repo-tasks.toml")
+            raise Exit(f"[consumers.diff] no consumer named {name!r}, declared in repo-tasks.toml or cloned beside it")
     if not consumers:
         print("[consumers.diff] no [[consumer]] entries in repo-tasks.toml — nothing to measure")
         return

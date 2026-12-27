@@ -6,12 +6,11 @@
 # that wraps it, sharing `group = "sample-service"` with the workspace member of the same name, so
 # one `inv version.bump --group sample-service` moves all three together.
 #
-# The [[consumer]] entries are repo-tasks-only and no other repo carries them: they are the repos
-# that resolve `repo_tasks`, read by `inv consumers.diff` to report what each is behind on. Declared
-# rather than derived, because three attempts to derive this list each encoded a path shape some
-# real consumer did not have — see contributing/consumer-sweep.md. Names only; where the
-# checkouts live is machine-local and comes from $REPO_TASKS_PROJECTS_ROOT, defaulting to this
-# repo's parent directory.
+# The [[consumer]] entries are repo-tasks-only and no other repo carries them: the public repos that
+# use `repo_tasks`, read by `inv consumers.diff` to report what each is behind on. Declared so that a
+# missing checkout is loud; private consumers are found where they are cloned and are never named
+# here — see contributing/consumer-sweep.md. Where the checkouts live is machine-local and comes from
+# $REPO_TASKS_PROJECTS_ROOT, defaulting to the parent of this repo's main checkout.
 
 [pyright]
 # plans/ holds a plan's evidence scripts: probes rather than product code, deleted with the plan
@@ -42,13 +41,7 @@ name = "scaffoldapy"
 name = "agent-skills"
 
 [[consumer]]
-name = "ingesta"
-
-[[consumer]]
 name = "invoke-stubs"
-
-[[consumer]]
-name = "hekate"
 
 [[docker]]
 name = "sample-service"

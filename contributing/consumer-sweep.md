@@ -45,11 +45,13 @@ The 2026-09-10 correction is the sharp case, because the one-liner it prescribed
 recurring_ is what hid the next two: it cannot see a `tasks/` package, and it cannot see an import
 made lazily inside a function, and three of the six are one of those.]
 
-So the list is **declared**, as `[[consumer]]` entries in this repo's `repo-tasks.toml`, and read by
-one command:
+So the set is **the declared entries and the clones together**: the `[[consumer]]` entries in this
+repo's `repo-tasks.toml`, and every other clone beside the main checkout whose `pyproject.toml`,
+`uv.lock`, `bootstrap-repo-tasks.sh`, `tasks.py` or `tasks/__init__.py` names the package. One
+command reads it:
 
 ```shell
-inv consumers.diff          # what every declared consumer is behind on — reads only, writes nothing
+inv consumers.diff          # what every consumer is behind on — reads only, writes nothing
 ```
 
 | consumer                 | how it consumes                              | what lags                                       |
@@ -57,27 +59,23 @@ inv consumers.diff          # what every declared consumer is behind on — read
 | `power-user-linux-setup` | pinned in its own `uv.lock`                  | task code **and** configs                       |
 | `scaffoldapy`            | the global `uv tool` install                 | configs only — **plus every repo it generates** |
 | `agent-skills`           | the global `uv tool` install                 | configs only                                    |
-| `ingesta`                | the global `uv tool` install                 | configs only                                    |
+| a private app            | the global `uv tool` install                 | configs only                                    |
 | `invoke-stubs`           | `repo-tasks` as its own dependency           | task code **and** configs                       |
-| `hekate`                 | its own `uv.lock` **and** a pinned bootstrap | task code **and** configs                       |
+| a second private app     | its own `uv.lock` **and** a pinned bootstrap | task code **and** configs                       |
 
-The `*-polite-mcp` repos and `product-research-pipeline` are not consumers — they predate the
-template and are its migration backlog, not a sweep target.
+The private MCP server repos and research pipeline are not consumers — they predate the template and
+are its migration backlog, not a sweep target.
 
-**Adding one is an edit to `repo-tasks.toml`; finding one to add is a search plus a reading**, which
-is the honest form of the question and is why no command does it. A declared name with no checkout
-is reported as `NOT FOUND` rather than skipped, so a stale entry is loud.
+**A public consumer is declared, so that a missing checkout is loud** (`NOT FOUND`). A private one
+is not: cloning it beside the others is enough, and its name stays out of this public repository.
 
-[DECISION: **declared rather than derived, because a derived list fails silently and a declared one
-fails loudly.** Settled 2026-09-13 with the reporter. A reporter that derives its own list inherits
-whatever shape the derivation encodes, and a reporter that misses a consumer reports success — the
-exact defect it was built to catch, in its worst form. Declared, a consumer nobody added is
-**absent** from the report rather than silently excluded from a green one. The search keeps the job
-it always had, which is how a human finds a consumer to add.
-
-Only the names are in version control. Where the checkouts live is machine-local and comes from
-`$REPO_TASKS_PROJECTS_ROOT`, defaulting to this repo's parent directory — see
-`projects.projects_root` for why that split is the right one.]
+[DECISION: **declared and found, not one of the two. 2026-12-27.** From 2026-09-13 the list was
+declared only, because a derived list that misses a consumer reports success. That risk is why the
+declared entries stay. Finding the rest adds to them and never replaces them, so it can report a
+repository too many, which reads as noise, and cannot hide a declared one. Where the clones are is
+machine-local: `$REPO_TASKS_PROJECTS_ROOT`, defaulting to the parent of the main checkout.
+plan-conveyor's `projects_root` is not read, since the tree it names also holds clients'
+repositories.]
 
 [PITFALL: **the first count was right, and still went stale in two days.** Two consumers on
 2026-08-25 was a correct measurement; `agent-skills` gained its `tasks.py` on 2026-08-27. That is a
@@ -265,9 +263,10 @@ repo rather than a mistake in the split.]
 `repo-tasks` still will.** Its array regex stopped at the first `]`, which in `"pkg[extra]"` is
 inside the string, so it read the group as declaring nothing, reported every manifest entry as
 added, and spliced all of them into the middle of that string — leaving a `pyproject.toml` that no
-longer parsed as TOML. Hit live in `ingesta` on 2026-09-13, where only `uv lock --check` stood
-between that and a commit. **Fixed 2026-09-26**: membership now comes from tomllib, the same reader
-`configs.diff` always used, and the write offsets from a scan that skips strings and comments.
+longer parsed as TOML. Hit live in a private consumer on 2026-09-13, where only `uv lock --check`
+stood between that and a commit. **Fixed 2026-09-26**: membership now comes from tomllib, the same
+reader `configs.diff` always used, and the write offsets from a scan that skips strings and
+comments.
 
 Kept because the sweep runs whatever tool the consumer has, not this working tree. The tell is the
 two commands disagreeing in one run — `diff` naming two missing entries while `ensure-deps` prints
@@ -324,10 +323,10 @@ It is not a config refresh. Measured 2026-08-27, sweeping one release that added
 - **Where the sweep starts by raising that consumer's floor, budget for a lint red rather than a
   type-check red.** The shipped `ruff.toml` carries no `target-version` and reads the floor from
   `requires-python`, so the edit that settles the floor question also turns on the syntax-upgrade
-  rules at the new floor: `ingesta` raising `>=3.11` to `>=3.14` on 2026-09-13 took two `UP047` hits
-  on generics still written with a `TypeVar`, a `UP043`, and a formatter change dropping the
-  parentheses from a multi-exception `except`. The derived `pythonVersion` that everyone expects to
-  fail never got the chance — the floor moved up to meet the code instead.
+  rules at the new floor: a private consumer raising `>=3.11` to `>=3.14` on 2026-09-13 took two
+  `UP047` hits on generics still written with a `TypeVar`, a `UP043`, and a formatter change
+  dropping the parentheses from a multi-exception `except`. The derived `pythonVersion` that
+  everyone expects to fail never got the chance — the floor moved up to meet the code instead.
 
 [PITFALL: a green consumer gate on this machine is not a green CI run there, and
 `filterwarnings =
@@ -423,7 +422,7 @@ these, and a sweep that skips them reports success:
   wait for a run: run what the workflow ran on Linux locally, as that repo's `AGENTS.md` says.
 
 [PITFALL: **both new checks landed by finding something in a repo that looked finished.** The pin
-check named `ingesta`, swept and reported up to date hours earlier; the caller check named
+check named a private consumer, swept and reported up to date hours earlier; the caller check named
 `power-user-linux-setup`, the most-swept consumer in the family and clean on every other line.
 Neither had been missed by a sweep — both items were on the complement list, which is exactly the
 list no command read. So "swept recently" is not evidence about anything a sweep does not measure,

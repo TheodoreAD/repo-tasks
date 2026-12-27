@@ -4,6 +4,8 @@ version.next_version's pure function over this repo's real pyproject.toml versio
 value test_version.py and test_gitflow.py rely on — bump-my-version is never actually run."""
 
 import re
+import shlex
+import sys
 
 import pytest
 from invoke import Collection, MockContext, Result
@@ -16,7 +18,8 @@ FETCH = "git fetch --quiet origin"
 # A *compiled* pattern, not a string: MockContext regex-matches a key only when it has a
 # `.match` attribute, so a plain string key is only ever compared literally — and the bump's
 # `--config-file` is a NamedTemporaryFile whose path differs every run.
-BUMP = re.compile(r"bump-my-version bump .*")
+BUMP_COMMAND = f"{shlex.quote(sys.executable)} -m bumpversion bump"
+BUMP = re.compile(re.escape(BUMP_COMMAND) + " .*")
 
 
 @pytest.fixture(autouse=True)
@@ -50,8 +53,8 @@ def test_cut_bumps_and_tags_straight_to_a_final_version():
     c = _ctx()
     trunkflow.cut.body(c)
     calls = [call[0][0] for call in c.run.call_args_list]
-    bump = next(cmd for cmd in calls if cmd.startswith("bump-my-version"))
-    assert bump.startswith("bump-my-version bump minor --config-file ")
+    bump = next(cmd for cmd in calls if cmd.startswith(BUMP_COMMAND))
+    assert bump.startswith(f"{BUMP_COMMAND} minor --config-file ")
     # The subject is the version this bump lands on, so assert the flag carrying it rather than
     # searching the whole command: that string also holds a NamedTemporaryFile path, and `rc` is two
     # adjacent letters out of tempfile's random alphabet — roughly one run in twenty produced a name
@@ -98,7 +101,7 @@ def test_cut_proceeds_when_ahead_of_the_remote():
     c = _ctx(ahead="2")
     trunkflow.cut.body(c)
     calls = [call[0][0] for call in c.run.call_args_list]
-    assert any(cmd.startswith("bump-my-version") for cmd in calls)
+    assert any(cmd.startswith(BUMP_COMMAND) for cmd in calls)
 
 
 def test_cut_takes_a_named_branch():
@@ -144,7 +147,7 @@ def test_cut_pr_branches_bumps_without_tagging_and_opens_the_pull_request(capsys
     c = _pr_ctx()
     trunkflow.cut.body(c, pr=True)
     calls = [call[0][0] for call in c.run.call_args_list]
-    bump = next(cmd for cmd in calls if cmd.startswith("bump-my-version"))
+    bump = next(cmd for cmd in calls if cmd.startswith(BUMP_COMMAND))
     assert bump.endswith("--new-version 0.2.0")
     assert (
         calls.index("git checkout -b release/0.2.0")

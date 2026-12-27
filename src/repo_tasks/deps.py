@@ -95,7 +95,7 @@ _LOCK_PATH = Path("uv.lock")
 # invoke decodes a command's output in fixed-size byte chunks, so a chunk boundary inside the
 # three-byte `├` turns it into replacement characters, and a regex requiring `├──` silently dropped
 # that one line — reported as "not in this project's dev group". Which line it hit depended on where
-# the boundary fell: found 2026-11-25, when `invoke-stubs` vanished from ingesta's report on one run
+# the boundary fell: found 2026-11-25, when `invoke-stubs` vanished from a consumer's report on one run
 # and not another. Package names are ASCII, so only the prefix can be damaged.
 _TREE_LINE_RE = re.compile(
     r"^\W+(?P<name>[\w.\-\[\],]+) v(?P<version>\S+)(?: \([^)]*\))*?(?: \(latest: v(?P<latest>[^)]+)\))?$"
@@ -239,7 +239,7 @@ def check_currency(c: Context):
     It also runs the advisory audit over the whole lock, runtime dependencies included, and adds
     each flagged package that has a fixed release to the same list of `deps.lock --package`
     commands. A sweep takes everything this task lists, so it now clears advisories in the same
-    step instead of in one nobody remembers. Added 2026-11-25, after `ingesta`'s Security workflow
+    step instead of in one nobody remembers. Added 2026-11-25, after a private consumer's Security workflow
     had been red on 44 runtime advisories across several sweeps, each of which only ever moved the
     manifest's dev tools."""
     if not _LOCK_PATH.exists():

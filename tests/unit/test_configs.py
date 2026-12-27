@@ -70,6 +70,34 @@ def test_pull_emits_anyio_mode_only_when_the_consumers_lock_resolves_anyio(c, tm
     assert "anyio_mode = auto" in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("uv_table", "expected"),
+    [
+        ("", False),
+        ('[tool.uv]\ndefault-groups = ["dev", "art"]\n', True),
+        ('[tool.uv]\ndefault-groups = "all"\n', True),
+    ],
+)
+def test_anyio_behind_a_group_nobody_syncs_does_not_count(c, tmp_cwd, write_pyproject, uv_table, expected):
+    write_pyproject(tmp_cwd, version=None)
+    with (tmp_cwd / "pyproject.toml").open("a", encoding="utf-8") as handle:
+        _ = handle.write(uv_table)
+    (tmp_cwd / "uv.lock").write_text(
+        '[[package]]\nname = "x"\nsource = { virtual = "." }\n'
+        '[package.dev-dependencies]\ndev = []\nart = [{ name = "anyio" }]\n'
+        '[[package]]\nname = "anyio"\n',
+        encoding="utf-8",
+    )
+    configs.pull.body(c, source=None)
+    assert ("anyio_mode = auto" in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")) is expected
+
+
+def test_the_shipped_type_checker_reads_a_src_project_from_its_source(c, tmp_cwd):
+    # With `extraPaths` set, basedpyright stops adding `src` itself and reads the installed copy.
+    configs.pull.body(c, source=None)
+    assert '"extraPaths": [".", "src"],' in (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
+
+
 def test_pull_drops_anyio_mode_when_the_consumer_has_no_lock(c, tmp_cwd):
     # The shipped `addopts` carries --strict-config, so an unrecognised key is exit 4 with no test
     # executed rather than a warning — this is the branch that keeps a global-uv-tool consumer's

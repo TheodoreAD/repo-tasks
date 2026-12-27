@@ -256,6 +256,9 @@ read. Above that a number is taken for a year.
 A **trunk-based** repository gets no committed development version: a trunk is always shippable, its
 file names the last release, and `set-dev` stamps whatever is built after it.
 
+[DECISION: **no release candidates for a trunk repository. 2026-12-27.** What would be staged is
+tested by building and installing it locally, from a feature branch or any other branch.]
+
 ### Dev builds
 
 `version.set-dev` (behind `dist.build --dev`, `docker.build --dev`, `helm.package --dev`) writes a

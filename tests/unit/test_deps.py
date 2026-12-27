@@ -246,7 +246,7 @@ def test_check_currency_asks_uv_for_uncoloured_output(tmp_cwd, monkeypatch):
 
 
 def test_check_currency_sends_a_runtime_advisory_to_the_same_next_steps(tmp_cwd, monkeypatch, capsys):
-    """The ingesta case: a runtime dependency with advisories, which a sweep that only took what this
+    """A private consumer's case: a runtime dependency with advisories, which a sweep that only took what this
     task listed never moved — the Security workflow stayed red across sweeps."""
     audit = _audit(("aiohttp", "3.14.3", ["3.14.4"]), ("aiohttp", "3.14.3", ["3.14.4"]), ("certifi", "2026.7.22", []))
     c = _currency_repo(tmp_cwd, monkeypatch, _AT_HEAD, audit=audit)
@@ -281,7 +281,7 @@ def test_check_currency_does_not_call_an_unreadable_audit_clean(tmp_cwd, monkeyp
         "├── invoke-stubs v0.3.1 (group: dev)",
         "└── invoke-stubs v0.3.1 (group: dev)",
         # A chunk boundary inside the three-byte `├`, decoded with errors="replace" — the 2026-11-25
-        # line that vanished from ingesta's report.
+        # line that vanished from a consumer's report.
         "��── invoke-stubs v0.3.1 (group: dev)",
         "���─ invoke-stubs v0.3.1 (group: dev)",
     ],
@@ -293,8 +293,8 @@ def test_a_tree_line_survives_a_mangled_prefix(line: str):
 
 
 def test_the_tree_root_and_an_extras_line_are_not_packages():
-    assert deps._TREE_LINE_RE.search("ingesta v0.1.0") is None
-    assert deps._TREE_LINE_RE.search("├── ingesta[api, bot] v0.1.0 (group: dev) (*)") is None
+    assert deps._TREE_LINE_RE.search("my-project v0.1.0") is None
+    assert deps._TREE_LINE_RE.search("├── my-project[api, bot] v0.1.0 (group: dev) (*)") is None
     extra = deps._TREE_LINE_RE.search("├── sqlalchemy[asyncio] v2.0.52 (extra: store) (latest: v2.1.9)")
     assert extra is not None
     assert (extra["name"], extra["latest"]) == ("sqlalchemy[asyncio]", "2.1.9")

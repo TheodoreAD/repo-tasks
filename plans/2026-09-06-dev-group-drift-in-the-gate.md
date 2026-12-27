@@ -59,9 +59,9 @@ event, so they are read together.
 
 [UNVERIFIED: **`configs.require_tool`'s preflight has never fired from a consumer's own CI**, only
 locally (landed `99f26a8`, 2026-08-26). Every consumer sweep since — `power-user-linux-setup` twice,
-`ingesta` once — moved only non-binary items, so none could make it fire, and the canary cannot
-either: it pulls no config and reads no dev group. It waits on a family-wide manifest change that
-adds a **gate binary**. When one lands, note which consumer's CI printed the preflight message
+a private consumer once — moved only non-binary items, so none could make it fire, and the canary
+cannot either: it pulls no config and reads no dev group. It waits on a family-wide manifest change
+that adds a **gate binary**. When one lands, note which consumer's CI printed the preflight message
 rather than exit 127 — and, per the third question above, whether that consumer had been warned
 locally first.]
 

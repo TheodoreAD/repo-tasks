@@ -865,7 +865,7 @@ def _scan_past_array(text: str, start: int) -> int | None:
     whole reason this is a scan and not a regex: `dev\\s*=\\s*\\[(.*?)\\]` stops at the **first**
     `]`, which in `"pkg[extra]"` is inside a string, and `"pkg[extra]"` first in the list is the
     ordinary way a consumer pulls its own optional dependencies into development. Hit live on
-    2026-09-13, where it spliced all fourteen manifest entries into the middle of `"ingesta[store]"`
+    2026-09-13, where it spliced all fourteen manifest entries into the middle of `"my-project[store]"`
     and left a pyproject.toml that no longer parsed as TOML."""
     depth = 1
     i = start

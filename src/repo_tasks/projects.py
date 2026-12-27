@@ -104,7 +104,7 @@ class HelmChart:
 
 @dataclass(frozen=True)
 class Consumer:
-    """A repo that resolves `repo_tasks` — declared in this repo's `repo-tasks.toml`, never derived.
+    """A repo that uses `repo_tasks` — declared in this repo's `repo-tasks.toml`, or a clone beside it.
 
     `missing` rather than an exception at discovery time, so one absent checkout does not stop the
     other four being measured; the reporter turns it into a named failure instead of a silent skip,
@@ -506,11 +506,12 @@ def security_caller_declined(root: Path = _CWD) -> str | None:
 
 def locked_dev_packages(root: Path = _CWD) -> set[str]:
     """The names of the packages `uv.lock` installs for working on this project: what each project
-    in it depends on, with every dependency group, followed through. Empty without a lock.
+    in it depends on, with the dependency groups a plain `uv sync` installs, followed through. Empty
+    without a lock.
 
-    Not "every package in the lock": the lock also resolves the extras nobody asked for, and a
-    plugin that only an extra pulls in is absent from the venv the gate runs in. Markers are
-    ignored, so a platform-only dependency counts everywhere."""
+    Not "every package in the lock": the lock also resolves the extras and the groups nobody asked
+    for, and a plugin that only one of those pulls in is absent from the venv the gate runs in.
+    Markers are ignored, so a platform-only dependency counts everywhere."""
     lock = root / "uv.lock"
     if not lock.exists():
         return set()
@@ -518,7 +519,8 @@ def locked_dev_packages(root: Path = _CWD) -> set[str]:
     for entry in cast(list[dict[str, object]], _load_toml(lock).get("package", [])):
         packages.setdefault(str(entry["name"]), []).append(entry)
 
-    pending = [wanted for entries in packages.values() for entry in entries for wanted in _own_needs(entry)]
+    groups = _default_groups(root)
+    pending = [wanted for entries in packages.values() for entry in entries for wanted in _own_needs(entry, groups)]
     seen: set[tuple[str, str | None]] = set()
     while pending:
         item = pending.pop()
@@ -544,14 +546,25 @@ def _wanted(dependencies: object) -> list[tuple[str, str | None]]:
     return wanted
 
 
-def _own_needs(entry: dict[str, object]) -> list[tuple[str, str | None]]:
+def _default_groups(root: Path) -> set[str] | None:
+    """The dependency groups `uv sync` installs unasked, from `[tool.uv] default-groups`: `dev` when
+    it says nothing, and None for `"all"`."""
+    pyproject = root / "pyproject.toml"
+    data = _load_toml(pyproject) if pyproject.exists() else {}
+    uv = cast(dict[str, object], cast(dict[str, object], data.get("tool", {})).get("uv", {}))
+    named = uv.get("default-groups", ["dev"])
+    return None if named == "all" else set(cast(list[str], named))
+
+
+def _own_needs(entry: dict[str, object], groups: set[str] | None) -> list[tuple[str, str | None]]:
     """What a lock entry needs for development if it is a project of this repo, else nothing."""
     source = cast(dict[str, str], entry.get("source", {}))
     if "editable" not in source and "virtual" not in source:
         return []
     needs = _wanted(entry.get("dependencies"))
-    for group in cast(dict[str, object], entry.get("dev-dependencies", {})).values():
-        needs.extend(_wanted(group))
+    for name, group in cast(dict[str, object], entry.get("dev-dependencies", {})).items():
+        if groups is None or name in groups:
+            needs.extend(_wanted(group))
     return needs
 
 
@@ -726,37 +739,60 @@ def discover_helm_charts(c: Context) -> list[HelmChart]:
     ]
 
 
+def _main_checkout() -> Path:
+    """The main checkout of the repository this runs in. A linked worktree's `.git` is a file naming
+    `<main>/.git/worktrees/<name>`, and its parent directory holds other worktrees, not the siblings."""
+    here = Path.cwd()
+    pointer = here / ".git"
+    if pointer.is_file():
+        gitdir = Path(os.path.normpath(here / pointer.read_text(encoding="utf-8").removeprefix("gitdir:").strip()))
+        if gitdir.parent.name == "worktrees":
+            return gitdir.parents[2]
+    return here
+
+
 def projects_root() -> Path:
     """Where this repo's sibling checkouts live — `$REPO_TASKS_PROJECTS_ROOT`, else the parent of
-    the repo this is running in.
+    the main checkout of the repo this is running in.
 
-    Machine-local by nature, which is exactly why it is *not* in `repo-tasks.toml`: the consumer
-    **names** are durable and belong in version control where a wrong one can be reviewed, and the
-    path prefix is neither. Splitting them keeps the reviewable half reviewable and leaves the half
-    that differs per machine with a default that needs no configuration at all, since this family is
-    checked out side by side.
-
-    Resolving *where* a declared repo lives from a path shape is not the thing
-    contributing/consumer-sweep.md, "What counts as a consumer", forbids — deriving *which repos are
-    consumers* from one is, and that stays declared. The difference is that a wrong answer here is loud: a name whose
-    directory is absent is reported as missing, never skipped."""
+    Machine-local by nature, which is exactly why it is *not* in `repo-tasks.toml`, and it needs no
+    configuration where the repositories are cloned side by side."""
     override = os.environ.get("REPO_TASKS_PROJECTS_ROOT")
-    return Path(override).expanduser() if override else Path.cwd().parent
+    return Path(override).expanduser() if override else _main_checkout().parent
+
+
+# Where a clone says it uses this package. The last three are for one that installs it as a global
+# tool and so declares nothing: its bootstrap script or its tasks still name it.
+_CONSUMER_SIGNS = ("pyproject.toml", "uv.lock", "bootstrap-repo-tasks.sh", "tasks.py", "tasks/__init__.py")
+_NAMES_THE_PACKAGE = re.compile(r"repo[-_]tasks")
+
+
+def _uses_this_package(clone: Path) -> bool:
+    # A `.git` directory, so that a worktree kept beside the clones is not measured a second time.
+    if not (clone / ".git").is_dir():
+        return False
+    texts = {
+        sign: path.read_text(encoding="utf-8", errors="replace")
+        for sign in _CONSUMER_SIGNS
+        if (path := clone / sign).is_file()
+    }
+    if re.search(r'(?m)^name\s*=\s*"repo-tasks"', texts.get("pyproject.toml", "")):
+        return False  # another clone of this package itself
+    return any(_NAMES_THE_PACKAGE.search(text) for text in texts.values())
 
 
 def discover_consumers() -> list[Consumer]:
-    """Every repo declared as a consumer of this package, from `repo-tasks.toml`'s `[[consumer]]`
-    entries. Empty in any repo that declares none, which is every repo but this one.
+    """Every consumer of this package: `repo-tasks.toml`'s `[[consumer]]` entries, then each other
+    clone under `projects_root()` that names the package. Empty in any repo that declares no entry,
+    which is every repo but this one.
 
     `path` is optional per entry and defaults to `projects_root() / name`; give it only for a
     checkout that does not sit beside the others, where it is taken as absolute if it is and
     relative to the root otherwise.
 
-    Declared rather than derived on purpose, and the reason is measured rather than theoretical:
-    three successive attempts to *derive* this list — 2026-08-25, 2026-09-10, 2026-09-13 — each
-    encoded a path shape that some real consumer did not have, and the 2026-09-10 one-liner
-    prescribed as the fix for the first is what hid the next two. A list that misses a consumer
-    produces a report that says success."""
+    Both, because each misses what the other catches: a declared repo with no checkout is reported
+    as missing, and a clone nobody declared is measured from its first day, which also keeps a
+    private repository's name out of this public one."""
     entries = cast(list[dict[str, str]], _load_repo_tasks_toml().get("consumer", []))
     root = projects_root()
     consumers: list[Consumer] = []
@@ -765,4 +801,12 @@ def discover_consumers() -> list[Consumer]:
         declared = entry.get("path")
         path = root / name if declared is None else Path(declared).expanduser()
         consumers.append(Consumer(name=name, path=path if path.is_absolute() else root / path))
-    return consumers
+    if not consumers or not root.is_dir():
+        return consumers
+    declared_names = {consumer.name for consumer in consumers}
+    declared_paths = {consumer.path for consumer in consumers} | {_main_checkout()}
+    return consumers + [
+        Consumer(name=clone.name, path=clone)
+        for clone in sorted(root.iterdir())
+        if clone.name not in declared_names and clone not in declared_paths and _uses_this_package(clone)
+    ]
