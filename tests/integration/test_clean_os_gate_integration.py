@@ -25,7 +25,7 @@ _REPO = f"{_HOME}/repo-tasks"
 # Every binary a gate step shells out to — `configs._GATE_TOOL_DISTRIBUTIONS`' keys minus `pytest`,
 # which the gate runs through `testing.py` rather than as a bare command. Asserted absent before the
 # sync and exercised after it.
-_GATE_BINARIES = ("ruff", "dprint", "basedpyright", "shellcheck", "shfmt", "actionlint", "zizmor", "hadolint")
+_GATE_BINARIES = ("ruff", "dprint", "pyrefly", "shellcheck", "shfmt", "actionlint", "zizmor", "hadolint")
 
 # The binary-dependent half of `quality.check`, run as its own composite rather than `check` itself.
 # `check` would also run `deps.check`, `link_check`, `untested_modules` and the whole unit suite

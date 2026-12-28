@@ -184,9 +184,8 @@ instead.
 
 `tests/`, `tests/unit/` and `tests/integration/` each carry an `__init__.py`. That is the layout
 pytest "highly recommends" for the `prepend` import mode this family uses — the documented shape for
-the mode, not a workaround — and it is what the shipped `pyrightconfig.json`'s `extraPaths: ["."]`
-exists to support. Adopted 2026-09-04; see [`type-checking.md`](type-checking.md), "Why `tests/` is
-a package", for the guard that pays for it.
+the mode, not a workaround. Adopted 2026-09-04; see [`type-checking.md`](type-checking.md), "Why
+`tests/` is a package", for the guard that pays for it.
 
 What this bought, stated as the thing it replaced: an unpackaged tree requires every test module
 basename to be unique across the whole tree, because pytest imports each by bare module name and two
@@ -204,7 +203,7 @@ when it appears alone in a traceback or a `pytest` argument.]
 `--import-mode=importlib` also removes the basename requirement and was rejected: pytest documents
 that it makes testing utility modules under `tests/` not importable at all, which forecloses the
 shared-helper case the packaging is for. The full three-way comparison, and what comparable projects
-do, is in [`type-checking.md`](type-checking.md), "The three options, side by side".
+do, is in [`type-checking.md`](type-checking.md), "Why `tests/` is a package".
 
 ## Unit tier: mocked `c.run`
 
@@ -640,8 +639,8 @@ development (`projects.locked_dev_packages`: not merely resolves it behind an un
 determined by the canonical copy plus declared facts about the consumer, so "why does this repo's
 config differ" keeps one answer. The distinction the append framing missed is **derivation**
 (computed from something declared) against **preservation** (arbitrary hand-edits kept across a
-pull); only the second has the two-answers problem. `pythonVersion` in `pyrightconfig.json` is
-derived by the same rule. Rejected: shipping AnyIO in `repo-tasks-quality` so the line could ship
+pull); only the second has the two-answers problem. `python-version` in `pyrefly.toml` is derived by
+the same rule. Rejected: shipping AnyIO in `repo-tasks-quality` so the line could ship
 unconditionally — the plugins there are justified as inert dependencies, and AnyIO would be added
 only to make one key parse, making an accidental coupling permanent and putting an async framework
 in every consumer's dev environment.]

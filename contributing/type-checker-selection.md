@@ -1,4 +1,8 @@
-# Why pyrefly replaces basedpyright, and what ty would have to change
+# Why pyrefly replaced basedpyright, and what ty would have to change
+
+Finished 2026-12-28: basedpyright is gone from the shared tooling, so no repo chooses between two
+checkers. The user: "the old tool should be removed, we have git history anyway. having two type
+checkers could be confusing and counterproductive". What follows is the measurement as it was made.
 
 [DECISION: **pyrefly is the family's type checker, replacing basedpyright; ty is not adopted now and
 is kept ready.** The user, 2026-12-13: "let's adopt pyrefly, but keep all this valuable research for

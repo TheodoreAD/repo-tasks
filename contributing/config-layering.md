@@ -19,13 +19,13 @@ here.]
 
 ## What a repo has
 
-| **Tool**     | **Shipped base, overwritten by a pull**                                                  | **The repo's own file, never overwritten** | **Says**                                        |
-| ------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------- |
-| **ruff**     | `.repo-tasks/ruff-base.toml`                                                             | `ruff.toml`                                | `extend = ".repo-tasks/ruff-base.toml"`         |
-| **dprint**   | `.repo-tasks/dprint-base.json`                                                           | `dprint.json`                              | `"extends": ".repo-tasks/dprint-base.json"`     |
-| **pyrefly**  | `.repo-tasks/pyrefly-base.toml`                                                          | `pyrefly.toml`                             | `extends = ".repo-tasks/pyrefly-base.toml"`     |
-| **Biome**    | `.repo-tasks/biome-base.json`                                                            | `biome.json` in each JavaScript root       | `"extends": ["../.repo-tasks/biome-base.json"]` |
-| **the rest** | none: `pyrightconfig.json`, `pytest.ini`, `zizmor.yml`, `.editorconfig` stay root copies |                                            |                                                 |
+| **Tool**     | **Shipped base, overwritten by a pull**                            | **The repo's own file, never overwritten** | **Says**                                        |
+| ------------ | ------------------------------------------------------------------ | ------------------------------------------ | ----------------------------------------------- |
+| **ruff**     | `.repo-tasks/ruff-base.toml`                                       | `ruff.toml`                                | `extend = ".repo-tasks/ruff-base.toml"`         |
+| **dprint**   | `.repo-tasks/dprint-base.json`                                     | `dprint.json`                              | `"extends": ".repo-tasks/dprint-base.json"`     |
+| **pyrefly**  | `.repo-tasks/pyrefly-base.toml`                                    | `pyrefly.toml`                             | `extends = ".repo-tasks/pyrefly-base.toml"`     |
+| **Biome**    | `.repo-tasks/biome-base.json`                                      | `biome.json` in each JavaScript root       | `"extends": ["../.repo-tasks/biome-base.json"]` |
+| **the rest** | none: `pytest.ini`, `zizmor.yml`, `.editorconfig` stay root copies |                                            |                                                 |
 
 A pull writes the four bases (Biome's only where `[javascript] roots` is declared, the rule the
 JavaScript half was already under), writes each tool's own file as a stub **only where it is
@@ -34,10 +34,8 @@ Biome's file is one per declared root because each root is its own project, and 
 relative to the file that holds it, with a `./` or `../`: a bare `.repo-tasks/biome-base.json`
 resolved from the repo root and failed from a subfolder with "invalid package name".
 
-**pyrefly is the exception to the stub.** Having a `pyrefly.toml` is what switches
-`quality.type-check` from basedpyright, so a stub from a pull would adopt every repo at once, with
-no trees and no Python floor. `typecheck.adopt` writes that file, and writes it extending the base.
-`configs.migrate` likewise leaves a repo with no `pyrefly.toml` alone.
+`pyrefly.toml`'s stub carries the trees and the Python floor read from `requires-python`
+(`typecheck.seed_text`).
 
 ## Why four tools and not seven
 
@@ -49,15 +47,13 @@ The test was whether the tool can extend a file in another directory, measured p
 | **dprint**       | `extends`                             | `excludes` and `plugins` add; plugin sections deep-merge; a child `!x` does not undo a base exclude             | exit 11, loud               |
 | **Biome**        | `extends`, an **array**               | objects deep-merge; `files.includes` concatenates                                                               | exit 1, loud                |
 | **pyrefly**      | `extends`                             | `[errors]` merges per key; a child `[[sub-config]]` replaces the base's list                                    | exit 1, loud                |
-| **basedpyright** | `extends`                             | rule keys merge; `include` and `executionEnvironments` inherit but resolve against the base                     | **continues on defaults**   |
 | **pytest**       | none                                  | nothing merges; `-c` re-roots to the base's directory                                                           | n/a                         |
 | **zizmor**       | none (`extends:` is an unknown field) | no merge                                                                                                        | n/a                         |
 | **editorconfig** | none (shfmt walks up from the script) | no merge; a partial root loses keys                                                                             | silent: shfmt falls to tabs |
 
 So four tools layer and three cannot, which is the user's rule applied: where a tool cannot extend,
-the file stays a root copy and a repo's change comes from the small merge that already exists
-(`[pyright] extra-include`, the derived `anyio_mode`). basedpyright is no longer the shipped type
-checker, so its `include` problem left the design with it.
+the file stays a root copy and a repo's change comes from the small merge that already exists (the
+derived `anyio_mode`).
 
 [DECISION: **an extension replaces by default, so the stub says so.** Every replace-by-default key
 in the table has an additive twin (`extend-select`, `extend-per-file-ignores`, `extend-exclude`),
@@ -101,12 +97,11 @@ directory; ruff treats a `ruff.toml` inside a directory as that subtree's own co
 both, and `test_a_base_is_never_named_for_the_tool_it_extends` keeps it so.]
 
 `.repo-tasks/` is not hidden from the tools that matter: ruff, dprint and Biome do not skip it and
-format or lint what is in it, which is correct, since the bases are files this repo ships. pytest,
-basedpyright and pyrefly skip dot directories, which is also correct. git lists it normally, but a
-`.gitignore` line such as `.*` hides **new** files there from
-`git ls-files --others
---exclude-standard`, so `inv doctor` and `configs.migrate` say so and name
-the line to add.
+format or lint what is in it, which is correct, since the bases are files this repo ships. pytest
+and pyrefly skip dot directories, which is also correct. git lists it normally, but a `.gitignore`
+line such as `.*` hides **new** files there from `git ls-files --others
+--exclude-standard`, so
+`inv doctor` and `configs.migrate` say so and name the line to add.
 
 ## The three silent passes, and what `inv doctor` asks for each
 
@@ -114,10 +109,9 @@ Each of these exited 0 with a wrong answer. A check that cannot fail looks the s
 passes, so `inv doctor` does not look at files: it asks each tool for the settings it **resolved**
 and looks for ones only the base can have supplied.
 
-1. **A child holding only `extends` analysed zero files** (basedpyright: `0 errors`, exit 0,
-   `filesAnalyzed=0`). pyrefly's equivalent is a hard error, `No Python files matched pattern`, and
-   `pyrefly dump-config --full` surfaces it without checking anything. The probe runs that and reads
-   the resolved `preset`.
+1. **A child holding only `extends` analyses zero files** and, in some checkers, exits 0. In pyrefly
+   it is a hard error, `No Python files matched pattern`, and `pyrefly dump-config --full` surfaces
+   it without checking anything. The probe runs that and reads the resolved `preset`.
 2. **A Biome base `files.includes` written for its own directory matched nothing**, so `biome check`
    said `Checked 1 file` (its own `biome.json`), exited 0, and a broken `src/f.js` went unseen. The
    shipped base has no `includes`; the probe also names one source file of the root to
@@ -174,18 +168,13 @@ previous** text: a consumer several releases behind sees more differences than i
 - **A section per tool in `repo-tasks.toml`** (`[ruff]`, `[dprint]`, `[pytest]`, ...), merged into
   the written file by a pull. The overcrowded file the user ruled out, and a second spelling of
   every setting the tool already has a name for; reading ruff's rules would then mean reading two
-  files. It is still the shape for a tool that cannot extend, and `[pyright] extra-include` is its
-  one instance.
+  files. It is still the shape for a tool that cannot extend.
 - **An `overrides/` folder of fragments** per tool. It needs a merger that understands each tool's
   replace and add semantics, which is exactly what `extend` already is; the probes found the
   semantics differ per key, so a merger would be a second, worse copy of each tool's own.
-- **`extends` for basedpyright.** `include` and `executionEnvironments` inherit but resolve against
-  the base, so a consumer that checks nothing passes (`filesAnalyzed=0`), and a missing base
-  continues on defaults. `contributing/file-discovery.md` has the spike. pyrefly replaced it.
 - **A switch on whether `.repo-tasks/` exists**, above.
 - **Running the migration from `configs.pull`.** A pull is what a bump runs, and it would rewrite
   files the repo owns without being asked.
-- **A stub for every tool from every pull**, pyrefly included, above.
 
 ## Not covered
 

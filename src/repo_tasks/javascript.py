@@ -1,7 +1,7 @@
 """The JavaScript half of the repo: Biome for format and lint, `tsc --checkJs` for types, `node --test`
 for tests, a lockfile check, and a dependency audit.
 
-Python has `ruff`/`dprint`/`basedpyright`/`pytest` through `quality.py` and `testing.py`; this is the
+Python has `ruff`/`dprint`/`pyrefly`/`pytest` through `quality.py` and `testing.py`; this is the
 same shape for a repo that also keeps some JavaScript — a Herdr mod, a build script, a small front
 end. `js_check` and `js_apply` live in the `quality` namespace and in `check`/`precommit`/`fix` for
 every consumer, `test` and `lock-check` are steps of the same gate, and all of them **no-op cleanly

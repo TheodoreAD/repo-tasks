@@ -1,6 +1,6 @@
 # What the gate checks, and why each tool is in it or beside it
 
-`inv quality.check` runs ruff (lint + format), dprint, basedpyright, shellcheck, shfmt, actionlint,
+`inv quality.check` runs ruff (lint + format), dprint, pyrefly, shellcheck, shfmt, actionlint,
 zizmor, hadolint, `deps.check`, `docs.link-check`, `test.untested-modules`, and the unit tier.
 `inv quality.precommit` runs `fix`'s steps, then those, with `docs.build` ahead of the tests. How
 each of those is _configured_ is a separate question, answered in
@@ -50,7 +50,7 @@ line, its output folded on success and replayed whole on failure, with the gate'
 ```
 ruff check . | ok | 0.0s | All checks passed!
 ruff format . | ok | 0.0s | 1 file reformatted
-basedpyright | ok | 2.5s | 0 errors, 0 warnings, 0 notes
+pyrefly check | ok | 2.5s | 0 errors, 0 warnings, 0 notes
 uv lock --check | ok | 0.0s | Resolved 64 packages in 1ms
 pytest | ok | 1.4s | 592 passed in 1.27s
 quality.precommit | PASS | 15 steps | 4.4s
@@ -164,7 +164,7 @@ red step does not end the gate".]
 
 [DECISION: the command comes **first** on the line, against the `FAIL | exit=1 | …` shape the user
 first proposed and then chose against, 2026-09-05. Command-first is pre-printable — the runner
-writes `basedpyright |` before starting and completes the line after — so a hung or killed step
+writes `pyrefly check |` before starting and completes the line after — so a hung or killed step
 names itself. Status-first cannot, and a silent hang is exactly what cost this package five days on
 `docker login` ([`task-module-conventions.md`](task-module-conventions.md)). Greps stay clean either
 way: `rg '\| FAIL \|'`.]
@@ -203,8 +203,8 @@ stays available as an addition to an existing diagnostic if the silence bites tw
 
 [PITFALL: the naive spelling can fail a consumer's own type check, which is a second reason the call
 exists. `power-user-linux-setup` imports `repo_tasks` through an optional-import helper returning
-Nones-or-modules; that return widens to `Any` under `basedpyright`, so reading `runner.enabled` and
-`runner.ReportingLocal` off it fails that repo's gate. A single `configure(namespace)` imported
+Nones-or-modules; that return widens to `Any` under the type checker, so reading `runner.enabled`
+and `runner.ReportingLocal` off it fails that repo's gate. A single `configure(namespace)` imported
 directly is the shape that type-checks.]
 
 [PITFALL: `pipefail` in the agent shell (landed the same day, in `power-user-linux-setup`) is what
@@ -512,14 +512,14 @@ the integration tier, which already builds both images for real.
 
 **`test.coverage`** — `pytest --cov`, report only, no `--cov-fail-under`; see the decision above.
 
-**`quality.verify_types`** — `basedpyright --verifytypes repo_tasks`, a completeness report over the
-public surface that `py.typed` and `invoke-stubs` make a public contract. Its output is a report,
-and a consumer package's own completeness is not this gate's business. The half that _is_ enforced
-is `tests/unit/test_types.py`, whose `assert_type` assertions pin what a consumer actually sees —
-that `@task` preserves the decorated function's signature, and that `from invoke import task`
-resolves as a public re-export. Those are the two gaps `invoke-stubs` was written to close
-([`type-checking.md`](type-checking.md)); without them a stub regression surfaces only as noise in
-every consumer.
+**`quality.verify_types`** — `pyrefly coverage check --public-only src/repo_tasks`, a completeness
+report over the public surface that `py.typed` and `invoke-stubs` make a public contract. Its output
+is a report, and a consumer package's own completeness is not this gate's business. The half that
+_is_ enforced is `tests/unit/test_types.py`, whose `assert_type` assertions pin what a consumer
+actually sees — that `@task` preserves the decorated function's signature, and that
+`from invoke import task` resolves as a public re-export. Those are the two gaps `invoke-stubs` was
+written to close ([`type-checking.md`](type-checking.md)); without them a stub regression surfaces
+only as noise in every consumer.
 
 **`ci.status`** — recent Actions runs for a branch and whether any failed, wrapping `gh run list`.
 It exists because push-triggered CI on a repo with direct-to-main pushes fails silently: nobody

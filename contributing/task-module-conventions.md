@@ -328,8 +328,8 @@ while `git-trunk` is an invented compound. The listing is scanned, not bisected.
 
 Not `from . import sibling`, and not `import repo_tasks.sibling as sibling`. Every module here is
 also wired into `__init__.py`, so those two forms make the submodule depend on `__init__.py`, which
-already depends on it — a `reportImportCycles` false positive in basedpyright. Targeting the
-submodule file directly avoids it. See `version.py`/`gitflow.py` for the pattern.
+already depends on it — an import cycle. Targeting the submodule file directly avoids it. See
+`version.py`/`gitflow.py` for the pattern.
 
 **A module that imports a sibling's task must declare an explicit `ns`.** `Collection.from_module`
 adds every `Task` object it finds in a module's namespace, and an imported one is indistinguishable
@@ -393,9 +393,9 @@ exactly where a hang is least welcome.
 ## Configuration lives in its own file
 
 Each tool gets its own dedicated config file rather than being consolidated into `pyproject.toml` —
-`ruff.toml`, `pyrightconfig.json`, `dprint.json`, `pytest.ini`, `repo-tasks.toml`. Python-project
-data (`[tool.uv.workspace]`, each member's `[project].version`) is the exception, because it
-unavoidably has to live in `pyproject.toml`.
+`ruff.toml`, `pyrefly.toml`, `dprint.json`, `pytest.ini`, `repo-tasks.toml`. Python-project data
+(`[tool.uv.workspace]`, each member's `[project].version`) is the exception, because it unavoidably
+has to live in `pyproject.toml`.
 
 Docker images and Helm charts aren't modeled by `uv` workspaces at all, which is why they get
 `repo-tasks.toml` rather than being bolted onto `pyproject.toml`.

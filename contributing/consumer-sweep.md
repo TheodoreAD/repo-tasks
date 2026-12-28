@@ -29,9 +29,9 @@ consumer side, hours later, by reading a red CI run:
 - `quality.workflow-check` and its `actionlint-py` manifest entry landed together. Every consumer's
   `dev` group predated the entry, so CI failed with `actionlint: command not found` (exit 127) on
   every push until the next evening.
-- `failOnWarnings: true` went into the shipped `pyrightconfig.json`. Every repo `scaffoldapy`
-  generates pulls that config at generation time, and the template's own code carried twelve
-  warnings — so all ten e2e combinations failed the moment the global tool moved to that commit.
+- `failOnWarnings: true` went into the shipped type-check config. Every repo `scaffoldapy` generates
+  pulls that config at generation time, and the template's own code carried twelve warnings — so all
+  ten e2e combinations failed the moment the global tool moved to that commit.
 
 ## What counts as a consumer
 

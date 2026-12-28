@@ -28,7 +28,7 @@ working?"** — a question with a mechanical answer, not an assessment. That is 
 enforceable later by a task diffing the paths below rather than by whoever remembers.]
 
 The surface, audited 2026-09-04. **Files this package writes into a consumer's repo:** the six
-`configs.pull` files (`ruff.toml`, `pyrightconfig.json`, `dprint.json`, `pytest.ini`, `zizmor.yml`,
+`configs.pull` files (`ruff.toml`, `pyrefly.toml`, `dprint.json`, `pytest.ini`, `zizmor.yml`,
 `.editorconfig`); the `repo-tasks-quality` entries `configs.ensure-deps` splices into their
 `pyproject.toml`; `tasks.py`; `bootstrap-repo-tasks.sh`; `.python-version`. (Until 2026-11-25 also
 `.claude/settings.json` and the `CLAUDE_ENV_FILE` it named, from the retired

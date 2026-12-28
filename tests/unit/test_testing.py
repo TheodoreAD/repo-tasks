@@ -70,7 +70,7 @@ def test_regression_is_the_inverse_of_smoke(c, integration_dir):
 def test_integration_targets_noop_without_a_tier(c, task_name, tmp_cwd, capsys):
     """Not decoration: unlike `unit`, these name a path, and pytest exits 4 on one that isn't
     there. Same contract as quality.shell_check and helm.py in a repo lacking the artifact."""
-    getattr(testing, task_name).body(c)  # pyright: ignore[reportAny]
+    getattr(testing, task_name).body(c)
     assert "nothing to do" in capsys.readouterr().out
     c.run.assert_not_called()
 

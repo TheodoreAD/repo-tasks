@@ -310,7 +310,7 @@ class Ledger:
             data: object = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        return data if isinstance(data, dict) else None  # pyright: ignore[reportUnknownVariableType]
+        return data if isinstance(data, dict) else None
 
     def _stale(self, path: Path) -> bool:
         """Whether the file at `path` belongs to nobody: its owner is gone, it has been held too long,

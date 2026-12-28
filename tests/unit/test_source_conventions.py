@@ -2,7 +2,7 @@
 
 Each one here is a rule `contributing/` states in prose, with the check that would otherwise be a
 sentence telling the next reader to re-derive it. That is the whole admission rule: a convention
-with a mechanical check belongs in its tool's config (ruff, basedpyright), and a convention with
+with a mechanical check belongs in its tool's config (ruff, pyrefly), and a convention with
 neither a tool nor a check is an assertion.
 """
 
@@ -66,7 +66,6 @@ def test_every_text_read_and_write_names_its_encoding(root: Path):
 # Where a plain `ValueError` is right: a mistake in code, which a traceback should point at. Anything a
 # person running a task can cause and fix is a `Refusal`.
 _PROGRAMMING_ERRORS = {
-    "layering.py": 1,  # a stub asked of a tool that has none
     "requirements.py": 1,  # a misspelled @requires
     "shell.py": 1,  # a line break handed to cmd.exe
     "version.py": 1,  # a development line asked to follow something unreleased

@@ -38,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
     # to pull `typing_extensions` from. Suppressed per line so the shared config's
     # `failOnWarnings` can stay on.
     # pyrefly: ignore[missing-override-decorator]
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 — the stdlib's own name  # pyright: ignore[reportImplicitOverride]
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 — the stdlib's own name
         """Log to stdout rather than stderr, so a container's logs aren't all error-stream."""
         print(f"{self.address_string()} - {format % args}")
 

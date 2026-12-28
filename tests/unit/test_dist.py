@@ -39,7 +39,7 @@ def test_clean_removes_dist_dir(c, tmp_cwd):
 @pytest.mark.parametrize("task_name", ["build", "publish", "list_versions"])
 def test_tasks_no_op_cleanly_with_no_python_project(c, tmp_cwd, monkeypatch, capsys, task_name):
     monkeypatch.setattr(dist, "discover_python_projects", lambda c: [])
-    getattr(dist, task_name).body(c)  # pyright: ignore[reportAny]
+    getattr(dist, task_name).body(c)
     c.run.assert_not_called()
     assert "nothing to do" in capsys.readouterr().out
 

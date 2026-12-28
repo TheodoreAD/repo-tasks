@@ -18,7 +18,7 @@ def _stub_chart(**overrides):
         "group": "sample-service",
     }
     defaults.update(overrides)
-    return HelmChart(**defaults)  # pyright: ignore[reportArgumentType]
+    return HelmChart(**defaults)
 
 
 def _image(name: str, image: str) -> DockerImage:
@@ -102,7 +102,7 @@ def test_resolve_chart_raises_when_project_not_found(c, monkeypatch):
 @pytest.mark.parametrize("task_name", ["lint", "package", "push", "login", "logout"])
 def test_tasks_no_op_cleanly_with_zero_charts(c, monkeypatch, capsys, task_name):
     monkeypatch.setattr(helm, "discover_helm_charts", lambda c: [])
-    getattr(helm, task_name).body(c)  # pyright: ignore[reportAny]
+    getattr(helm, task_name).body(c)
     c.run.assert_not_called()
     assert "nothing to do" in capsys.readouterr().out
 
