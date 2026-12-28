@@ -23,7 +23,8 @@ else does), and a run that cannot use it carries on without.
   (default 1800) says so and **runs anyway**: it is a courtesy between sessions, and a gate must not
   fail for a reason that is not about the code. A repo that would rather stop says
   `[ledger] on-timeout = "fail"` in `repo-tasks.toml` (or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`), and
-  the run exits 3.
+  the run exits 3. One that must never go without a slot says `"wait"`: no timeout, and a state
+  directory that cannot be read or written is said and tried again.
 - **First in line.** A run that others wait behind (a merge) asks with `first=True`: it is queued
   ahead of every other waiter and does not start on less than a quarter of the budget.
 - **Holders give way to it.** While a first run waits, or runs on fewer workers than it asked for, a
@@ -31,8 +32,10 @@ else does), and a run that cannot use it carries on without.
   commands (`ask_again`). A holder at one worker keeps it, since a run that seems to hang is worse.
   What a first run that already holds a slot is short of goes to no other run, and the processes it
   starts may take it: they are the ones that run its commands.
-- **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
-  nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
+- **Priority.** Off Windows, a run that takes a slot lowers its own process priority (nice +10) and
+  its children inherit it. On Windows it does not: below normal, every process a run started could
+  wait seconds to start on an idle machine. `REPO_TASKS_LEDGER_LOWER_PRIORITY` set to 1 or 0 chooses
+  either way.
 - **Full speed.** Apart from the priority, and with the ledger off too, a test run that asks for it
   switches Windows' power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
 - **A failure to read or write the state directory never fails a run.** It prints one line and the
@@ -78,6 +81,7 @@ TIMEOUT_ENV = "REPO_TASKS_LEDGER_TIMEOUT"
 DIR_ENV = "REPO_TASKS_LEDGER_DIR"
 MAX_WORKERS_ENV = "REPO_TASKS_MAX_WORKERS"
 ON_TIMEOUT_ENV = "REPO_TASKS_LEDGER_ON_TIMEOUT"
+LOWER_PRIORITY_ENV = "REPO_TASKS_LEDGER_LOWER_PRIORITY"
 # The exit code of a run that stopped for want of a slot, apart from a failing check's 1.
 TIMEOUT_EXIT = 3
 HELD_ENV = "REPO_TASKS_LEDGER_HELD"
@@ -102,6 +106,7 @@ POLL = 1.0
 REPORT_EVERY = 20.0
 _CAPACITY_FILE = "capacity"
 _TRUE = frozenset({"1", "true", "yes", "on"})
+_FALSE = frozenset({"0", "false", "no", "off"})
 
 
 class SlotTimeoutError(Exit):
@@ -111,12 +116,13 @@ class SlotTimeoutError(Exit):
         super().__init__(message, code=TIMEOUT_EXIT)
 
 
-def fails_on_timeout(env: MutableMapping[str, str], root: Path | None = None) -> bool:
-    """Whether a run that waited its whole timeout stops instead of going ahead:
-    `REPO_TASKS_LEDGER_ON_TIMEOUT` if set, else the repo's `[ledger] on-timeout`."""
+def on_timeout(env: MutableMapping[str, str], root: Path | None = None) -> str:
+    """What a run does about a slot it cannot get: `REPO_TASKS_LEDGER_ON_TIMEOUT` if set, else the
+    repo's `[ledger] on-timeout`. "run" goes ahead after the timeout, "fail" stops there, and "wait"
+    never goes without one."""
     if chosen := env.get(ON_TIMEOUT_ENV, "").strip().lower():
-        return chosen == "fail"
-    return ledger_on_timeout(root or Path()) == "fail"
+        return chosen if chosen in {"fail", "wait"} else "run"
+    return ledger_on_timeout(root or Path())
 
 
 @dataclass(frozen=True)
@@ -521,41 +527,47 @@ def _take(
     sleep: Callable[[float], object],
     out: Callable[[str], object],
     first: bool,
-    fail: bool,
+    then: str,
 ) -> Grant | None:
     """Wait for a slot: queue up, then try each `poll` seconds until one is granted or `timeout`
     passes on the ledger's own clock. Returns None, having said why, when it cannot or does not
-    get one. The queue ticket is always removed."""
-    try:
-        ticket = ledger.enqueue(label, first=first, want=want)
-    except OSError as error:
-        out(f"[ledger] unavailable ({error}); running without a slot")
-        return None
+    get one. `then` is `on_timeout`'s answer: under "wait" there is no timeout, and a directory that
+    cannot be read or written is tried again. The queue ticket is always removed."""
+    waits = then == "wait"
     started = ledger.now()
     last_report = -REPORT_EVERY
+    ticket: Path | None = None
     try:
         while True:
+            grant, problem = None, None
             try:
+                ticket = ticket or ledger.enqueue(label, first=first, want=want)
                 grant = ledger.acquire(label, want, first=first)
             except OSError as error:
-                out(f"[ledger] unavailable ({error}); running without a slot")
-                return None
+                if not waits:
+                    out(f"[ledger] unavailable ({error}); running without a slot")
+                    return None
+                problem = error
             if grant is not None:
                 return grant
             waited = ledger.now() - started
-            if waited > timeout:
-                if fail:
+            if waited > timeout and not waits:
+                if then == "fail":
                     raise SlotTimeoutError(f"[ledger] no slot in {timeout:.0f} s; not running [{label}]")
                 out(f"[ledger] no slot in {timeout:.0f} s; running anyway, the ledger is advisory [{label}]")
                 return None
             if waited - last_report >= REPORT_EVERY:
                 last_report = waited
-                spent, total = sum(ledger.claimed()), ledger.capacity()
-                held = "; ".join(ledger.holding()) or "nobody"
-                out(f"[ledger] waiting for a slot ({spent} of {total} workers spent) [{label}]; held by {held}")
+                if problem is not None:
+                    out(f"[ledger] unavailable ({problem}); waiting, not running without a slot [{label}]")
+                else:
+                    spent, total = sum(ledger.claimed()), ledger.capacity()
+                    held = "; ".join(ledger.holding()) or "nobody"
+                    out(f"[ledger] waiting for a slot ({spent} of {total} workers spent) [{label}]; held by {held}")
             sleep(poll)
     finally:
-        _remove(ticket)
+        if ticket is not None:
+            _remove(ticket)
 
 
 @contextlib.contextmanager
@@ -570,10 +582,11 @@ def hold(
     out: Callable[[str], object] = print,
     environ: MutableMapping[str, str] | None = None,
     first: bool = False,
-    fail: bool | None = None,
+    then: str | None = None,
 ) -> Generator[Grant | None]:
     """Hold a slot for the body, waiting for one first. Yields the grant, or None when the run goes
-    ahead without one: nested inside a holder, past the timeout, or with the directory unusable.
+    ahead without one: nested inside a holder, past the timeout, or with the directory unusable (the
+    last two never under `then="wait"`; `then` defaults to `on_timeout`'s answer).
     `want` is the workers the run would like (default: the per-run cap).
 
     The body's own exceptions pass through untouched and the slot is released either way. While
@@ -585,8 +598,8 @@ def hold(
         return
     wait = timeout if timeout is not None else float(_positive(env.get(TIMEOUT_ENV)) or DEFAULT_TIMEOUT)
     wished = want or ledger.worker_cap()
-    stops = fails_on_timeout(env) if fail is None else fail
-    grant = _take(ledger, label, wished, timeout=wait, poll=poll, sleep=sleep, out=out, first=first, fail=stops)
+    chosen = on_timeout(env) if then is None else then
+    grant = _take(ledger, label, wished, timeout=wait, poll=poll, sleep=sleep, out=out, first=first, then=chosen)
     previous = {name: env.get(name) for name in (HELD_ENV, WORKERS_ENV)}
     if grant is not None:
         env[HELD_ENV] = str(os.getpid())
@@ -623,9 +636,24 @@ def ask_again(want: int | None, *, ledger: Ledger, env: MutableMapping[str, str]
     return held
 
 
+def lowers_priority(env: MutableMapping[str, str], platform: str = sys.platform) -> bool:
+    """Whether a run under a slot lowers its priority: `REPO_TASKS_LEDGER_LOWER_PRIORITY` where it
+    says yes or no, else everywhere but Windows, where a process below normal can wait seconds to
+    start while the processor is idle. See `contributing/related-tests.md`."""
+    chosen = env.get(LOWER_PRIORITY_ENV, "").strip().lower()
+    if chosen in _TRUE:
+        return True
+    if chosen in _FALSE:
+        return False
+    return platform != "win32"
+
+
 def lower_priority() -> None:
-    """Lower this process's priority, which the processes it starts inherit. Best effort, and there
-    is no way back up on POSIX, so only a process that ends with its run should call it."""
+    """Lower this process's priority where `lowers_priority` says to, which the processes it starts
+    inherit. Best effort, and there is no way back up on POSIX, so only a process that ends with its
+    run should call it."""
+    if not lowers_priority(os.environ):
+        return
     if sys.platform == "win32":
         _windows_below_normal()
         return
