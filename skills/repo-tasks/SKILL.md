@@ -30,7 +30,8 @@ suite: run the failing test alone.
 
 ## Reading a run
 
-- The failing step's output is shown whole, and the last lines name the command that failed.
+- A gate runs every step and ends with one `FAIL | <task> | exit=N` line for each red one. Fix all
+  of them, run the named tasks, then the gate once. `not run` names what waited, usually the tests.
 - `command not found`, or a tool "not found in a .venv", means the checkout is not set up
   (`inv dev-env.setup`, or `inv venv.sync`), not that `inv` should be run another way.
 - A task that stops short ends with `Next steps:` and the command to run.

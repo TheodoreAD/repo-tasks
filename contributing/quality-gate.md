@@ -2,9 +2,10 @@
 
 `inv quality.check` runs ruff (lint + format), dprint, basedpyright, shellcheck, shfmt, actionlint,
 zizmor, hadolint, `deps.check`, `docs.link-check`, `test.untested-modules`, and the unit tier.
-`inv quality.precommit` runs `fix`, then that, then `docs.build`. How each of those is _configured_
-is a separate question, answered in [`type-checking.md`](type-checking.md),
-[`test-tiers.md`](test-tiers.md), and `power-user-linux-setup`'s
+`inv quality.precommit` runs `fix`'s steps, then those, with `docs.build` ahead of the tests. How
+each of those is _configured_ is a separate question, answered in
+[`type-checking.md`](type-checking.md), [`test-tiers.md`](test-tiers.md), and
+`power-user-linux-setup`'s
 [`contributing/quality-tooling.md`](https://github.com/TheodoreAD/power-user-linux-setup/blob/master/contributing/quality-tooling.md).
 This file answers the other one: **which classes of problem does the gate look for, which are
 deliberately checked from outside it, and which are not checked at all.**
@@ -156,11 +157,10 @@ collected") is a pass in a repo with no tests yet, and calling it a failure woul
 that never happened. The output is still replayed, because `deps.lock` scrapes stderr for uv's
 moved-member hint and needs the failure visible above its own message.]
 
-[DECISION: the verdict names the **command**, not the task. `FAIL | ruff check . | exit=1` is what
-to re-run. The gate's name appears on the PASS line only, because that is the one printed by the
-gate's own body — invoke stops at the first failing pre-task, so no code that knows which gate is
-running ever executes on a red run. `verdict` is gated on the ledger rather than on the environment,
-so there is one switch and not two that can disagree.]
+[DECISION: the line a failing command prints names the **command**: `FAIL | ruff check . | exit=1`
+is what to re-run. `verdict` is gated on the ledger rather than on the environment, so there is one
+switch and not two that can disagree. The list at the end of a red gate names the task first, see "A
+red step does not end the gate".]
 
 [DECISION: the command comes **first** on the line, against the `FAIL | exit=1 | …` shape the user
 first proposed and then chose against, 2026-09-05. Command-first is pre-printable — the runner
@@ -169,10 +169,9 @@ names itself. Status-first cannot, and a silent hang is exactly what cost this p
 `docker login` ([`task-module-conventions.md`](task-module-conventions.md)). Greps stay clean either
 way: `rg '\| FAIL \|'`.]
 
-[DECISION: `precommit` inlines `check`'s steps (`pre=[fix, *_CHECKS, docs_build]`) rather than
-nesting `check`. Nested, `check`'s body would print its own verdict in the middle of a precommit run
-with a step count that includes `fix`'s — and the whole property is that the verdict is the last
-line. The behaviour is identical; only the chain is flat.]
+[DECISION: `precommit` takes `fix`'s and `check`'s steps into one list rather than calling either.
+Called, each would print its own verdict in the middle of the run, and the whole property is that
+the verdict is the last line.]
 
 [PITFALL: the replay writes stdout to stdout and stderr to stderr, flushed at each hand-off. Under
 `2>&1 | tail` a block-buffered stdout and an unbuffered stderr otherwise arrive out of order, and
@@ -238,6 +237,53 @@ made a correctness rule conditional on a display mode being on. It moved back to
 `warn=True` says it at the call site and it holds in both modes. Worth stating as a rule rather than
 as a fix, because the pull toward the wrapper is real: the wrapper is the thing that sees the exit
 code.]
+
+## A red step does not end the gate
+
+`check`, `precommit`, `related` and `fix` run every step and end by naming the red ones, the same in
+plain and report mode (the user, 2026-12-27):
+
+```
+FAIL | quality.lint-check | exit=1 | ruff check .
+FAIL | quality.type-check | exit=1 | pyrefly check
+not run | test.unit | waits for the steps above
+quality.check | FAIL | 2 red, 1 not run, 13 ok | 6.1s
+```
+
+The exit code is the first red step's, which is what a run gave when the gate stopped there, so CI,
+pr-scribe's `gate run` and scripts see no change. 3 stays "no worker slot" and Ctrl-C gives 130. A
+step of several commands (`format-check`, `format-apply`, `workflow-check`, `js-check`) runs all of
+them.
+
+It stopped at the first red step before, because the steps were invoke pre-tasks. From 30 session
+transcripts, 2026-12-27: of 33 gate runs red on a cheap step, the next run was red on another step 7
+times, ruff and the type checker hiding each other more often than either hid a test.
+
+[DECISION: **the tests wait while a cheap step is red** (the user, 2026-12-27). Fixing the finding
+changes the tree, so a full run follows whatever the tests said: running them then never saves test
+time, and under load it holds workers other sessions wait for. The cost is that a red test is heard
+of one round later. Look again if a gate can one day carry a pass over a fix.]
+
+[DECISION: a check whose fixer was red in the same `precommit` is not run, it would print the same
+finding twice. `js-check` still runs after a red `js-apply`: it also runs `tsc`, which the fixer
+does not.]
+
+[DECISION: `docs.build` runs before the tests in `precommit`. It is one of the cheap steps, about
+1.5 s, and a red one holds the tests back like any other.]
+
+[DECISION: the steps run in the gate's **body**, from a table in `quality.py`. Rejected: an
+`Executor` subclass, because `inv` is invoke's own program and takes none from a `tasks.py`; and
+wrapping each pre-task in one that swallows its failure, because every wrapper is a second task
+object that the namespace, the docs table and the tests would all have to see through.
+`requirements.composes` registers the table, or `requirements.effective` would read a gate as
+needing nothing.]
+
+[PITFALL: **Ctrl-C does not reach the gate on its own.** invoke catches the `KeyboardInterrupt` and
+writes it to the child, so the step only looks red, and pytest answers 2, which says nothing.
+`runner._Ordered.send_interrupt` notes it. A consumer that never calls `runner.configure` has no
+such runner, and there the gate stops only on an exit of 130 or Windows' 0xC000013A.]
+
+[PITFALL: calling a task runs its body and not its `pre`, so a gate takes `fix`'s steps, not `fix`.]
 
 ## In the gate
 
@@ -365,9 +411,9 @@ leaves a real gap — dropping this loses nav entries and everything else the re
 dropping the anchor half of `link_check` leaves `plans/` and `contributing/` cross-references
 unchecked in every consumer, most of which have no docs site at all.]
 
-[DECISION: in `check`, not in `precommit`. `precommit` is `pre=[fix, check]`, so `check` reaches
-both — and only `check` reaches CI, which is what turns a Pages failure into a failure of the run
-people already watch.]
+[DECISION: in `check`, not in `precommit`. `precommit` takes every step of `check`, so `check`
+reaches both — and only `check` reaches CI, which is what turns a Pages failure into a failure of
+the run people already watch.]
 
 [DECISION: the no-op is keyed on the site's config file, not on whether zensical is installed.
 Keying on the tool would make "this consumer's docs group is not synced" indistinguishable from

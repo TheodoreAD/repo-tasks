@@ -13,7 +13,8 @@ from collections.abc import Callable, Sequence
 import pytest
 from invoke import Context, Exit, MockContext, Result, Task
 
-from repo_tasks import deps, docs, quality, testing
+import repo_tasks
+from repo_tasks import deps, docs, quality, runner, testing
 
 # Every gate step under test here takes only the Context, so one alias covers the parametrized
 # cases below — `Task` is generic over its body's signature in invoke-stubs. A plain assignment,
@@ -141,7 +142,7 @@ def test_workflow_check_pins_zizmor_offline():
 
 
 def test_check_gates_on_workflow_check():
-    assert "workflow_check" in [t.name for t in quality.check.pre]
+    assert quality.workflow_check in _runs(quality._CHECKS)
 
 
 def test_dockerfile_check_noop_when_no_dockerfiles():
@@ -173,7 +174,7 @@ def test_dockerfiles_finds_both_spellings_at_any_depth():
 
 def test_check_gates_on_dockerfile_check():
     # hadolint is the static half; `docker build --check` needs a daemon and stays out of the gate.
-    assert quality.dockerfile_check in quality.check.pre
+    assert quality.dockerfile_check in _runs(quality._CHECKS)
 
 
 def test_verify_types_reports_each_package_under_src(c, tmp_cwd):
@@ -195,47 +196,47 @@ def test_verify_types_noops_without_a_src_layout(c, tmp_cwd, capsys):
 def test_verify_types_is_not_a_gate_step():
     # A report, not a check: gating on a completeness score means permanent red or a committed
     # baseline, and contributing/type-checking.md rejected baselines for this repo.
-    assert quality.verify_types not in quality.check.pre
+    assert quality.verify_types not in _runs(quality._CHECKS)
 
 
 def test_check_gates_on_link_check():
     # Retiring a plan deletes a file other documents link to; the procedure's "grep for inbound
     # references" step was honour-system until this ran in the gate.
-    assert docs.link_check in quality.check.pre
+    assert docs.link_check in _runs(quality._CHECKS)
 
 
 def test_precommit_builds_the_docs():
     # zensical build --strict catches what a renderer objects to and nothing else here sees.
-    assert docs.build in quality.precommit.pre
+    assert docs.build in _runs(quality._PRECOMMIT)
 
 
 def test_check_does_not_build_the_docs():
     # check is the read-only half by construction — safe concurrently, on a read-only checkout, and
     # twice with the same answer. docs.build writes a site into the working tree, so it cannot be
     # here whatever .gitignore thinks of the output.
-    assert docs.build not in quality.check.pre
+    assert docs.build not in _runs(quality._CHECKS)
 
 
 def test_check_gates_on_untested_modules():
     # The question a coverage percentage cannot answer: which module has no tests at all.
-    assert testing.untested_modules in quality.check.pre
+    assert testing.untested_modules in _runs(quality._CHECKS)
 
 
 def test_check_gates_on_lock_drift():
     # Without this, a pyproject.toml edit with no re-lock passes precommit and fails in CI, where
     # bootstrap.sh's `uv sync --locked` catches it. Deterministic and offline, unlike deps.audit.
-    assert deps.check in quality.check.pre
+    assert deps.check in _runs(quality._CHECKS)
 
 
 def test_check_does_not_gate_on_audit():
     # The gate stays runnable offline: deps.audit queries OSV, so its result moves without the code.
-    assert deps.audit not in quality.check.pre
+    assert deps.audit not in _runs(quality._CHECKS)
 
 
 def test_check_gates_on_shell_format_check():
     # The check-only half of shell formatting, so drift is caught by CI rather than only ever
     # surfaced by `fix` rewriting the file.
-    assert "shell_format_check" in [t.name for t in quality.check.pre]
+    assert quality.shell_format_check in _runs(quality._CHECKS)
 
 
 def test_shell_format_check_runs_shfmt_diff_when_files_found():
@@ -337,59 +338,163 @@ def test_a_file_gated_step_says_when_it_had_nothing_to_check(
     assert expected in capsys.readouterr().out
 
 
-# The gate as it was before `related` existed, by name. Spelled out rather than derived from
-# `_CHECKS`, so a refactor that quietly changed what the full gate runs fails here.
-_FULL_GATE = [
-    "reserve_capacity",
-    "lint_check",
-    "format_check",
-    "type_check",
-    "shell_check",
-    "shell_format_check",
-    "workflow_check",
-    "dockerfile_check",
-    "js_check",
-    "test",
-    "lock-check",
-    "imports_check",
-    "link_check",
-    "generate-check",
-    "check",
-    "untested_modules",
-    "unit",
+# The gates by the names a person runs a step by. Spelled out rather than derived from the tables,
+# so a refactor that quietly changed what the full gate runs fails here.
+_STATIC = [
+    "quality.lint-check",
+    "quality.format-check",
+    "quality.type-check",
+    "quality.shell-check",
+    "quality.shell-format-check",
+    "quality.workflow-check",
+    "quality.dockerfile-check",
+    "quality.js-check",
+    "javascript.lock-check",
+    "quality.imports-check",
+    "docs.link-check",
+    "docs.generate-check",
+    "deps.check",
+    "test.untested-modules",
+]
+_TESTS = ["javascript.test", "test.unit"]
+_FIXERS = [
+    "docs.generate",
+    "quality.lint-apply",
+    "quality.format-apply",
+    "quality.shell-format-apply",
+    "quality.js-apply",
 ]
 
 
-def _names(steps: Sequence[object]) -> list[str]:
-    # A `Call` (a task with arguments) would drop out of this list and fail the equality, loudly.
-    return [step.name for step in steps if isinstance(step, Task)]
+def _names(steps: Sequence[quality._Step]) -> list[str]:
+    return [step.name for step in steps]
 
 
-def test_check_and_precommit_are_the_full_gate_and_unchanged_by_related():
-    assert _names(quality.check.pre) == _FULL_GATE
-    assert _names(quality.precommit.pre) == ["fix", *_FULL_GATE, "build"]
-    assert testing.related not in quality.check.pre
-    assert testing.related not in quality.precommit.pre
+def _runs(steps: Sequence[quality._Step]) -> list[object]:
+    return [step.run for step in steps]
 
 
-def test_related_swaps_the_unit_step_for_the_related_run_and_does_not_add_to_it():
-    # Both would pay the unit tier twice, which is the cost this task exists to cut.
-    assert testing.related not in quality.related.pre  # run by the body, which can pass the scope on
-    assert testing.unit not in quality.related.pre
-    assert _names(quality.related.pre) == _FULL_GATE[:-1]
+def test_the_gates_run_these_steps_in_this_order():
+    assert _names(quality._FIXES) == _FIXERS
+    assert _names(quality._CHECKS) == [*_STATIC, *_TESTS]
+    assert _names(quality._PRECOMMIT) == [*_FIXERS, *_STATIC, "docs.build", *_TESTS]
+    assert testing.related not in _runs(quality._PRECOMMIT)
+
+
+@pytest.mark.parametrize("step", quality._PRECOMMIT, ids=lambda step: step.name)
+def test_a_step_is_named_as_inv_runs_it(step):
+    # The name in the list at the end of a red gate is the command to run next.
+    assert repo_tasks.ns[step.name] == step.run  # invoke hands out its own copy
+
+
+@pytest.fixture
+def gate(monkeypatch):
+    """Run a gate of made-up steps: what ran, and a factory for the steps."""
+    runner.reset()
+    monkeypatch.setattr(quality, "verdict", lambda name: print(f"{name} | PASS"))
+    ran: list[str] = []
+
+    def step(
+        name: str, error: BaseException | None = None, *, fixer: str | None = None, tests: bool = False
+    ) -> quality._Step:
+        def run(c: Context) -> None:
+            ran.append(name)
+            if error is not None:
+                raise error
+
+        return quality._Step(name, run, fixer=fixer, tests=tests)
+
+    yield ran, step
+    runner.reset()
+
+
+def _run_red(steps: Sequence[quality._Step]) -> int:
+    with pytest.raises(Exit) as caught:
+        quality.run_gate(MockContext(), "quality.check", steps)
+    return caught.value.code
+
+
+def test_a_red_gate_runs_every_cheap_step_and_names_what_it_did_not_run(gate, capsys):
+    ran, step = gate
+    code = _run_red(
+        [
+            step("quality.lint-check", Exit(code=2)),
+            step("quality.type-check", Exit(code=5)),
+            step("deps.check"),
+            step("test.unit", tests=True),
+        ]
+    )
+
+    assert ran == ["quality.lint-check", "quality.type-check", "deps.check"]
+    assert code == 2
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:3] == [
+        "FAIL | quality.lint-check | exit=2",
+        "FAIL | quality.type-check | exit=5",
+        "not run | test.unit | waits for the steps above",
+    ]
+    assert lines[-1].startswith("quality.check | FAIL | 2 red, 1 not run, 1 ok | ")
+
+
+def test_a_red_test_step_does_not_stop_the_other(gate):
+    ran, step = gate
+    _run_red([step("javascript.test", Exit(code=1), tests=True), step("test.unit", Exit(code=1), tests=True)])
+    assert ran == ["javascript.test", "test.unit"]
+
+
+def test_a_check_whose_fixer_was_red_is_not_run(gate, capsys):
+    ran, step = gate
+    _run_red(
+        [
+            step("quality.lint-apply", Exit(code=1)),
+            step("quality.format-apply"),
+            step("quality.lint-check", fixer="quality.lint-apply"),
+            step("quality.format-check", fixer="quality.format-apply"),
+        ]
+    )
+    assert ran == ["quality.lint-apply", "quality.format-apply", "quality.format-check"]
+    assert "not run | quality.lint-check | quality.lint-apply was red" in capsys.readouterr().out
+
+
+def test_an_unexpected_exception_and_a_message_are_shown_and_the_gate_goes_on(gate, capsys):
+    ran, step = gate
+    code = _run_red([step("a", ValueError("broke")), step("b", Exit("add the tool", code=1)), step("c")])
+    assert ran == ["a", "b", "c"]
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "ValueError: broke" in err
+    assert "add the tool" in err
+
+
+def test_a_green_gate_adds_nothing_to_the_report_verdict(gate, capsys):
+    ran, step = gate
+    quality.run_gate(MockContext(), "quality.check", [step("a"), step("test.unit", tests=True)])
+    assert ran == ["a", "test.unit"]
+    assert capsys.readouterr().out == "quality.check | PASS\n"
+
+
+@pytest.mark.parametrize("error", [None, Exit(code=2)], ids=["green", "red"])
+def test_an_interrupted_step_ends_the_gate(gate, monkeypatch, error):
+    ran, step = gate
+    monkeypatch.setattr(quality, "interrupted", lambda exited=0: True)
+    assert _run_red([step("a", error), step("b")]) == 130
+    assert ran == ["a"]
+
+
+def test_related_takes_the_related_run_in_place_of_the_unit_step(monkeypatch):
+    seen: list[tuple[str, Sequence[quality._Step]]] = []
+    monkeypatch.setattr(quality, "run_gate", lambda c, name, steps: seen.append((name, steps)))
+    quality.related.body(MockContext(), scope="branch")
+
+    [(name, steps)] = seen
+    assert name == "quality.related"
+    assert _names(steps) == [*_STATIC, "javascript.test", "test.related"]
+    assert steps[-1].options == {"scope": "branch"}
 
 
 def test_related_is_published_once_as_quality_related():
     assert "related" in quality.ns.tasks
     assert "unit" not in quality.ns.tasks
-
-
-def test_related_runs_the_related_tests_in_its_scope_and_ends_with_the_verdict_line(monkeypatch):
-    seen: list[str | None] = []
-    monkeypatch.setattr(quality, "related_tests", lambda c, scope=None: seen.append(scope))
-    monkeypatch.setattr(quality, "verdict", seen.append)
-    quality.related.body(MockContext(), scope="branch")
-    assert seen == ["branch", "quality.related"]
 
 
 @pytest.mark.parametrize(

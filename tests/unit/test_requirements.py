@@ -143,13 +143,13 @@ def _gate_step_key(step: object) -> tuple[str, str]:
     `docker.check` as a gate step that needs Docker, which is true of the task and false of the
     gate.
 
-    `Task.pre` is typed as a list of unparameterized tasks, so the one cast here is what gives
-    `.body.__module__` a known type; every entry in this repo's chain is a plain `Task`."""
+    A step holds its task as a plain callable, so the one cast here is what gives `.body.__module__`
+    a known type; every step of this repo's gates is a plain `Task`."""
     task = cast(Task[Callable[[Context], None]], step)
     return (task.body.__module__, task.name)
 
 
-_GATE_STEPS = {_gate_step_key(step) for step in quality.check.pre}
+_GATE_STEPS = {_gate_step_key(step.run) for step in quality._CHECKS}
 
 _GATE_TASKS = [
     (module, function, helpers) for module, function, helpers in _TASKS if (module, function.name) in _GATE_STEPS

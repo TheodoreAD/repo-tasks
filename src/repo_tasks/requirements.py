@@ -63,6 +63,18 @@ def requires(*needs: str) -> Callable[[Task[Callable[P, R]]], Task[Callable[P, R
     return apply
 
 
+_COMPOSED: dict[tuple[str, str], tuple[object, ...]] = {}
+
+
+def composes(composite: object, *steps: object) -> None:
+    """Register the tasks `composite` runs from its own body, which its `pre` cannot show.
+
+    A gate runs its steps in its body so that it can go on after a red one (`quality.run_gate`), and
+    `effective` would otherwise read such a gate as needing nothing."""
+    task = cast(Task[Callable[..., object]], composite)
+    _COMPOSED[_key(task.body.__module__, task.body.__name__)] = steps
+
+
 def declared(module: str, name: str) -> frozenset[str]:
     """What `name` in `module` declared, or an empty set if it declared nothing."""
     return _REGISTRY.get(_key(module, name), frozenset())
@@ -78,7 +90,8 @@ def effective(t: Task[Callable[P, R]]) -> frozenset[str]:
     copy of a derivable fact, wrong the first time a step in the chain gains a requirement and silent
     about it, which is the same objection this package makes to any hand-maintained list.
 
-    So a composite is read, never written: this walks `pre` and answers. A `Call`-wrapped pre-task
+    So a composite is read, never written: this walks `pre`, and the steps a gate registered with
+    `composes`, and answers. A `Call`-wrapped pre-task
     (`call(build, tag=...)`) resolves to the task it wraps — invoke permits it and nothing here uses
     it yet, but a union that silently skipped one would be worse than an error."""
     seen: set[tuple[str, str]] = set()
@@ -96,4 +109,5 @@ def effective(t: Task[Callable[P, R]]) -> frozenset[str]:
         seen.add(key)
         found |= _REGISTRY.get(key, frozenset())
         pending.extend(cast(list[object], current.pre))
+        pending.extend(_COMPOSED.get(key, ()))
     return frozenset(found)

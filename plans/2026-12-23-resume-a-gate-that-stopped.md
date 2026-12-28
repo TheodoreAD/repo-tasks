@@ -42,9 +42,8 @@ of the test it was running. Nothing in this repo resumes a gate.
 
 ## Recommended direction
 
-1. **Finish every step, then report.** A red step does not hide the others. This is the largest gain
-   for the least work, and `2026-12-23-gate-steps-side-by-side` wants it too: one change to `check`
-   for both.
+1. **Finish every step, then report.** Built 2026-12-28: `quality.run_gate`,
+   `contributing/quality-gate.md`, "A red step does not end the gate".
 2. **Tell a crash from a failure.** A file whose worker died or timed out is run once more, alone,
    at the end. Passing then, the gate is green and names it under "crashed, passed alone"; dying
    twice, it is red. Never silent.
