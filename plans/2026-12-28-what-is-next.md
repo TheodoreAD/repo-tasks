@@ -16,8 +16,8 @@ detail.
 Testing and the gate:
 
 1. The gate finishes every step: built 2026-12-28.
-2. `2026-12-28-ledger-wait-by-default-and-queue-order.md`: the user's question on the default, then
-   the queue's order if queues stay long.
+2. `2026-12-28-ledger-wait-by-default-and-queue-order.md`: the queue's order, if queues stay long.
+   Waiting is the default since 2026-12-28.
 3. `2026-12-26-test-load-over-all-machines.md`: step 2, the record of files and tests.
 4. `2026-12-23-resume-a-gate-that-stopped.md`, then `2026-12-23-gate-steps-side-by-side.md`.
 5. `2026-12-23-narrower-helper-selection.md`.
