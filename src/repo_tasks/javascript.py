@@ -32,6 +32,7 @@ import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -47,6 +48,7 @@ from .projects import (
     javascript_versioned,
 )
 from .requirements import NETWORK, requires
+from .runner import every
 from .version import semver
 
 # What bounds a test that waits on something that never answers: without it the runner blocks for
@@ -114,13 +116,15 @@ def js_check(c: Context):
     if not roots:
         _nothing_to_check("js-check")
         return
-    for root in roots:
-        # Inside the loop, never above it: preflighting unconditionally would turn "this repo has no
-        # JavaScript" into a hard failure and cost the no-op contract the docstring promises.
-        _require_tools(root)
-        _npx(c, root, "biome check .")
-        for config in _tsconfigs(root):
-            _npx(c, root, f"tsc -p {config}")
+    every(partial(_check_root, c, root) for root in roots)
+
+
+def _check_root(c: Context, root: Path) -> None:
+    # Here and never before the roots are known: preflighting unconditionally would turn "this repo
+    # has no JavaScript" into a hard failure and cost the no-op contract `js_check` promises.
+    _require_tools(root)
+    commands = ["biome check .", *(f"tsc -p {config}" for config in _tsconfigs(root))]
+    every(partial(_npx, c, root, command) for command in commands)
 
 
 @task

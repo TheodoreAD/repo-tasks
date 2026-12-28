@@ -20,11 +20,11 @@ from repo_tasks.ledger import (
     Machine,
     SlotTimeoutError,
     ask_again,
-    fails_on_timeout,
     grant_for,
     held_workers,
     hold,
     hold_for_the_run,
+    on_timeout,
     slot,
 )
 
@@ -350,20 +350,20 @@ def test_hold_waits_its_turn_reports_it_and_never_sleeps_for_real(make, clock):
     assert len([line for line in lines if "waiting" in line]) == 2  # at 0 s and at 20 s, not every poll
 
 
-def test_a_run_that_waits_past_the_timeout_says_so_and_runs_anyway(make, clock):
+def test_a_run_asked_to_run_past_the_timeout_says_so_and_runs_anyway(make, clock):
     make(1).acquire("other", 8)
     lines: list[str] = []
-    with _hold(make(2), {}, clock, lines, want=4, timeout=60.0) as grant:
+    with _hold(make(2), {}, clock, lines, want=4, timeout=60.0, then="run") as grant:
         assert grant is None
-    assert any("no slot in 60 s; running anyway, the ledger is advisory" in line for line in lines)
+    assert any('no slot in 60 s; running anyway, as on-timeout = "run" asks' in line for line in lines)
     assert make(2).waiting() == []
 
 
-def test_a_directory_that_cannot_be_written_never_fails_the_run(make, clock, tmp_path):
+def test_a_run_asked_to_run_goes_ahead_at_once_where_the_directory_cannot_be_written(make, clock, tmp_path):
     (tmp_path / "ledger").write_text("a file where the directory should be", encoding="utf-8")
     lines: list[str] = []
     ran = False
-    with _hold(make(1), {}, clock, lines, want=2) as grant:
+    with _hold(make(1), {}, clock, lines, want=2, then="run") as grant:
         ran = True
         assert grant is None
     assert ran
@@ -373,7 +373,8 @@ def test_a_directory_that_cannot_be_written_never_fails_the_run(make, clock, tmp
 def test_a_timeout_in_the_environment_is_read(make, clock):
     make(1).acquire("other", 8)
     lines: list[str] = []
-    with _hold(make(2), {"REPO_TASKS_LEDGER_TIMEOUT": "7"}, clock, lines, want=4) as grant:
+    env = {"REPO_TASKS_LEDGER_TIMEOUT": "7", "REPO_TASKS_LEDGER_ON_TIMEOUT": "run"}
+    with _hold(make(2), env, clock, lines, want=4) as grant:
         assert grant is None
     assert any("no slot in 7 s" in line for line in lines)
 
@@ -479,7 +480,7 @@ def test_a_run_that_stops_on_a_timeout_raises_and_leaves_no_ticket(make, clock, 
     assert make(1).acquire("other", 8) is not None
     with (
         pytest.raises(SlotTimeoutError) as stopped,
-        _hold(make(2), {}, clock, [], want=2, timeout=5, fail=True),
+        _hold(make(2), {}, clock, [], want=2, timeout=5, then="fail"),
     ):
         pass
     assert stopped.value.code == 3
@@ -487,24 +488,81 @@ def test_a_run_that_stops_on_a_timeout_raises_and_leaves_no_ticket(make, clock, 
 
 
 @pytest.mark.parametrize(
-    ("env", "toml", "fails"),
+    ("env", "toml", "expected"),
     [
-        ({}, "", False),
-        ({}, '[ledger]\non-timeout = "fail"\n', True),
-        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "run"}, '[ledger]\non-timeout = "fail"\n', False),
-        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "fail"}, "", True),
+        ({}, "", "wait"),
+        ({}, '[ledger]\non-timeout = "fail"\n', "fail"),
+        ({}, '[ledger]\non-timeout = "wait"\n', "wait"),
+        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "run"}, '[ledger]\non-timeout = "fail"\n', "run"),
+        ({}, '[ledger]\non-timeout = "run"\n', "run"),
+        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "fail"}, "", "fail"),
+        ({"REPO_TASKS_LEDGER_ON_TIMEOUT": "nonsense"}, '[ledger]\non-timeout = "run"\n', "wait"),
     ],
-    ids=["default", "repo", "environment-over-repo", "environment"],
+    ids=["default", "repo-fail", "repo-wait", "environment-over-repo", "repo-run", "environment", "unknown-waits"],
 )
-def test_whether_a_timeout_stops_the_run_is_the_environments_then_the_repos(tmp_path, env, toml, fails):
+def test_what_a_run_does_about_no_slot_is_the_environments_then_the_repos(tmp_path, env, toml, expected):
     (tmp_path / "repo-tasks.toml").write_text(toml, encoding="utf-8")
-    assert fails_on_timeout(env, tmp_path) is fails
+    assert on_timeout(env, tmp_path) == expected
 
 
 def test_an_unknown_on_timeout_value_is_refused(tmp_path):
     (tmp_path / "repo-tasks.toml").write_text('[ledger]\non-timeout = "stop"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="on-timeout"):
-        fails_on_timeout({}, tmp_path)
+        on_timeout({}, tmp_path)
+
+
+def test_a_waiting_run_outlasts_the_timeout_and_a_broken_directory(make, clock, monkeypatch):
+    holder, waiter = make(1), make(2)
+    taken = holder.acquire("other", 8)
+    assert taken is not None
+    said: list[str] = []
+    calls: list[float] = []
+    real = waiter.acquire
+
+    def acquire(label: str, want: int, *, first: bool = False) -> Grant | None:
+        calls.append(clock())
+        if len(calls) == 1:
+            raise PermissionError("reap.lock")
+        if len(calls) == 20:
+            holder.release(taken)
+        return real(label, want, first=first)
+
+    monkeypatch.setattr(waiter, "acquire", acquire)
+    with _hold(waiter, {}, clock, said, want=2, timeout=5, then="wait") as grant:
+        assert grant is not None
+    assert calls[-1] - calls[0] > 5
+    assert any("unavailable (reap.lock); waiting" in line for line in said)
+    assert not any("; running" in line or "running anyway" in line for line in said)
+
+
+def test_by_default_a_run_waits_past_the_timeout_and_says_why(make, clock, tmp_cwd):
+    holder, earlier, waiter = make(1), make(2), make(3)
+    taken = holder.acquire("other", 8)
+    assert taken is not None
+    earlier.enqueue("earlier")
+    clock.sleep(1)
+    said: list[str] = []
+
+    def sleep(seconds: float) -> None:
+        clock.sleep(seconds)
+        if len(said) == 3:  # the explanation and two reports, 20 s apart
+            holder.release(taken)
+            (earlier.directory / "waiting" / "2.json").unlink(missing_ok=True)
+
+    with hold("test.unit", ledger=waiter, want=4, timeout=5, sleep=sleep, out=said.append, environ={}) as grant:
+        assert grant is not None
+    assert said[0].startswith("[ledger] not starting without a slot")
+    assert "REPO_TASKS_LEDGER_ON_TIMEOUT=run" in said[0]
+    assert "(8 of 8 workers spent, 1 ahead in the queue) [test.unit]" in said[1]
+    assert sum("not starting without" in line for line in said) == 1
+
+
+def test_a_run_that_stops_does_not_run_where_the_directory_cannot_be_written(make, clock, tmp_path):
+    (tmp_path / "ledger").write_text("a file where the directory should be", encoding="utf-8")
+    said: list[str] = []
+    with pytest.raises(SlotTimeoutError), _hold(make(1), {}, clock, said, want=2, timeout=5, then="fail"):
+        pytest.fail("ran without a slot")
+    assert any("unavailable (" in line for line in said)
 
 
 # -- asking again between commands ------------------------------------------------------------------
@@ -611,3 +669,18 @@ def test_a_process_of_an_ordinary_holder_leaves_its_slot_alone(make):
     env = {"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "8"}
     assert ask_again(4, ledger=child, env=env) == 8
     assert gate.claimed() == [8]
+
+
+@pytest.mark.parametrize(
+    ("value", "platform", "lowered"),
+    [
+        (None, "win32", False),
+        (None, "linux", True),
+        ("1", "win32", True),
+        ("0", "linux", False),
+        ("", "win32", False),
+    ],
+)
+def test_priority_is_left_alone_on_windows_unless_asked(value: str | None, platform: str, lowered: bool):
+    env = {} if value is None else {ledger.LOWER_PRIORITY_ENV: value}
+    assert ledger.lowers_priority(env, platform) is lowered

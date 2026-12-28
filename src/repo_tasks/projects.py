@@ -347,18 +347,18 @@ def javascript_versioned(root: Path = _CWD) -> list[str]:
     return _javascript_list("versioned", root)
 
 
-_ON_TIMEOUT = ("run", "fail")
+_ON_TIMEOUT = ("run", "fail", "wait")
 
 
 def ledger_on_timeout(root: Path = _CWD) -> str:
     """What a run that never got a slot in the capacity ledger does: `repo-tasks.toml`'s `[ledger]
-    on-timeout`, `"run"` (the default: go ahead and say so) or `"fail"`."""
+    on-timeout`: `"wait"` (the default: no timeout), `"run"` (go ahead and say so) or `"fail"`."""
     config = root / _REPO_TASKS_TOML
     data = _load_toml(config) if config.is_file() else dict[str, object]()
     table = data.get("ledger", dict[str, object]())
-    value = cast(dict[str, object], table).get("on-timeout", "run") if isinstance(table, dict) else table
+    value = cast(dict[str, object], table).get("on-timeout", "wait") if isinstance(table, dict) else table
     if value not in _ON_TIMEOUT:
-        raise Refusal(f'{_REPO_TASKS_TOML}: [ledger] on-timeout must be "run" or "fail" ({value!r})')
+        raise Refusal(f'{_REPO_TASKS_TOML}: [ledger] on-timeout must be "run", "fail" or "wait" ({value!r})')
     return str(value)
 
 

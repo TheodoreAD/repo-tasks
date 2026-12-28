@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-25
+status: planned
+updated: 2026-12-28
 ---
 
 # Test runs on the fast cores of a Windows machine

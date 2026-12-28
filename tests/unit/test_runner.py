@@ -7,9 +7,11 @@ past a green suite for five days. The commands are `printf`/`exit` one-liners, s
 milliseconds.
 """
 
+import contextlib
 import io
 import re
 import sys
+from functools import partial
 
 import pytest
 from invoke import Collection, Config, Context, Exit
@@ -321,3 +323,48 @@ def test_a_line_with_no_duration_is_not_accepted_as_a_report_line():
     the way a loosened matcher usually goes wrong."""
     with pytest.raises(AssertionError):
         _fields("basedpyright | ok | not-a-duration | 0 errors")
+
+
+@pytest.mark.parametrize("warn", [False, True], ids=["raises", "warns"])
+@pytest.mark.parametrize("mode", ["noting", "reporting"])
+def test_the_first_red_command_is_kept_for_the_gate(request: pytest.FixtureRequest, mode: str, warn: bool):
+    context: Context = request.getfixturevalue(mode)
+    runner.reset()
+    for command in ("exit 3", "exit 4"):
+        with contextlib.suppress(Exit, UnexpectedExit):
+            context.run(command, echo=True, warn=warn)
+    assert runner.take_failed() == "exit 3"
+    assert runner.take_failed() is None
+
+
+def test_every_command_of_a_step_runs_and_the_first_red_one_is_raised():
+    ran: list[int] = []
+
+    def command(number: int, code: int) -> None:
+        ran.append(number)
+        if code:
+            raise Exit(code=code)
+
+    with pytest.raises(Exit) as caught:
+        runner.every([partial(command, 1, 2), partial(command, 2, 0), partial(command, 3, 5)])
+    assert ran == [1, 2, 3]
+    assert caught.value.code == 2
+
+
+def test_an_interrupt_invoke_forwards_is_noted(monkeypatch: pytest.MonkeyPatch):
+    # invoke catches Ctrl-C and writes it to the child, so this is the only place a gate can see it.
+    runner.reset()
+    local = FailureNoteLocal(Context())
+    written: list[str] = []
+    monkeypatch.setattr(local, "write_proc_stdin", written.append)
+    assert not runner.interrupted()
+    local.send_interrupt(KeyboardInterrupt())
+    assert runner.interrupted()
+    assert written == ["\x03"]
+    runner.reset()
+
+
+@pytest.mark.parametrize("code", [130, 0xC000013A])
+def test_a_command_killed_by_ctrl_c_counts_as_an_interrupt_without_the_runner(code: int):
+    runner.reset()
+    assert runner.interrupted(code)

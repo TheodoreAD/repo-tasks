@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-26
+status: planned
+updated: 2026-12-28
 ---
 
 # Test load over all machines: leases with a limit behind them, and a record of every run

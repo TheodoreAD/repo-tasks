@@ -131,6 +131,25 @@ Git-as-artifact-store, no PyPI either way. Under this pinned path, `uv.lock` fre
 repo-tasks` (or
 a pinned `@<tag>` bump) plus a committed lockfile change, not automatically.
 
+### Trying a branch before it is released
+
+Any branch (a feature branch, `develop`, a hotfix) installs as the global tool, from a checkout you
+have or from GitHub once the branch is pushed:
+
+```shell
+uv tool install --force --with-executables-from invoke <path of a checkout>
+uv tool install --force --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@<branch>'
+```
+
+The install replaces the one every repository on the machine uses, so go back when you have
+finished: `inv repo-tasks.update` installs the latest release again. A path is copied as it stands
+at that moment, so run the command again after a change. `inv repo-tasks.status` says which version
+is active.
+
+In another project, a branch build needs no release either: `inv dist.build --dev` (and
+`docker.build --dev`, `helm.package --dev`) stamps a version derived from git on any branch without
+committing, and `inv venv.install-wheel` puts a built wheel into the project's `.venv`.
+
 ## Using
 
 ```python
@@ -550,10 +569,14 @@ runs them; none by default).
 environment variable `REPO_TASKS_LEDGER=1` is set for the user, which is the one place that turns it
 on for every repo. Then `test.unit`, `test.related`, `quality.check`, `precommit` and `related`, and
 a `pytest` started by hand, share the machine's workers through `~/.local/state/repo-tasks/ledger`,
-and run at lower priority. A number in that folder's `capacity` file sets how many workers there
-are. A run that waits past its timeout goes ahead; a repo that would rather it stopped, with exit
-code 3, sets `[ledger] on-timeout = "fail"` in `repo-tasks.toml`. A repo's own heavy task joins with
-`repo_tasks.ledger.slot`:
+and off Windows run at lower priority. A number in that folder's `capacity` file sets how many
+workers there are.
+
+**A run never starts without a slot**: it waits as long as it takes, and says what it waits for.
+`[ledger] on-timeout` in `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT`, asks for something
+else: `"run"` goes ahead after 1800 s, `"fail"` stops there with exit code 3.
+
+A repo's own heavy task joins with `repo_tasks.ledger.slot`:
 
 ```python
 from repo_tasks.ledger import slot

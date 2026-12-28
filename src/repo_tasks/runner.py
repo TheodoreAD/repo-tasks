@@ -51,6 +51,7 @@ visible. That is invoke's own interface and a semantic no-op when report mode is
 import os
 import sys
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from invoke import Collection, Exit, Result
@@ -86,6 +87,45 @@ def reset() -> None:
     """Forget every command reported so far. For tests, which run many in one process."""
     global _ledger  # noqa: PLW0603 — the ledger is the run's state, and a test is a run
     _ledger = _Ledger()
+    _failed.clear()
+    _interrupts.clear()
+
+
+# What a gate asks after each step: which command went red, and whether Ctrl-C was pressed.
+_failed: list[str] = []
+_interrupts: list[KeyboardInterrupt] = []
+
+# What a command killed by Ctrl-C exits with: 128+SIGINT, and Windows' STATUS_CONTROL_C_EXIT. Read
+# only where a consumer never called `configure`, so no runner of ours saw the interrupt.
+_INTERRUPT_CODES = frozenset({130, -2, 0xC000013A})
+
+
+def take_failed() -> str | None:
+    """The first command that exited non-zero since the last call, shortened as its line was."""
+    first = _failed[0] if _failed else None
+    _failed.clear()
+    return first
+
+
+def interrupted(exited: int = 0) -> bool:
+    """Whether Ctrl-C ended a command. invoke catches the `KeyboardInterrupt` and forwards it to the
+    child, so a step that was interrupted only looks red from outside."""
+    return bool(_interrupts) or exited in _INTERRUPT_CODES
+
+
+def every(commands: Iterable[Callable[[], object]]) -> None:
+    """Run every command of a step, then fail as the first red one did, so one run shows all there is
+    to fix. Ctrl-C stops at once."""
+    first: Exit | UnexpectedExit | None = None
+    for command in commands:
+        try:
+            command()
+        except (Exit, UnexpectedExit) as error:
+            first = first or error
+            if interrupted():
+                break
+    if first is not None:
+        raise first
 
 
 def _elide(command: str) -> str:
@@ -150,6 +190,11 @@ class _Ordered(Local):
         sys.stderr.flush()
         super().start(command, shell, env)
 
+    # pyrefly: ignore[missing-override-decorator]
+    def send_interrupt(self, interrupt: KeyboardInterrupt) -> None:  # pyright: ignore[reportImplicitOverride]
+        _interrupts.append(interrupt)
+        super().send_interrupt(interrupt)
+
 
 class FailureNoteLocal(_Ordered):
     """Stock `Local`, plus the one line stock invoke leaves out: which command failed.
@@ -169,10 +214,13 @@ class FailureNoteLocal(_Ordered):
 
     # pyrefly: ignore[missing-override-decorator]
     def run(self, command: str, **kwargs: object) -> Result:  # pyright: ignore[reportImplicitOverride]
-        if not kwargs.get("echo") or "hide" in kwargs or kwargs.get("warn"):
+        if not kwargs.get("echo") or "hide" in kwargs:
             return super().run(command, **kwargs)
         result = super().run(command, **{**kwargs, "warn": True})
         if result.ok:
+            return result
+        _failed.append(_elide(command))
+        if kwargs.get("warn"):
             return result
         print(_fail_line(_elide(command), result.exited), flush=True)
         # The exception stock invoke would have raised, carrying the same result. Not `Exit`: invoke
@@ -225,6 +273,7 @@ class ReportingLocal(_Ordered):
         # output itself — `deps.lock` scrapes stderr for uv's moved-member hint — and folding it
         # away would leave the caller's own message with nothing above it explaining the failure.
         _replay(result)
+        _failed.append(label)
         if caller_warns:
             return result
         print(_fail_line(label, result.exited), flush=True)
@@ -254,8 +303,8 @@ def verdict(gate: str) -> None:
     body stays silent under stock invoke. Reading the env var here instead would let the two
     disagree — the runner is chosen once at import, while `os.environ` can move afterwards.
 
-    Only ever a PASS — a failing command has already printed its own FAIL verdict and raised, and
-    invoke never reaches a gate's body when a task in its pre-chain fails."""
+    Only ever a PASS — a gate with a red step ends with its own list and FAIL line
+    (`quality.run_gate`) and never gets here."""
     if not _ledger.steps:
         return
     steps = f"{_ledger.steps} step{'' if _ledger.steps == 1 else 's'}"

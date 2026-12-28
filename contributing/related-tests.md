@@ -384,25 +384,40 @@ the wrong place regardless: the question is about this machine, not this repo.]
     three.]
   - Not solved: a gate that is one long pytest run has no point between commands, and a run first in
     line that is one command keeps what it started with.
-- **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
-  +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
-  run takes longer for it, which is the choice: the alternative was a machine that stalls under the
-  person using it, and no test result is worth more for arriving while they cannot type. This repo's
-  gate took 280 s for its unit tier in one such run, against 45 to 75 s at normal priority.
+- **Lower priority, off Windows only**: a run that takes a slot lowers its own priority (nice +10)
+  and its children inherit it. On Windows it keeps the normal priority.
+  `REPO_TASKS_LEDGER_LOWER_PRIORITY` set to 1 or 0 chooses either way on any OS.
+  - [DECISION: Windows stopped lowering on 2026-12-28. It was there so that an editor stays
+    responsive. Measured that day, 20 logical cores at 29% load, 14 starts each in turns: below
+    normal, `git --version` took 1,211 ms in the mean against 55 ms at normal, 9.6 s at worst, and
+    `cmd /c exit` 66 ms against 15 ms. A suite that starts git thousands of times held its slot for
+    a quarter of an hour, with every other run waiting behind it. The number of workers is what
+    keeps the machine usable.]
+  - On one slot the same day, this repo's related and version integration files in turns: 68 and 60
+    s at normal priority, 145 and 144 s below it. The package's temperature did not differ beyond
+    the other load's: median 58 and 64 C against 62 and 64, highest 67 and 72 against 73 and 72.
 - **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
   granted; waiters queue first come, first served. A holder whose process is gone, one older than
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
   look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
-- **A timeout runs anyway, unless the repo asks to stop.** `[ledger] on-timeout = "fail"` in
-  `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`, ends such a run with exit code 3. For a
-  repo where going ahead unslotted is what stalls the machine. An unreadable ledger directory still
-  runs.
-- **Advisory by default, and never a reason for a gate to fail.** A run that waits past
-  `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
-  read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
-  source repo exited 3 on a timeout, which suits a game with an agent to tell; a family gate that
-  fails for waiting fails for a reason that is not about the code.
+- **A run never starts without a slot** (`"wait"`, the default): no timeout, and a state directory
+  that cannot be read or written is said and tried again. It says why it waits, then every 20 s who
+  holds the workers and how many are queued ahead.
+  - [DECISION: the default since 2026-12-28, the user's choice: "Wait by default: your heat limit
+    always holds". It reverses "the ledger is advisory", under which a run past 1800 s, or one with
+    a broken ledger, started anyway. The number of workers is the limit on the machine's heat, and
+    the run that skipped it did so when the machine was fullest: queues passed 1800 s on the night
+    of 2026-12-27. The price is that a ledger that breaks holds every run until somebody reads the
+    line.]
+  - One way to wait for good: a run that holds a slot starts another with `REPO_TASKS_LEDGER_HELD`
+    taken out of its environment and the ledger left on, on a full budget.
+- **Running anyway is asked for**: `[ledger] on-timeout = "run"` in `repo-tasks.toml`, or
+  `REPO_TASKS_LEDGER_ON_TIMEOUT=run`. A run that waits past `REPO_TASKS_LEDGER_TIMEOUT` (1800 s)
+  says so and runs, and a directory that cannot be used lets it run at once.
+- **Stopping is asked for**: `"fail"` (the same key and variable) ends such a run with exit code 3,
+  an unusable directory included. The source repo did this, which suits a game with an agent to
+  tell; a family gate that fails for waiting fails for a reason that is not about the code.
 - **Tested without sleeping and without the home**: the directory, clock, liveness probe, machine
   facts and environment are parameters (`Ledger(...)`), so the unit tier steps a clock and reads
   nothing real. The unit tier's `isolated_home` fixture used to set only `HOME`, which `Path.home()`
@@ -413,10 +428,10 @@ the wrong place regardless: the question is about this machine, not this repo.]
 Set the `capacity` first, then move every checkout at once: until each one has, a run on the old
 limiter and a run on this one may together pass either limit.
 
-Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
-says to stop; there is no separate count of slots beside the workers; and the type checkers' own
-threads are not counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not
-ported either: `test.related` detects the base, reading the declared trunk first.
+Where it differs from the game repo's limiter: a run waits with no timeout unless the repo says
+otherwise; there is no separate count of slots beside the workers; and the type checkers' own
+threads are not counted. The `BASE_BRANCH = "main"` constant was not ported either: `test.related`
+detects the base, reading the declared trunk first.
 
 ## Full speed on Windows
 
@@ -441,9 +456,8 @@ same question, how much of the machine a run takes, and it is independent of the
   environment.]
 - **Never a reason for a run to fail**: a refused call, or one that raises, is said once and the run
   goes on.
-- **The priority is a different thing and stays.** A run under the ledger is still below normal, so
-  a person's own programs go first, and the budget of workers is the same. The priority class read
-  the same before and after the call.
+- **The priority is a different thing.** The switch leaves it alone (the priority class read the
+  same before and after the call), and the budget of workers is the same.
 - **What it gains depends on where the tests spend their time.** 2026-12-25, two other projects,
   three runs each way in turns on a busy machine: tests that run inside the pytest process went from
   a median of 55 s to 19 s (1,733 tests) and from 58 s to 21 s (1,210 tests); 188 tests that spend

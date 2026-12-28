@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-22
+status: landed
+updated: 2026-12-28
 ---
 
 # Test loop tools: narrowed scopes, an import report, one worker limit, the docs

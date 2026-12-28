@@ -13,9 +13,16 @@ with no prerequisites beyond the dev dependency group."""
 
 import re
 import shutil
+import sys
+import time
+import traceback
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from invoke import Collection, Context, Exit, task
+from invoke.exceptions import UnexpectedExit
 
 from .configs import require_tool
 
@@ -31,7 +38,8 @@ from .docs import link_check
 from .javascript import js_apply, js_check, lock_check, run_tests
 from .nextsteps import next_steps
 from .projects import tracked_files
-from .runner import verdict
+from .requirements import composes
+from .runner import every, interrupted, take_failed, verdict
 from .testing import related as related_tests
 from .testing import reserve_for_gate, unit, untested_modules
 from .typecheck import config_problems, uses_pyrefly
@@ -41,6 +49,11 @@ def _nothing_to_check(task_name: str, what: str) -> None:
     """Say that a step ran on nothing. Silent, a file listing broken on one platform looked exactly
     like a passing check: five of these matched no files on Windows until 0.9.1."""
     print(f"[quality.{task_name}] no {what} — nothing to check")
+
+
+def _run_each(c: Context, *commands: str) -> None:
+    """A step of several commands runs all of them, whichever is red."""
+    every(partial(c.run, command, echo=True) for command in commands)
 
 
 def _sh_files(c: Context) -> list[str]:
@@ -81,8 +94,7 @@ def format_check(c: Context):
     """Check formatting (ruff format, dprint) without writing changes."""
     require_tool("ruff")
     require_tool("dprint")
-    c.run("ruff format --check .", echo=True)
-    c.run("dprint check --config-discovery=ignore-descendants", echo=True)
+    _run_each(c, "ruff format --check .", "dprint check --config-discovery=ignore-descendants")
 
 
 @task
@@ -90,8 +102,7 @@ def format_apply(c: Context):
     """Apply formatting: ruff format, then dprint fmt."""
     require_tool("ruff")
     require_tool("dprint")
-    c.run("ruff format .", echo=True)
-    c.run("dprint fmt --config-discovery=ignore-descendants", echo=True)
+    _run_each(c, "ruff format .", "dprint fmt --config-discovery=ignore-descendants")
 
 
 @task(help={"python_version": "Check against this Python instead of the config's (e.g. 3.13)"})
@@ -211,8 +222,7 @@ def workflow_check(c: Context):
     if files:
         require_tool("actionlint")
         require_tool("zizmor")
-        c.run(f"actionlint {' '.join(files)}", echo=True)
-        c.run(f"zizmor --offline {' '.join(files)}", echo=True)
+        _run_each(c, f"actionlint {' '.join(files)}", f"zizmor --offline {' '.join(files)}")
     else:
         _nothing_to_check("workflow-check", "GitHub Actions workflow")
 
@@ -277,7 +287,136 @@ def imports_check(c: Context):
     c.run("lint-imports --no-cache", echo=True)
 
 
-@task(pre=[docs_generate, lint_apply, format_apply, shell_format_apply, js_apply])
+@dataclass(frozen=True)
+class _Step:
+    """One step of a gate: the name to run it alone by, the task, and the two rules that can keep it
+    from running."""
+
+    name: str
+    run: Callable[..., object]
+    # The step of the same gate that fixes what this one checks. When that one is red, this one
+    # would print the same finding again.
+    fixer: str | None = None
+    # The tests wait while any other step is red: fixing it takes another full run anyway.
+    tests: bool = False
+    options: Mapping[str, object] = field(default_factory=dict[str, object])
+
+
+@dataclass(frozen=True)
+class _Red:
+    name: str
+    exited: int
+    command: str | None
+
+
+def _attempt(c: Context, step: _Step) -> _Red | None:
+    """Run one step and say how it went red, if it did. Only `KeyboardInterrupt` gets through."""
+    take_failed()
+    command: str | None = None
+    try:
+        step.run(c, **step.options)
+    except Exit as error:
+        exited = error.code
+        if error.message:
+            sys.stdout.flush()
+            print(error.message, file=sys.stderr, flush=True)
+    except UnexpectedExit as error:
+        exited = error.result.exited
+        command = error.result.command
+        if error.result.hide:
+            sys.stdout.flush()
+            print(error, file=sys.stderr, flush=True)
+    except Exception:  # a step that broke is a red step, and the others still have things to say
+        sys.stdout.flush()
+        traceback.print_exc()
+        sys.stderr.flush()
+        exited = 1
+    else:
+        return None
+    return _Red(step.name, exited, take_failed() or command) if exited else None
+
+
+def run_gate(c: Context, gate: str, steps: Sequence[_Step]) -> None:
+    """Run every step, then name each red one and each one that did not run, and exit with the first
+    red one's code. A green run prints nothing here but the report mode's PASS line.
+
+    The steps run here and not as `pre` tasks, because invoke ends the whole run at the first
+    pre-task that fails. See `contributing/quality-gate.md`."""
+    started = time.perf_counter()
+    red: list[_Red] = []
+    skipped: list[tuple[str, str]] = []
+    passed = 0
+    for step in steps:
+        if step.fixer and any(found.name == step.fixer for found in red):
+            skipped.append((step.name, f"{step.fixer} was red"))
+            continue
+        if step.tests and any(found.name not in _TEST_STEPS for found in red):
+            skipped.append((step.name, "waits for the steps above"))
+            continue
+        found = _attempt(c, step)
+        if interrupted(found.exited if found else 0):
+            print(f"{gate} | INTERRUPTED | at {step.name}", flush=True)
+            raise Exit(code=130)
+        if found:
+            red.append(found)
+        else:
+            passed += 1
+    if not red:
+        verdict(gate)
+        return
+    sys.stderr.flush()
+    for found in red:
+        command = f" | {found.command}" if found.command else ""
+        print(f"FAIL | {found.name} | exit={found.exited}{command}")
+    for name, reason in skipped:
+        print(f"not run | {name} | {reason}")
+    counts = [f"{len(red)} red", *([f"{len(skipped)} not run"] if skipped else []), f"{passed} ok"]
+    print(f"{gate} | FAIL | {', '.join(counts)} | {time.perf_counter() - started:.1f}s", flush=True)
+    raise Exit(code=red[0].exited)
+
+
+# Generation first: see `fix`.
+_FIXES = (
+    _Step("docs.generate", docs_generate),
+    _Step("quality.lint-apply", lint_apply),
+    _Step("quality.format-apply", format_apply),
+    _Step("quality.shell-format-apply", shell_format_apply),
+    _Step("quality.js-apply", js_apply),
+)
+
+# The read-only checks, in order. Not split further: `related` takes these with its own test step.
+_STATIC_CHECKS = (
+    _Step("quality.lint-check", lint_check, fixer="quality.lint-apply"),
+    _Step("quality.format-check", format_check, fixer="quality.format-apply"),
+    _Step("quality.type-check", type_check),
+    _Step("quality.shell-check", shell_check),
+    _Step("quality.shell-format-check", shell_format_check, fixer="quality.shell-format-apply"),
+    _Step("quality.workflow-check", workflow_check),
+    _Step("quality.dockerfile-check", dockerfile_check),
+    # Not held back by a red `js-apply`: it also runs `tsc`, which the fixer does not.
+    _Step("quality.js-check", js_check),
+    _Step("javascript.lock-check", lock_check),
+    _Step("quality.imports-check", imports_check),
+    _Step("docs.link-check", link_check),
+    _Step("docs.generate-check", docs_generate_check, fixer="docs.generate"),
+    _Step("deps.check", deps_check),
+    _Step("test.untested-modules", untested_modules),
+)
+
+# The JavaScript tier runs in full in `related` too: nothing selects JavaScript tests, and the whole
+# tier measured 4.6 s on the first consumer.
+_JAVASCRIPT_TESTS = _Step("javascript.test", run_tests, tests=True)
+
+_CHECKS = (*_STATIC_CHECKS, _JAVASCRIPT_TESTS, _Step("test.unit", unit, tests=True))
+
+# `precommit` flattens `fix` and `check` rather than calling them, so there is one list at the end
+# and one verdict. The docs build is one of the cheap steps, so it comes before the tests.
+_PRECOMMIT = (*_FIXES, *_STATIC_CHECKS, _Step("docs.build", docs_build), *_CHECKS[len(_STATIC_CHECKS) :])
+
+_TEST_STEPS = frozenset({"javascript.test", "test.unit", "test.related"})
+
+
+@task
 def fix(c: Context):
     """Fix everything auto-fixable: generate the docs blocks, then ruff --fix, ruff format,
     dprint fmt, shfmt -w, and Biome's fixes for each declared JavaScript root.
@@ -286,39 +425,11 @@ def fix(c: Context):
     that runs after the formatters has to emit output already in the formatter's own style — the
     alternative being a file the two rewrite in turn forever — and that pre-padding is a workaround
     somebody has to maintain in the renderer, in a repo where the formatter is configurable. Running
-    it first makes generated markdown ordinary markdown: dprint formats it like anything else."""
+    it first makes generated markdown ordinary markdown: dprint formats it like anything else.
 
-
-# The read-only gate, in order. One list so `precommit` can inline it: nesting `check` itself would
-# print check's verdict in the middle of a precommit run, with a step count that includes `fix`'s
-# steps, and the whole point of the verdict is that it is the last line. A tuple spread into each
-# `pre=[...]`: `pre` wants a list of unparameterized tasks, and a shared list literal infers the
-# narrower union of these tasks' signatures, which an invariant list cannot widen back.
-#
-# Two tuples and not one with `unit` filtered out: `related` swaps the last step for the related
-# run, and a gate that ran both would pay the unit tier twice, which is the cost it exists to cut.
-_STATIC_CHECKS = (
-    lint_check,
-    format_check,
-    type_check,
-    shell_check,
-    shell_format_check,
-    workflow_check,
-    dockerfile_check,
-    js_check,
-    # The JavaScript unit tier is here and not beside `unit` below: `related` swaps the Python tier
-    # for a selection, and nothing selects JavaScript tests (the whole tier measured 4.6 s on the
-    # first consumer), so it runs in full in both gates.
-    run_tests,
-    lock_check,
-    imports_check,
-    link_check,
-    docs_generate_check,
-    deps_check,
-    untested_modules,
-)
-
-_CHECKS = (*_STATIC_CHECKS, unit)
+    A red fixer does not stop the others, so a finding ruff cannot fix still leaves the files
+    formatted."""
+    run_gate(c, "quality.fix", _FIXES)
 
 
 @task
@@ -328,10 +439,13 @@ def reserve_capacity(c: Context):
     reserve_for_gate("quality.gate")
 
 
-@task(pre=[reserve_capacity, *_CHECKS])
+@task(pre=[reserve_capacity])
 def check(c: Context):
     """CI-style gate: every check, no changes written. Safe on a read-only checkout and to run
     twice; `precommit` is the one that also fixes.
+
+    Every check runs, whatever was red before it, and the end names each red one. The tests are the
+    exception: they wait while anything else is red, and are named as not run.
 
     Shell formatting is checked here as well as linted — python has always had both `format_check`
     and a formatter in the gate, and shell without the check half meant drift was only ever
@@ -341,7 +455,7 @@ def check(c: Context):
     Lock drift (`deps.check`) is gated here for the same reason: CI covered it only by accident,
     through `bootstrap.sh`'s `uv sync --locked`, so a pyproject.toml edit without a re-lock passed
     locally and failed in CI. Every step here stays deterministic — `deps.audit`, whose answer moves
-    with the OSV database rather than with the code, is deliberately not in this chain.
+    with the OSV database rather than with the code, is deliberately not in this list.
 
     Offline holds for every step but the first `dprint` run on a given machine: its formatting
     plugins are remote `.wasm` URLs fetched once into `~/.cache/dprint` and read from there
@@ -352,15 +466,11 @@ def check(c: Context):
     "No changes written" is literal and load-bearing: this half is safe to run concurrently, on a
     read-only checkout, and twice with the same answer. `docs.build` is deliberately **not** here
     for that reason — it writes a built site into the working tree — and lives in `precommit`
-    instead. See that task's docstring for the argument it beat.
-
-    The body runs only once every step has passed — invoke stops at the first failing pre-task,
-    and the step that failed has already printed the verdict — so all it does is print the PASS,
-    and only under `REPO_TASKS_RUN_REPORT`. Stock invoke reaches here and prints nothing."""
-    verdict("quality.check")
+    instead. See that task's docstring for the argument it beat."""
+    run_gate(c, "quality.check", _CHECKS)
 
 
-@task(pre=[fix, reserve_capacity, *_CHECKS, docs_build])
+@task(pre=[reserve_capacity])
 def precommit(c: Context):
     """Fix what can be fixed, run every check, and build the docs site: the command to run before a
     change is done.
@@ -382,11 +492,11 @@ def precommit(c: Context):
     such a repo now needs one, which is what `power-user-linux-setup` did rather than take the
     mutation. A gate half that quietly stopped being read-only would have been the worse trade, for
     every consumer including the majority with no docs site."""
-    verdict("quality.precommit")
+    run_gate(c, "quality.precommit", _PRECOMMIT)
 
 
 @task(
-    pre=[reserve_capacity, *_STATIC_CHECKS],
+    pre=[reserve_capacity],
     help={"scope": "How much the test step selects, as test.related --scope; default: safe, or [test] scope"},
 )
 def related(c: Context, scope: str | None = None):
@@ -403,10 +513,15 @@ def related(c: Context, scope: str | None = None):
     its one option: the change is read as `test.related` reads it by default, so run
     `inv test.related --staged` or `--base` for the others. See `contributing/related-tests.md`.
 
-    Ends with the same verdict line as `check`."""
-    # Called here and not in `pre`: invoke passes a pre-task its defaults, and the scope is not one.
-    related_tests(c, scope=scope)
-    verdict("quality.related")
+    Ends as `check` does."""
+    selected = _Step("test.related", related_tests, tests=True, options={"scope": scope})
+    run_gate(c, "quality.related", (*_STATIC_CHECKS, _JAVASCRIPT_TESTS, selected))
+
+
+composes(fix, *(step.run for step in _FIXES))
+composes(check, *(step.run for step in _CHECKS))
+composes(precommit, *(step.run for step in _PRECOMMIT))
+composes(related, *(step.run for step in _STATIC_CHECKS), run_tests, related_tests)
 
 
 # Explicit namespace, not Collection.from_module's auto-scan: `unit` is imported above for

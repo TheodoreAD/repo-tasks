@@ -35,7 +35,8 @@ timed, the run was not.]
 ## Recommended direction
 
 1. `check` starts its steps as processes of their own, a few at a time, prints each step's output
-   whole when it ends, and names every step that failed instead of the first.
+   whole when it ends, Naming every step that failed is built: `quality.run_gate` runs the steps
+   from a table, which is where this would start them.
 2. One command stays one command, so CI, pr-scribe and the instructions need no change.
 3. The number at once has a limit from the machine's cores: several agents share one PC.
 4. For Python tests, look at `pytest-xdist` against groups of files before choosing.
