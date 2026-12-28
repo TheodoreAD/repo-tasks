@@ -1017,7 +1017,9 @@ def ensure_deps(c: Context):
         # Rebuild the whole array in the one multi-line shape dprint accepts — this runs before
         # any venv exists, so there is no formatter available afterwards to clean it up.
         pyproject_path.write_text(
-            text[: array.key_start] + f"dev = [\n{insertion}]" + text[array.items_end + 1 :], encoding="utf-8"
+            text[: array.key_start] + f"dev = [\n{insertion}]" + text[array.items_end + 1 :],
+            encoding="utf-8",
+            newline="\n",
         )
         return
     pyproject_path.write_text(
