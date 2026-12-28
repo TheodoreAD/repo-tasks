@@ -31,8 +31,10 @@ else does), and a run that cannot use it carries on without.
   commands (`ask_again`). A holder at one worker keeps it, since a run that seems to hang is worse.
   What a first run that already holds a slot is short of goes to no other run, and the processes it
   starts may take it: they are the ones that run its commands.
-- **Priority.** A run that takes a slot lowers its own process priority (below normal on Windows,
-  nice +10 elsewhere) and its children inherit it, so the machine stays usable while it runs.
+- **Priority.** Off Windows, a run that takes a slot lowers its own process priority (nice +10) and
+  its children inherit it. On Windows it does not: below normal, every process a run started could
+  wait seconds to start on an idle machine. `REPO_TASKS_LEDGER_LOWER_PRIORITY` set to 1 or 0 chooses
+  either way.
 - **Full speed.** Apart from the priority, and with the ledger off too, a test run that asks for it
   switches Windows' power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
 - **A failure to read or write the state directory never fails a run.** It prints one line and the
@@ -78,6 +80,7 @@ TIMEOUT_ENV = "REPO_TASKS_LEDGER_TIMEOUT"
 DIR_ENV = "REPO_TASKS_LEDGER_DIR"
 MAX_WORKERS_ENV = "REPO_TASKS_MAX_WORKERS"
 ON_TIMEOUT_ENV = "REPO_TASKS_LEDGER_ON_TIMEOUT"
+LOWER_PRIORITY_ENV = "REPO_TASKS_LEDGER_LOWER_PRIORITY"
 # The exit code of a run that stopped for want of a slot, apart from a failing check's 1.
 TIMEOUT_EXIT = 3
 HELD_ENV = "REPO_TASKS_LEDGER_HELD"
@@ -102,6 +105,7 @@ POLL = 1.0
 REPORT_EVERY = 20.0
 _CAPACITY_FILE = "capacity"
 _TRUE = frozenset({"1", "true", "yes", "on"})
+_FALSE = frozenset({"0", "false", "no", "off"})
 
 
 class SlotTimeoutError(Exit):
@@ -623,9 +627,24 @@ def ask_again(want: int | None, *, ledger: Ledger, env: MutableMapping[str, str]
     return held
 
 
+def lowers_priority(env: MutableMapping[str, str], platform: str = sys.platform) -> bool:
+    """Whether a run under a slot lowers its priority: `REPO_TASKS_LEDGER_LOWER_PRIORITY` where it
+    says yes or no, else everywhere but Windows, where a process below normal can wait seconds to
+    start while the processor is idle. See `contributing/related-tests.md`."""
+    chosen = env.get(LOWER_PRIORITY_ENV, "").strip().lower()
+    if chosen in _TRUE:
+        return True
+    if chosen in _FALSE:
+        return False
+    return platform != "win32"
+
+
 def lower_priority() -> None:
-    """Lower this process's priority, which the processes it starts inherit. Best effort, and there
-    is no way back up on POSIX, so only a process that ends with its run should call it."""
+    """Lower this process's priority where `lowers_priority` says to, which the processes it starts
+    inherit. Best effort, and there is no way back up on POSIX, so only a process that ends with its
+    run should call it."""
+    if not lowers_priority(os.environ):
+        return
     if sys.platform == "win32":
         _windows_below_normal()
         return

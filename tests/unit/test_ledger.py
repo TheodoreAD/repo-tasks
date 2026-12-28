@@ -611,3 +611,19 @@ def test_a_process_of_an_ordinary_holder_leaves_its_slot_alone(make):
     env = {"REPO_TASKS_LEDGER_HELD": "1", "REPO_TASKS_LEDGER_WORKERS": "8"}
     assert ask_again(4, ledger=child, env=env) == 8
     assert gate.claimed() == [8]
+
+
+@pytest.mark.parametrize(
+    ("value", "platform", "lowered"),
+    [
+        (None, "win32", False),
+        (None, "linux", True),
+        ("1", "win32", True),
+        ("0", "linux", False),
+        ("", "win32", False),
+    ],
+)
+def test_priority_is_left_alone_on_windows_unless_asked(value: str | None, platform: str, lowered: bool):
+    env = {} if value is None else {ledger.LOWER_PRIORITY_ENV: value}
+    assert ledger.lowers_priority(env, platform) is lowered
+

@@ -384,11 +384,15 @@ the wrong place regardless: the question is about this machine, not this repo.]
     three.]
   - Not solved: a gate that is one long pytest run has no point between commands, and a run first in
     line that is one command keeps what it started with.
-- **Lower priority**: a run that takes a slot lowers its own priority (below normal on Windows, nice
-  +10 elsewhere) and its children inherit it, so an editor stays responsive. On a busy machine the
-  run takes longer for it, which is the choice: the alternative was a machine that stalls under the
-  person using it, and no test result is worth more for arriving while they cannot type. This repo's
-  gate took 280 s for its unit tier in one such run, against 45 to 75 s at normal priority.
+- **Lower priority, off Windows only**: a run that takes a slot lowers its own priority (nice +10)
+  and its children inherit it. On Windows it keeps the normal priority.
+  `REPO_TASKS_LEDGER_LOWER_PRIORITY` set to 1 or 0 chooses either way on any OS.
+  - [DECISION: Windows stopped lowering on 2026-12-28. It was there so that an editor stays
+    responsive. Measured that day, 20 logical cores at 29% load, 14 starts each in turns: below
+    normal, `git --version` took 1,211 ms in the mean against 55 ms at normal, 9.6 s at worst, and
+    `cmd /c exit` 66 ms against 15 ms. A suite that starts git thousands of times held its slot for a
+    quarter of an hour, with every other run waiting behind it. The number of workers is what keeps
+    the machine usable.]
 - **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
   granted; waiters queue first come, first served. A holder whose process is gone, one older than
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
@@ -415,7 +419,7 @@ limiter and a run on this one may together pass either limit.
 
 Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
 says to stop; there is no separate count of slots beside the workers; and the type checkers' own
-threads are not counted, only held down by the priority. The `BASE_BRANCH = "main"` constant was not
+threads are not counted. The `BASE_BRANCH = "main"` constant was not
 ported either: `test.related` detects the base, reading the declared trunk first.
 
 ## Full speed on Windows
@@ -441,9 +445,8 @@ same question, how much of the machine a run takes, and it is independent of the
   environment.]
 - **Never a reason for a run to fail**: a refused call, or one that raises, is said once and the run
   goes on.
-- **The priority is a different thing and stays.** A run under the ledger is still below normal, so
-  a person's own programs go first, and the budget of workers is the same. The priority class read
-  the same before and after the call.
+- **The priority is a different thing.** The switch leaves it alone (the priority class read the same
+  before and after the call), and the budget of workers is the same.
 - **What it gains depends on where the tests spend their time.** 2026-12-25, two other projects,
   three runs each way in turns on a busy machine: tests that run inside the pytest process went from
   a median of 55 s to 19 s (1,733 tests) and from 58 s to 21 s (1,210 tests); 188 tests that spend
