@@ -847,7 +847,8 @@ def test_a_serial_unit_run_still_counts_as_one_worker_and_changes_nothing(c, sha
     assert seen == [[1]]
 
 
-def test_a_ledger_that_cannot_be_written_never_fails_the_run(c, shared_ledger, capsys):
+def test_a_run_asked_to_run_survives_a_ledger_that_cannot_be_written(c, shared_ledger, capsys, monkeypatch):
+    monkeypatch.setenv("REPO_TASKS_LEDGER_ON_TIMEOUT", "run")
     shared_ledger.directory.write_text("a file where the directory should be", encoding="utf-8")
     testing.unit.body(c)
     assert c.run.call_args_list[0].args[0] == "pytest -n auto --dist worksteal"

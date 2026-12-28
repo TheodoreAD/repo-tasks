@@ -17,14 +17,13 @@ else does), and a run that cannot use it carries on without.
   asked for and at most `REPO_TASKS_MAX_WORKERS` (default half the budget, so two runs can always
   share), and waits while less than a quarter of what it wants is free. A run alone takes the cap.
   Waiters are served in the order they arrived.
-- **Nothing can block it for good.** A holder whose process is gone, or that has held for six hours
-  (a pid reused by something else), is reaped by the next run that looks, and so is a file that was
-  never finished being written. A run that waits longer than `REPO_TASKS_LEDGER_TIMEOUT` seconds
-  (default 1800) says so and **runs anyway**: it is a courtesy between sessions, and a gate must not
-  fail for a reason that is not about the code. A repo that would rather stop says
-  `[ledger] on-timeout = "fail"` in `repo-tasks.toml` (or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`), and
-  the run exits 3. One that must never go without a slot says `"wait"`: no timeout, and a state
-  directory that cannot be read or written is said and tried again.
+- **A run never starts without a slot.** It waits as long as it takes, says every 20 s what it waits
+  for, and tries a state directory that cannot be read or written again. A holder whose process is
+  gone, or that has held for six hours (a pid reused by something else), is reaped by the next run
+  that looks, and so is a file that was never finished being written.
+- **The other two answers are asked for**, by `[ledger] on-timeout` in `repo-tasks.toml` or
+  `REPO_TASKS_LEDGER_ON_TIMEOUT`, after `REPO_TASKS_LEDGER_TIMEOUT` seconds (default 1800): `"run"`
+  says so and runs anyway (at once where the directory is unusable), `"fail"` exits 3.
 - **First in line.** A run that others wait behind (a merge) asks with `first=True`: it is queued
   ahead of every other waiter and does not start on less than a quarter of the budget.
 - **Holders give way to it.** While a first run waits, or runs on fewer workers than it asked for, a
@@ -38,8 +37,6 @@ else does), and a run that cannot use it carries on without.
   either way.
 - **Full speed.** Apart from the priority, and with the ledger off too, a test run that asks for it
   switches Windows' power throttling off for its own processes (`repo_tasks_pytest.full_speed`).
-- **A failure to read or write the state directory never fails a run.** It prints one line and the
-  run goes ahead without a slot.
 - **Nesting**: a holder sets `REPO_TASKS_LEDGER_HELD` and `REPO_TASKS_LEDGER_WORKERS`, which its
   children see, so a task calling a task does not wait for a second slot, and starts no more
   workers than the holder was granted.
@@ -118,10 +115,10 @@ class SlotTimeoutError(Exit):
 
 def on_timeout(env: MutableMapping[str, str], root: Path | None = None) -> str:
     """What a run does about a slot it cannot get: `REPO_TASKS_LEDGER_ON_TIMEOUT` if set, else the
-    repo's `[ledger] on-timeout`. "run" goes ahead after the timeout, "fail" stops there, and "wait"
-    never goes without one."""
+    repo's `[ledger] on-timeout`. "wait" (the default, and what any other value of the variable
+    means) never goes without one, "run" goes ahead after the timeout, "fail" stops there."""
     if chosen := env.get(ON_TIMEOUT_ENV, "").strip().lower():
-        return chosen if chosen in {"fail", "wait"} else "run"
+        return chosen if chosen in {"run", "fail"} else "wait"
     return ledger_on_timeout(root or Path())
 
 
@@ -282,7 +279,7 @@ class Ledger:
         self._alive = alive
         self._machine = machine
         self._env: MutableMapping[str, str] = os.environ if env is None else env
-        self._pid = os.getpid() if pid is None else pid
+        self.pid = os.getpid() if pid is None else pid
 
     def now(self) -> float:
         """The ledger's clock, which a wait is measured on, so a test steps one clock and sleeps never."""
@@ -400,8 +397,8 @@ class Ledger:
     def enqueue(self, label: str, *, first: bool = False, want: int = 0) -> Path:
         """Take a place in the queue. Raises OSError when the directory cannot be written."""
         (self.directory / "waiting").mkdir(parents=True, exist_ok=True)
-        ticket = self.directory / "waiting" / f"{self._pid}.json"
-        record = {"pid": self._pid, "label": label, "since": self._clock(), "first": first, "want": want}
+        ticket = self.directory / "waiting" / f"{self.pid}.json"
+        record = {"pid": self.pid, "label": label, "since": self._clock(), "first": first, "want": want}
         ticket.write_text(json.dumps(record), encoding="utf-8")
         return ticket
 
@@ -411,7 +408,7 @@ class Ledger:
         (self.directory / "waiting").mkdir(parents=True, exist_ok=True)
         self.reap()
         queue = self.waiting()
-        if queue and queue[0][1] != self._pid:
+        if queue and queue[0][1] != self.pid:
             return None
         total = self.capacity()
         holding = self.claimed()
@@ -422,7 +419,7 @@ class Ledger:
         offer = grant_for(want, claims, total, math.ceil(total * FIRST_SHARE) if first else 1)
         if offer is None:
             return None
-        record = {"pid": self._pid, "label": label, "since": self._clock(), "workers": offer, "first": first}
+        record = {"pid": self.pid, "label": label, "since": self._clock(), "workers": offer, "first": first}
         record["want"] = min(want, total)
         for index in range(total):
             path = self.directory / f"slot-{index}.json"
@@ -443,10 +440,10 @@ class Ledger:
         the per-run cap) or the budget, and only as the head of the queue: whoever is waiting is
         served first, unless this run is first in line. Raises OSError when the directory cannot be
         written."""
-        owner = self._pid if owner is None else owner
+        owner = self.pid if owner is None else owner
         mine = next((held for held in self.holders() if held.get("pid") == owner), None)
         first = mine is not None and mine.get("first") is True
-        if mine is None or (owner != self._pid and not first):
+        if mine is None or (owner != self.pid and not first):
             return None
         current = _workers(mine)
         path = self.directory / str(mine.pop("file"))
@@ -456,7 +453,7 @@ class Ledger:
         try:
             self.reap()
             queue = self.waiting()
-            if queue and queue[0][1] != self._pid:
+            if queue and queue[0][1] != self.pid:
                 return current
             left = self.capacity() - (sum(self.claimed()) - current) - (0 if first else self._owed())
             offer = min(want or _positive(str(mine.get("want"))) or self.worker_cap(), left)
@@ -466,7 +463,7 @@ class Ledger:
 
     def _rewrite(self, path: Path, record: dict[str, object], workers: int) -> int:
         """Replace a slot's file with the same record on `workers`, whole or not at all."""
-        partial = path.with_name(f"{path.name}.{self._pid}.tmp")
+        partial = path.with_name(f"{path.name}.{self.pid}.tmp")
         partial.write_text(json.dumps({**record, "workers": workers}), encoding="utf-8")
         partial.replace(path)
         return workers
@@ -517,6 +514,23 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
+def _say(line: str) -> None:
+    """Print a line now: a run that waits is often read through a pipe, which would hold it back."""
+    print(line, flush=True)
+
+
+def _waiting_for(ledger: Ledger, label: str, problem: OSError | None) -> str:
+    """The line a waiting run says: what keeps it, and who holds the workers."""
+    if problem is not None:
+        return f"[ledger] unavailable ({problem}); waiting, not running without a slot [{label}]"
+    spent, total = sum(ledger.claimed()), ledger.capacity()
+    held = "; ".join(ledger.holding()) or "nobody"
+    queue = [pid for _, pid in ledger.waiting()]
+    ahead = queue.index(ledger.pid) if ledger.pid in queue else 0
+    state = f"{spent} of {total} workers spent" + (f", {ahead} ahead in the queue" if ahead else "")
+    return f"[ledger] waiting for a slot ({state}) [{label}]; held by {held}"
+
+
 def _take(
     ledger: Ledger,
     label: str,
@@ -531,8 +545,8 @@ def _take(
 ) -> Grant | None:
     """Wait for a slot: queue up, then try each `poll` seconds until one is granted or `timeout`
     passes on the ledger's own clock. Returns None, having said why, when it cannot or does not
-    get one. `then` is `on_timeout`'s answer: under "wait" there is no timeout, and a directory that
-    cannot be read or written is tried again. The queue ticket is always removed."""
+    get one. `then` is `on_timeout`'s answer: under "wait" there is no timeout, and only "run" gives
+    up on a directory that cannot be read or written. The queue ticket is always removed."""
     waits = then == "wait"
     started = ledger.now()
     last_report = -REPORT_EVERY
@@ -544,7 +558,7 @@ def _take(
                 ticket = ticket or ledger.enqueue(label, first=first, want=want)
                 grant = ledger.acquire(label, want, first=first)
             except OSError as error:
-                if not waits:
+                if then == "run":
                     out(f"[ledger] unavailable ({error}); running without a slot")
                     return None
                 problem = error
@@ -554,16 +568,16 @@ def _take(
             if waited > timeout and not waits:
                 if then == "fail":
                     raise SlotTimeoutError(f"[ledger] no slot in {timeout:.0f} s; not running [{label}]")
-                out(f"[ledger] no slot in {timeout:.0f} s; running anyway, the ledger is advisory [{label}]")
+                out(f'[ledger] no slot in {timeout:.0f} s; running anyway, as on-timeout = "run" asks [{label}]')
                 return None
             if waited - last_report >= REPORT_EVERY:
+                if waits and last_report < 0:
+                    out(
+                        f"[ledger] not starting without a slot, however long that takes: the workers are this"
+                        f" machine's limit. {ON_TIMEOUT_ENV}=run goes ahead after {timeout:.0f} s [{label}]"
+                    )
                 last_report = waited
-                if problem is not None:
-                    out(f"[ledger] unavailable ({problem}); waiting, not running without a slot [{label}]")
-                else:
-                    spent, total = sum(ledger.claimed()), ledger.capacity()
-                    held = "; ".join(ledger.holding()) or "nobody"
-                    out(f"[ledger] waiting for a slot ({spent} of {total} workers spent) [{label}]; held by {held}")
+                out(_waiting_for(ledger, label, problem))
             sleep(poll)
     finally:
         if ticket is not None:
@@ -579,14 +593,14 @@ def hold(
     timeout: float | None = None,
     poll: float = POLL,
     sleep: Callable[[float], object] = time.sleep,
-    out: Callable[[str], object] = print,
+    out: Callable[[str], object] = _say,
     environ: MutableMapping[str, str] | None = None,
     first: bool = False,
     then: str | None = None,
 ) -> Generator[Grant | None]:
     """Hold a slot for the body, waiting for one first. Yields the grant, or None when the run goes
-    ahead without one: nested inside a holder, past the timeout, or with the directory unusable (the
-    last two never under `then="wait"`; `then` defaults to `on_timeout`'s answer).
+    ahead without one: nested inside a holder, or, under `then="run"`, past the timeout or with the
+    directory unusable. `then` defaults to `on_timeout`'s answer.
     `want` is the workers the run would like (default: the per-run cap).
 
     The body's own exceptions pass through untouched and the slot is released either way. While

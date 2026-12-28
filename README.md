@@ -569,10 +569,14 @@ runs them; none by default).
 environment variable `REPO_TASKS_LEDGER=1` is set for the user, which is the one place that turns it
 on for every repo. Then `test.unit`, `test.related`, `quality.check`, `precommit` and `related`, and
 a `pytest` started by hand, share the machine's workers through `~/.local/state/repo-tasks/ledger`,
-and run at lower priority. A number in that folder's `capacity` file sets how many workers there
-are. A run that waits past its timeout goes ahead; a repo that would rather it stopped, with exit
-code 3, sets `[ledger] on-timeout = "fail"` in `repo-tasks.toml`. A repo's own heavy task joins with
-`repo_tasks.ledger.slot`:
+and off Windows run at lower priority. A number in that folder's `capacity` file sets how many
+workers there are.
+
+**A run never starts without a slot**: it waits as long as it takes, and says what it waits for.
+`[ledger] on-timeout` in `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT`, asks for something
+else: `"run"` goes ahead after 1800 s, `"fail"` stops there with exit code 3.
+
+A repo's own heavy task joins with `repo_tasks.ledger.slot`:
 
 ```python
 from repo_tasks.ledger import slot

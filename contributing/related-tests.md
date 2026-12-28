@@ -401,20 +401,23 @@ the wrong place regardless: the question is about this machine, not this repo.]
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
   look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
-- **A timeout runs anyway, unless the repo asks to stop or to wait.** `[ledger] on-timeout = "fail"`
-  in `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`, ends such a run with exit code 3.
-  For a repo where going ahead unslotted is what stalls the machine. An unreadable ledger directory
-  still runs.
-- **`"wait"` never runs without a slot** (the same key and variable): no timeout, and a state
-  directory that cannot be read or written is said and tried again. For a machine where one run
-  outside the limit costs more than a run that waits: on the busiest night queues passed the 1800 s
-  timeout. `REPO_TASKS_LEDGER_ON_TIMEOUT=wait` in the user's environment turns it on for every repo.
-  The default stays "run".
-- **Advisory by default, and never a reason for a gate to fail.** A run that waits past
-  `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
-  read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
-  source repo exited 3 on a timeout, which suits a game with an agent to tell; a family gate that
-  fails for waiting fails for a reason that is not about the code.
+- **A run never starts without a slot** (`"wait"`, the default): no timeout, and a state directory
+  that cannot be read or written is said and tried again. It says why it waits, then every 20 s who
+  holds the workers and how many are queued ahead.
+  - [DECISION: the default since 2026-12-28, the user's choice: "Wait by default: your heat limit
+    always holds". It reverses "the ledger is advisory", under which a run past 1800 s, or one with
+    a broken ledger, started anyway. The number of workers is the limit on the machine's heat, and
+    the run that skipped it did so when the machine was fullest: queues passed 1800 s on the night
+    of 2026-12-27. The price is that a ledger that breaks holds every run until somebody reads the
+    line.]
+  - One way to wait for good: a run that holds a slot starts another with `REPO_TASKS_LEDGER_HELD`
+    taken out of its environment and the ledger left on, on a full budget.
+- **Running anyway is asked for**: `[ledger] on-timeout = "run"` in `repo-tasks.toml`, or
+  `REPO_TASKS_LEDGER_ON_TIMEOUT=run`. A run that waits past `REPO_TASKS_LEDGER_TIMEOUT` (1800 s)
+  says so and runs, and a directory that cannot be used lets it run at once.
+- **Stopping is asked for**: `"fail"` (the same key and variable) ends such a run with exit code 3,
+  an unusable directory included. The source repo did this, which suits a game with an agent to
+  tell; a family gate that fails for waiting fails for a reason that is not about the code.
 - **Tested without sleeping and without the home**: the directory, clock, liveness probe, machine
   facts and environment are parameters (`Ledger(...)`), so the unit tier steps a clock and reads
   nothing real. The unit tier's `isolated_home` fixture used to set only `HOME`, which `Path.home()`
@@ -425,8 +428,8 @@ the wrong place regardless: the question is about this machine, not this repo.]
 Set the `capacity` first, then move every checkout at once: until each one has, a run on the old
 limiter and a run on this one may together pass either limit.
 
-Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
-says to stop; there is no separate count of slots beside the workers; and the type checkers' own
+Where it differs from the game repo's limiter: a run waits with no timeout unless the repo says
+otherwise; there is no separate count of slots beside the workers; and the type checkers' own
 threads are not counted. The `BASE_BRANCH = "main"` constant was not ported either: `test.related`
 detects the base, reading the declared trunk first.
 

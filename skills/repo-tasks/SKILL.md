@@ -40,8 +40,8 @@ suite: run the failing test alone.
 ## Sharing the machine
 
 Run one heavy command at a time. Where `REPO_TASKS_LEDGER` is set, runs wait for each other's
-workers and print `[ledger]` lines; `inv doctor` says who holds what. Do not switch it off to go
-faster.
+workers and print `[ledger]` lines; a waiting run has not hung, so give it time. `inv doctor` says
+who holds what. Do not switch it off to go faster.
 
 ## Elsewhere and releasing
 
