@@ -85,8 +85,8 @@ without looking.
 
 No mainstream python library does gitflow branch orchestration; the traditional answer is nvie's
 `git-flow` / `git-flow-avh`, an external shell tool. Depending on it would add a system binary this
-repo doesn't otherwise require — the assumed-on-`PATH` set is `git`, `ruff`, `basedpyright`,
-`dprint`, `shfmt`, plus `gh` only when PR mode actually runs. Every step is therefore a plain
+repo doesn't otherwise require — the assumed-on-`PATH` set is `git`, `ruff`, `pyrefly`, `dprint`,
+`shfmt`, plus `gh` only when PR mode actually runs. Every step is therefore a plain
 `c.run("git ...", echo=True)`, following nvie's branch-naming and merge-back conventions directly.
 
 ## The branch model

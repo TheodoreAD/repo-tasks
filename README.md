@@ -41,12 +41,12 @@ steps live in `quality`, and all of them no-op with none declared; `configs.pull
 reports what a consumer is behind on. ruff, dprint, Biome and pyrefly are written as bases into
 `.repo-tasks/` (`ruff-base.toml`, `dprint-base.json`, `biome-base.json`, `pyrefly-base.toml`) and
 the repo's own `ruff.toml`/`dprint.json`/`biome.json`/`pyrefly.toml` extends them and is never
-overwritten; `pyrightconfig.json`/`pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend
-anything, are copied to the root. `migrate` moves a repo from the old copied shape, explicitly.
-`configs` also declares the quality tooling those configs need; `promote` runs the other direction
-and is for this repo only), and `repo_tasks` (nested as `repo-tasks.*` on the CLI —
-`update`/`status`/`version`/`stamp`, managing this package's own daily-driver global install,
-decoupled from any consumer's dependency groups) — extracted from
+overwritten; `pytest.ini`/`zizmor.yml`/`.editorconfig`, which cannot extend anything, are copied to
+the root. `migrate` moves a repo from the old copied shape, explicitly. `configs` also declares the
+quality tooling those configs need; `promote` runs the other direction and is for this repo only),
+and `repo_tasks` (nested as `repo-tasks.*` on the CLI — `update`/`status`/`version`/`stamp`,
+managing this package's own daily-driver global install, decoupled from any consumer's dependency
+groups) — extracted from
 [power-user-linux-setup](https://github.com/TheodoreAD/power-user-linux-setup)'s own `tasks/`
 directory so a fix or improvement lands once and reaches every consumer deliberately (a pinned
 dependency bump), instead of being hand-copied and silently drifting per repo. `inv doctor` (bare
@@ -75,7 +75,7 @@ know or invoke the individual tools. Every task, leaf and composite alike, carri
 one-line docstring — what `inv -l` shows as help text. Every command echoes (`echo=True`) what it
 ran, except a step that would involve a secret (none here do). Output is invoke's own by default;
 setting `REPO_TASKS_RUN_REPORT` collapses each echoed command to one line
-(`basedpyright | ok | 2.5s | 0 errors, 0 warnings, 0 notes`), folds its output on success, replays
+(`pyrefly check | ok | 2.5s | 0 errors, 0 warnings, 0 notes`), folds its output on success, replays
 it whole on failure, and ends a gate with a verdict — for agent sessions, which read a summary
 better than a scrollback. With it off, a command that fails still ends the run with one line,
 `FAIL | <command> | exit=N (output above)`, and the same exit code; everything else is invoke's own.
@@ -87,7 +87,7 @@ collection. `shell_check`/`shell_format_*` no-op cleanly on a repo with zero `*.
 and `javascript.lock-check` on one that declares no JavaScript root or test directory, so they're
 safe to run unconditionally — no per-repo opt-out needed.
 
-Each tool gets its own dedicated config file (`ruff.toml`, `pyrightconfig.json`, `pytest.ini`) — not
+Each tool gets its own dedicated config file (`ruff.toml`, `pyrefly.toml`, `pytest.ini`) — not
 consolidated into `pyproject.toml`, and not into a section of `repo-tasks.toml` either. Where a tool
 can extend another file (ruff, dprint, Biome, pyrefly) the shipped profile is a base in
 `.repo-tasks/` and a repo's own overrides live in that tool's own file in the repo, extending it;
@@ -174,8 +174,8 @@ Each module is also importable on its own (`from repo_tasks import quality`) for
 wants to hand-pick a subset rather than take the full `ns` — see `src/repo_tasks/__init__.py` for
 the exact wiring `ns` does, to replicate a narrower version of it.
 
-Every consumer repo needs its own `pyrightconfig.json` — `check` runs `type_check` unconditionally
-(no allowances), so type-check config must exist everywhere `check` runs.
+Every consumer repo with Python needs its own `pyrefly.toml`, which `configs.pull` writes where it
+is absent: `check` fails on Python with no type-check config.
 
 `inv dev-env.setup` is the one command to run once after cloning: `venv.create` (syncs `.venv` from
 `uv.lock`) + `direnv.allow` + `agents.install-skills` (installing the skills authored in
@@ -375,10 +375,10 @@ exists to avoid.
 
 Neither `venv.sync` nor `venv.create` says which Python to build against, so uv takes the newest
 interpreter satisfying `requires-python` — a repo declaring `>=3.11` develops on 3.14, while
-`configs.pull` derives `pythonVersion` from that same line and has basedpyright checking 3.11.
-`inv
-venv.check` reports that split (read-only, nonzero on a mismatch) and `inv venv.recreate`
-closes it, rebuilding `.venv` on the declared floor:
+`configs.pull` seeds `pyrefly.toml`'s `python-version` from that same line, which has pyrefly
+checking 3.11. `inv
+venv.check` reports that split (read-only, nonzero on a mismatch) and
+`inv venv.recreate` closes it, rebuilding `.venv` on the declared floor:
 
 ```shell
 inv venv.check                  # .venv is on Python 3.14, but this project declares 3.11

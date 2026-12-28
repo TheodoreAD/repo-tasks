@@ -53,13 +53,13 @@ tab, so this is what keeps a failed run from going unnoticed; see
 - [`contributing/file-discovery.md`](contributing/file-discovery.md) — which tools respect
   `.gitignore` and which are blind to it, why the shipped configs are include-shaped rather than
   carrying exclude lists, and who owns `.gitignore` itself.
-- [`contributing/type-checking.md`](contributing/type-checking.md) — why the basedpyright profile is
+- [`contributing/type-checking.md`](contributing/type-checking.md) — why the pyrefly profile is
   tiered rather than relaxed, why `invoke-stubs` exists and ships the way it does, every rule level
   that deviates from `recommended`, and what `failOnWarnings` demands of new code.
 - [`contributing/type-checker-selection.md`](contributing/type-checker-selection.md) — why pyrefly
-  replaces basedpyright and ty is kept ready: the measured comparison (speed, strictness, rule
-  coverage, untyped libraries, inheritance, uv monorepos, language servers, what Ruff must cover)
-  and what would reopen ty.
+  is the checker and ty is kept ready: the measured comparison (speed, strictness, rule coverage,
+  untyped libraries, inheritance, uv monorepos, language servers, what Ruff must cover) and what
+  would reopen ty.
 - [`contributing/modes-and-doctor.md`](contributing/modes-and-doctor.md) — the two ways a repo
   consumes repo-tasks (repo mode for a Python project, global for one without), why the mode is
   derived and not declared, and what `inv doctor` checks and why.
