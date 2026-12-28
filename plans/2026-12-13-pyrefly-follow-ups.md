@@ -1,6 +1,6 @@
 ---
 status: idea
-updated: 2026-12-13
+updated: 2026-12-28
 ---
 
 # What the move to pyrefly left unbuilt
@@ -27,13 +27,6 @@ Start with the 1.6 re-measure, which may close several of these at once.
 - [DEFERRED: `reportMissingTypeStubs` has no equivalent: pyrefly stays silent on an installed
   untyped library. Candidate if 1.6's kind does not cover it: a gate step listing imported
   third-party packages with no `py.typed` and no `types-*` or `-stubs` distribution.]
-- [DEFERRED: a pyrefly language server in an editor or an agent. Measured 2026-12-13: neither
-  machine-setup repo configures any Python language server, so there is nothing to switch until one
-  is chosen. The Claude Code `pyrefly-lsp` plugin is the other candidate.]
-- [DEFERRED: drop basedpyright from `repo-tasks-quality`. It stays for two things:
-  `quality.verify-types`, which pyrefly has no counterpart for (`pyrefly coverage` is the thing to
-  measure), and editors still running it. When both are settled, delete the `# pyright: ignore`
-  comments and `pyrightconfig.json` in every consumer in one sweep.]
 - [DEFERRED: a uv monorepo needing a Python floor per member. pyrefly does not express it in one
   run. Run it once per member with member configs, or accept the root floor. No consumer needs
   this.]
