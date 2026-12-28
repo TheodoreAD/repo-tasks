@@ -140,6 +140,20 @@ def project_includes(root: Path = _CWD) -> list[str] | None:
     return [str(entry) for entry in cast(list[object], includes)] if isinstance(includes, list) else None
 
 
+@task
+def adopt(c: Context):
+    """Write this repo's `pyrefly.toml` where it is absent, as `configs.pull` does. Never overwrites.
+
+    Kept for callers of the name, such as a project generator's post-copy step."""
+    path = Path(PYREFLY_CONFIG)
+    if path.is_file():
+        print(f"[typecheck.adopt] {PYREFLY_CONFIG} already exists — left as it is")
+        return
+    # Bytes, so Windows does not turn the file into CRLF, which the repo's formatter then rejects.
+    path.write_bytes(seed_text().encode("utf-8"))
+    print(f"[typecheck.adopt] {PYREFLY_CONFIG} written")
+
+
 @task(name="check-config")
 def check_config(c: Context):
     """Report what is wrong with this repo's `pyrefly.toml` — a missing file, a wrong or missing Python

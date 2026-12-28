@@ -141,6 +141,17 @@ def test_an_unparseable_config_is_one_problem_not_a_traceback(tmp_cwd):
     assert "cannot be read" in problem
 
 
+def test_adopt_writes_the_seed_with_lf_where_there_is_none(c, tmp_cwd):
+    typecheck.adopt.body(c)
+    assert (tmp_cwd / "pyrefly.toml").read_bytes() == typecheck.seed_text(tmp_cwd).encode("utf-8")
+
+
+def test_adopt_never_overwrites_a_config_the_repo_owns(c, tmp_cwd):
+    (tmp_cwd / "pyrefly.toml").write_text("# mine\n", encoding="utf-8")
+    typecheck.adopt.body(c)
+    assert (tmp_cwd / "pyrefly.toml").read_text(encoding="utf-8") == "# mine\n"
+
+
 def test_check_config_reports_a_repo_with_no_pyrefly_toml(c, tmp_cwd, capsys):
     with pytest.raises(Exit):
         typecheck.check_config.body(c)
