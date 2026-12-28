@@ -104,7 +104,7 @@ def _remote_sha(root: Path, ref: str) -> str:
 def _version_on(root: Path, branch: str) -> str:
     _ = _git(root, "fetch", "origin", branch)
     text = _git(root, "show", f"origin/{branch}:pyproject.toml")
-    version: str = tomllib.loads(text)["project"]["version"]  # pyright: ignore[reportAny]
+    version: str = tomllib.loads(text)["project"]["version"]
     return version
 
 

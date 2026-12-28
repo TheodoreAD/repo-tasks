@@ -16,7 +16,7 @@ Three groups, each stating what it protects:
   and the base must sit exactly one level below the repo; a child's own `[[sub-config]]` replaces
   the tests tier). Those are pinned as they behave so that a pyrefly release fixing one is
   noticed, and `contributing/type-checker-selection.md` corrected, rather than discovered later.
-- **The gaps**: what basedpyright's profile enforced and pyrefly 1.5.3 cannot. Each is a strict
+- **The gaps**: what a stricter profile would enforce and pyrefly 1.5.3 cannot. Each is a strict
   `xfail`, so the release that closes it turns the test red and the profile can start using it.
 
 pyrefly is the pinned `repo-tasks-quality` dependency, so it is run as `python -m pyrefly` with this
@@ -98,7 +98,7 @@ def _project(root: Path, files: dict[str, str], *, child: str = _CHILD, base: st
 
 @dataclass(frozen=True)
 class Rule:
-    """One basedpyright rule's replacement: the kind pyrefly reports, a snippet that breaks it and a clean twin."""
+    """One rule of the profile: the kind pyrefly reports, a snippet that breaks it and a clean twin."""
 
     kind: str
     bad: str
@@ -523,7 +523,7 @@ def test_a_pyrefly_ignore_comment_silences_exactly_the_named_kind(tmp_path: Path
 
 
 def test_a_pyright_ignore_comment_is_not_honoured(tmp_path: Path):
-    """The 84 `# pyright: ignore` comments in this repo would silently stop suppressing anything."""
+    """A leftover `# pyright: ignore` comment suppresses nothing."""
     result = _check(_project(tmp_path, {"src/m.py": "x: int = ''  # pyright: ignore[reportAssignmentType]\n"}))
     assert result.kinds("src/m.py") == {"bad-assignment"}
 
@@ -598,7 +598,7 @@ def test_files_outside_project_includes_are_not_checked(tmp_path: Path):
 
 
 def test_the_platform_is_one_per_run_so_windows_only_modules_need_a_directive(tmp_path: Path):
-    """basedpyright defaults to the platform "All"; pyrefly checks one. A Windows-only module in a
+    """pyrefly checks one platform per run. A Windows-only module in a
     Linux-configured repo reports its `winreg` use as missing attributes, and the file-level directive
     is the cost. Pinned because the answer decides whether such a repo needs per-file directives."""
     source = "import winreg\n\nkey = winreg.HKEY_CURRENT_USER\n"
@@ -661,9 +661,7 @@ def test_gap_code_after_a_platform_early_return_is_still_checked(tmp_path: Path)
     assert not _check(_project(tmp_path, {"src/m.py": source}, child=child)).found
 
 
-@pytest.mark.xfail(
-    strict=True, reason="an installed library with no stubs and no py.typed is silent, where basedpyright warns"
-)
+@pytest.mark.xfail(strict=True, reason="an installed library with no stubs and no py.typed is silent")
 def test_gap_an_untyped_installed_library_is_not_reported(tmp_path: Path):
     site = tmp_path / "site"
     _write(site, {"untyped_lib/__init__.py": "def f(x):\n    return x\n"})

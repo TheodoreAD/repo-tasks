@@ -54,19 +54,6 @@ def test_format_apply(c):
     ]
 
 
-def test_type_check(c, tmp_cwd):
-    quality.type_check.body(c)
-    c.run.assert_called_once_with("basedpyright", echo=True)
-
-
-def test_type_check_forwards_an_explicit_python_version(c, tmp_cwd):
-    # The matrix escape hatch: pyrightconfig.json's derived `pythonVersion` is what an editor and CI
-    # normally agree on, and this overrides it for one run. Verified against basedpyright 1.39.10
-    # that the flag beats the config file rather than only filling in for an absent value.
-    quality.type_check.body(c, python_version="3.13")
-    c.run.assert_called_once_with("basedpyright --pythonversion 3.13", echo=True)
-
-
 def test_sh_files_empty():
     c = MockContext(run=Result(stdout="", exited=0))
     assert quality._sh_files(c) == []  # testing the one piece of real logic directly
@@ -182,9 +169,9 @@ def test_verify_types_reports_each_package_under_src(c, tmp_cwd):
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
     quality.verify_types.body(c)
-    # warn=True: --verifytypes exits non-zero at anything short of 100% completeness, and this is a
-    # report rather than a gate, so its exit code is deliberately not propagated.
-    c.run.assert_called_once_with("basedpyright --verifytypes mypkg", echo=True, warn=True)
+    # warn=True: the command exits non-zero at anything short of 100% coverage, and this is a report
+    # rather than a gate, so its exit code is deliberately not propagated.
+    c.run.assert_called_once_with("pyrefly coverage check --public-only src/mypkg", echo=True, warn=True)
 
 
 def test_verify_types_noops_without_a_src_layout(c, tmp_cwd, capsys):
@@ -281,7 +268,7 @@ def test_shell_format_apply_runs_shfmt_when_files_found():
 
 @pytest.mark.parametrize(
     "step",
-    [quality.lint_check, quality.lint_apply, quality.format_check, quality.format_apply, quality.type_check],
+    [quality.lint_check, quality.lint_apply, quality.format_check, quality.format_apply],
 )
 def test_unconditional_steps_preflight_their_binary(c, monkeypatch, step: GateStep):
     # Exit, not the shell's exit 127 from a command that was never runnable — with the missing
@@ -290,6 +277,14 @@ def test_unconditional_steps_preflight_their_binary(c, monkeypatch, step: GateSt
     with pytest.raises(Exit):
         step.body(c)
     c.run.assert_not_called()
+
+
+def test_type_check_preflights_pyrefly_where_there_is_python(monkeypatch):
+    c = MockContext(run=Result(stdout="src/a.py\n", exited=0))
+    monkeypatch.setattr(shutil, "which", lambda tool: None)
+    with pytest.raises(Exit):
+        quality.type_check.body(c)
+    assert c.run.call_count == 1  # the listing only
 
 
 _SH_LISTING = 'git ls-files --cached --others --exclude-standard -- "*.sh"'

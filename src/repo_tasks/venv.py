@@ -73,7 +73,7 @@ def venv_python() -> str | None:
 def _register_github_path(bin_dir: Path) -> None:
     """CI's equivalent of direnv: GitHub Actions has no shell-hook mechanism, so a freshly-synced
     .venv/bin needs to be added to PATH explicitly for later steps' bare `inv <task>` calls (e.g.
-    quality.check's ruff/pytest/basedpyright) to resolve it — appending to $GITHUB_PATH is the
+    quality.check's ruff/pytest/pyrefly) to resolve it — appending to $GITHUB_PATH is the
     documented way a step extends PATH for the rest of the job. No-ops outside GitHub Actions
     (GITHUB_PATH unset), so this is always safe to call unconditionally after a sync."""
     github_path = os.environ.get("GITHUB_PATH")
@@ -233,7 +233,7 @@ def pin(c: Context):
     """Write `.python-version` from the floor this project declares in `requires-python`.
 
     A fourth reader of that one declaration, alongside `pythonVersion` in the shipped
-    pyrightconfig, `venv.recreate`'s interpreter, and ruff's own inference — see
+    pyrefly.toml, `venv.recreate`'s interpreter, and ruff's own inference — see
     `projects.python_floor`. Hand-writing this file is what lets it drift from the thing it is
     supposed to restate, which has already happened once in this family.
 

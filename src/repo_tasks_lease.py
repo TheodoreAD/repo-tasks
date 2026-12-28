@@ -97,7 +97,7 @@ def parse_settings(text: str) -> Settings:
     flat: list[tuple[str, str, object]] = []
     for name, value in document.items():
         if isinstance(value, dict):
-            flat.extend((name, key, inner) for key, inner in value.items())  # pyright: ignore[reportUnknownVariableType,reportUnknownArgumentType]
+            flat.extend((name, key, inner) for key, inner in value.items())
         else:
             flat.append(("", name, value))
     found: dict[str, object] = {}
@@ -297,9 +297,9 @@ def _sensor_values(node: object) -> Generator[tuple[str, str]]:
     if not isinstance(node, dict):
         return
     if "SensorId" in node:
-        yield str(node["SensorId"]), str(node.get("Value", ""))  # pyright: ignore[reportUnknownArgumentType,reportUnknownMemberType]
-    for child in node.get("Children", []):  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
-        yield from _sensor_values(child)  # pyright: ignore[reportUnknownArgumentType]
+        yield str(node["SensorId"]), str(node.get("Value", ""))
+    for child in node.get("Children", []):
+        yield from _sensor_values(child)
 
 
 def _reading(text: str, scale: float = 1.0) -> float | None:
@@ -429,9 +429,9 @@ class Store:
                 if path.name.startswith("lease-"):
                     (self.directory / f"report-{path.stem.removeprefix('lease-')}").unlink()  # its run's
             return None
-        if not isinstance(data, dict) or self.clock() > _number_of(data, "ends") + _GRACE:  # pyright: ignore[reportUnknownArgumentType]
+        if not isinstance(data, dict) or self.clock() > _number_of(data, "ends") + _GRACE:
             return None
-        return data  # pyright: ignore[reportUnknownVariableType]
+        return data
 
     def leases(self) -> list[dict[str, object]]:
         read = (self._live(path) for path in sorted(self.directory.glob("lease-*.json")))
@@ -453,7 +453,7 @@ def held_by(leases: Sequence[dict[str, object]], usage: Callable[[dict[str, str]
     found: list[Held] = []
     for one in leases:
         where = one.get("where")
-        used, committed = usage(where) if isinstance(where, dict) else (0, 0)  # pyright: ignore[reportUnknownArgumentType]
+        used, committed = usage(where) if isinstance(where, dict) else (0, 0)
         found.append(Held(int(_number_of(one, "limit_mb")), int(_number_of(one, "workers")), used, committed))
     return found
 
@@ -571,7 +571,7 @@ def _read_report(path: Path) -> dict[str, object]:
     with contextlib.suppress(OSError):
         for line in path.read_text(encoding="utf-8").splitlines():
             with contextlib.suppress(ValueError):
-                found.update(json.loads(line))  # pyright: ignore[reportAny]
+                found.update(json.loads(line))
     return found
 
 
@@ -917,7 +917,7 @@ def _kernel32() -> "ctypes.CDLL":
         "K32GetProcessMemoryInfo": (wintypes.BOOL, [handle, pointer, dword]),
     }
     for name, (result, arguments) in signatures.items():
-        function = getattr(kernel32, name)  # pyright: ignore[reportAny]
+        function = getattr(kernel32, name)
         function.restype, function.argtypes = result, arguments
     return kernel32
 

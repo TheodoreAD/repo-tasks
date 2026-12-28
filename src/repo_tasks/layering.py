@@ -31,6 +31,7 @@ from invoke import Context, Exit
 
 from .nextsteps import next_steps
 from .projects import javascript_roots
+from .typecheck import seed_text
 
 REPO_TASKS_DIR = ".repo-tasks"
 """Where the shipped bases are written, relative to the repo root."""
@@ -53,11 +54,6 @@ class Layer:
     key: str
     """The key that names the file it extends: `extend` for ruff, `extends` for the rest."""
     fmt: Literal["toml", "json"]
-    seeded_by_pull: bool
-    """Whether `configs.pull` writes a stub where the file is absent. False for pyrefly: having a
-    `pyrefly.toml` is what switches `quality.type-check` from basedpyright to pyrefly, so a stub from a
-    pull would adopt every repo at once with no trees and no Python floor. `typecheck.adopt` writes
-    that file, with both."""
     legacy: str | None = None
     """Name of the packaged copy of what this file used to be when it was shipped whole, for `migrate`
     to recognise an unedited one by. None for a file that was always the repo's own."""
@@ -67,12 +63,10 @@ class Layer:
         return f"{REPO_TASKS_DIR}/{self.base}"
 
 
-RUFF = Layer("ruff", "ruff-base.toml", "ruff.toml", "extend", "toml", True, legacy="ruff.toml.txt")
-DPRINT = Layer("dprint", "dprint-base.json", "dprint.json", "extends", "json", True, legacy="dprint.json.txt")
-BIOME = Layer("biome", "biome-base.json", "biome.json", "extends", "json", True)
-PYREFLY = Layer(
-    "pyrefly", "pyrefly-base.toml", "pyrefly.toml", "extends", "toml", False, legacy="pyrefly-base.toml.txt"
-)
+RUFF = Layer("ruff", "ruff-base.toml", "ruff.toml", "extend", "toml", legacy="ruff.toml.txt")
+DPRINT = Layer("dprint", "dprint-base.json", "dprint.json", "extends", "json", legacy="dprint.json.txt")
+BIOME = Layer("biome", "biome-base.json", "biome.json", "extends", "json")
+PYREFLY = Layer("pyrefly", "pyrefly-base.toml", "pyrefly.toml", "extends", "toml", legacy="pyrefly-base.toml.txt")
 """For pyrefly, `legacy` names the old shipped *base*, which sat at the repo root: it is what `migrate`
 may delete once nothing extends it, and not something the repo's own `pyrefly.toml` is compared with."""
 
@@ -140,7 +134,7 @@ def stub_text(layer: Layer, root_file: Path) -> str:
         )
     if layer is BIOME:
         return f'{{\n  "extends": ["{reference}"]\n}}\n'
-    raise ValueError(f"{layer.tool} has no stub: its file is written by typecheck.adopt")
+    return seed_text()
 
 
 def _strip_jsonc(text: str) -> str:
@@ -346,9 +340,6 @@ def _migrate_file(layer: Layer, root_file: Path) -> Literal["layered", "changed"
     the file not extending its base, and it is never written."""
     name = root_file.as_posix()
     if not root_file.exists():
-        if not layer.seeded_by_pull:
-            print(f"[configs.migrate] {name}: not here, and {layer.tool} is adopted deliberately — left alone")
-            return "layered"
         stub = stub_text(layer, root_file)
         print(f"[configs.migrate] {name}: absent, writing the stub")
         _show_diff(name, "", stub)

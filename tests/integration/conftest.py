@@ -163,7 +163,7 @@ class JsonIndex:
             # renaming it is a reportIncompatibleMethodOverride error. reportImplicitOverride:
             # typing.override is 3.12+ and this repo's floor is 3.11.
             # pyrefly: ignore[missing-override-decorator]
-            def log_message(self, format: str, *args: object) -> None:  # noqa: A002 # pyright: ignore[reportImplicitOverride]
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
                 """Silence the per-request stderr line; a failing test says more than an access log."""
 
         self._server = http.server.HTTPServer(("127.0.0.1", 0), Handler)

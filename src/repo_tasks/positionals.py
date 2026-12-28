@@ -41,7 +41,7 @@ class _Positional(Argument):
     """A positional argument that gives a flag back instead of taking it for its value."""
 
     # pyrefly: ignore[missing-override-decorator]
-    def set_value(self, value: object, cast: bool = True) -> None:  # pyright: ignore[reportImplicitOverride]
+    def set_value(self, value: object, cast: bool = True) -> None:
         machine = _machine() if isinstance(value, str) and value.startswith("-") else None
         if machine is None:
             super().set_value(value, cast=cast)

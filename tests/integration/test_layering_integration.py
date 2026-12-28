@@ -41,7 +41,7 @@ def _venv_tools_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A pulled, migrated repo: bases in `.repo-tasks/`, ruff and dprint stubs, and a pyrefly.toml of
-    the shape `typecheck.adopt` writes."""
+    the shape `configs.pull` writes."""
     monkeypatch.chdir(tmp_path)
     for layer in (layering.RUFF, layering.DPRINT, layering.PYREFLY):
         _write(tmp_path / layer.base_path, (_CONFIGS_DIR / layer.base).read_text(encoding="utf-8"))
