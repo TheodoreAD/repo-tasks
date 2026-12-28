@@ -1,5 +1,5 @@
 ---
-status: planned
+status: landed
 updated: 2026-12-28
 source_repo: personal/agent-skills
 source_session: 2334385f-47f6-47ea-8a3d-6f18dfeca373.jsonl
@@ -58,9 +58,9 @@ in 50 s.
 
 ## Not known
 
-- [UNVERIFIED: what holds the processes back. Something at normal priority on the efficiency cores,
-  where Windows keeps processes without a window, would fit; it was not looked at.]
-- [UNVERIFIED: that the suite gets faster by as much as a process start does.]
+- Not known: what holds the processes back. Something at normal priority on the efficiency cores,
+  where Windows keeps processes without a window, would fit; it was not looked at.
+- That a suite gets faster: measured, under "Done" below.
 
 ## Done, 2026-12-28
 

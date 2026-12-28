@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-21
+status: blocked on the user's answers to its three scoping questions
+updated: 2026-12-28
 source_repo: a private repo
 source_session: 68a986ad-1e2d-441a-90a7-f274f9225e03.jsonl
 source_moment: 2026-12-13T00:17:00Z

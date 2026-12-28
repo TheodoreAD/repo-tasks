@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-27
+status: blocked on the user's word to make develop the default branch
+updated: 2026-12-28
 ---
 
 # Gitflow for this repository
