@@ -131,6 +131,25 @@ Git-as-artifact-store, no PyPI either way. Under this pinned path, `uv.lock` fre
 repo-tasks` (or
 a pinned `@<tag>` bump) plus a committed lockfile change, not automatically.
 
+### Trying a branch before it is released
+
+Any branch (a feature branch, `develop`, a hotfix) installs as the global tool, from a checkout you
+have or from GitHub once the branch is pushed:
+
+```shell
+uv tool install --force --with-executables-from invoke <path of a checkout>
+uv tool install --force --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@<branch>'
+```
+
+The install replaces the one every repository on the machine uses, so go back when you have
+finished: `inv repo-tasks.update` installs the latest release again. A path is copied as it stands
+at that moment, so run the command again after a change. `inv repo-tasks.status` says which version
+is active.
+
+In another project, a branch build needs no release either: `inv dist.build --dev` (and
+`docker.build --dev`, `helm.package --dev`) stamps a version derived from git on any branch without
+committing, and `inv venv.install-wheel` puts a built wheel into the project's `.venv`.
+
 ## Using
 
 ```python

@@ -1,6 +1,6 @@
 ---
-status: in-progress
-updated: 2026-12-23
+status: planned
+updated: 2026-12-28
 source_repo: personal/herdr-tsukimori
 source_session: d347580a-439a-4516-a33f-b567891699c1.jsonl
 source_moment: 2026-12-23T16:17:00Z

@@ -286,7 +286,7 @@ def test_coverage_never_sets_a_threshold(c, tmp_cwd):
 
 
 def test_coverage_is_not_a_gate_step():
-    assert testing.coverage not in quality.check.pre
+    assert testing.coverage not in [step.run for step in quality._CHECKS]
 
 
 def test_unit_preflights_pytest_itself(monkeypatch):

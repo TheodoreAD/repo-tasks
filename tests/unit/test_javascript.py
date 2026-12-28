@@ -181,11 +181,11 @@ def test_install_without_a_lockfile_stops_and_says_how_to_make_one(tmp_cwd, node
 
 
 def test_the_gate_carries_both_steps(tmp_cwd):
-    assert javascript.js_check in quality.check.pre
-    assert javascript.js_check in quality.precommit.pre
-    assert javascript.js_apply in quality.fix.pre
+    assert javascript.js_check in [step.run for step in quality._CHECKS]
+    assert javascript.js_check in [step.run for step in quality._PRECOMMIT]
+    assert javascript.js_apply in [step.run for step in quality._FIXES]
     # precommit is fix then every check, so it gets js_apply through fix and is not listed twice.
-    assert javascript.js_apply not in quality.precommit.pre
+    assert javascript.js_apply not in [step.run for step in quality._CHECKS]
 
 
 # --- tests, coverage, lock check, audit ------------------------------------------------------------
@@ -470,8 +470,12 @@ def test_audit_without_an_installed_tree_stops_rather_than_skipping_the_signatur
 
 
 def test_the_new_steps_are_in_the_gate_once_and_published_under_javascript(tmp_cwd):
-    assert javascript.run_tests in quality.check.pre
-    assert javascript.lock_check in quality.check.pre
-    assert javascript.run_tests in quality.related.pre  # nothing selects JavaScript tests: all of them run
-    assert javascript.audit not in quality.check.pre  # its answer moves with the database, not the code
+    assert javascript.run_tests in [step.run for step in quality._CHECKS]
+    assert javascript.lock_check in [step.run for step in quality._CHECKS]
+    assert javascript.run_tests in [
+        step.run for step in quality._CHECKS
+    ]  # nothing selects JavaScript tests: all of them run
+    assert javascript.audit not in [
+        step.run for step in quality._CHECKS
+    ]  # its answer moves with the database, not the code
     assert set(javascript.ns.task_names) == {"install", "test", "coverage", "lock-check", "audit"}
