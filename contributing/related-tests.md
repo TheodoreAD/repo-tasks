@@ -390,18 +390,26 @@ the wrong place regardless: the question is about this machine, not this repo.]
   - [DECISION: Windows stopped lowering on 2026-12-28. It was there so that an editor stays
     responsive. Measured that day, 20 logical cores at 29% load, 14 starts each in turns: below
     normal, `git --version` took 1,211 ms in the mean against 55 ms at normal, 9.6 s at worst, and
-    `cmd /c exit` 66 ms against 15 ms. A suite that starts git thousands of times held its slot for a
-    quarter of an hour, with every other run waiting behind it. The number of workers is what keeps
-    the machine usable.]
+    `cmd /c exit` 66 ms against 15 ms. A suite that starts git thousands of times held its slot for
+    a quarter of an hour, with every other run waiting behind it. The number of workers is what
+    keeps the machine usable.]
+  - On one slot the same day, this repo's related and version integration files in turns: 68 and 60
+    s at normal priority, 145 and 144 s below it. The package's temperature did not differ beyond
+    the other load's: median 58 and 64 C against 62 and 64, highest 67 and 72 against 73 and 72.
 - **A slot is a file** created with `O_EXCL`, holding the pid, label, start time and the workers
   granted; waiters queue first come, first served. A holder whose process is gone, one older than
   six hours (a reused pid), and a file never finished being written are reaped by the next run to
   look. `tests/integration/test_ledger_integration.py` proves the two that need real processes: six
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
-- **A timeout runs anyway, unless the repo asks to stop.** `[ledger] on-timeout = "fail"` in
-  `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`, ends such a run with exit code 3. For a
-  repo where going ahead unslotted is what stalls the machine. An unreadable ledger directory still
-  runs.
+- **A timeout runs anyway, unless the repo asks to stop or to wait.** `[ledger] on-timeout = "fail"`
+  in `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT=fail`, ends such a run with exit code 3.
+  For a repo where going ahead unslotted is what stalls the machine. An unreadable ledger directory
+  still runs.
+- **`"wait"` never runs without a slot** (the same key and variable): no timeout, and a state
+  directory that cannot be read or written is said and tried again. For a machine where one run
+  outside the limit costs more than a run that waits: on the busiest night queues passed the 1800 s
+  timeout. `REPO_TASKS_LEDGER_ON_TIMEOUT=wait` in the user's environment turns it on for every repo.
+  The default stays "run".
 - **Advisory by default, and never a reason for a gate to fail.** A run that waits past
   `REPO_TASKS_LEDGER_TIMEOUT` (1800 s) says so and runs anyway; a state directory that cannot be
   read or written prints one `[ledger] unavailable` line and the run goes ahead without a slot. The
@@ -419,8 +427,8 @@ limiter and a run on this one may together pass either limit.
 
 Where it differs from the game repo's limiter: a run past its timeout goes ahead unless the repo
 says to stop; there is no separate count of slots beside the workers; and the type checkers' own
-threads are not counted. The `BASE_BRANCH = "main"` constant was not
-ported either: `test.related` detects the base, reading the declared trunk first.
+threads are not counted. The `BASE_BRANCH = "main"` constant was not ported either: `test.related`
+detects the base, reading the declared trunk first.
 
 ## Full speed on Windows
 
@@ -445,8 +453,8 @@ same question, how much of the machine a run takes, and it is independent of the
   environment.]
 - **Never a reason for a run to fail**: a refused call, or one that raises, is said once and the run
   goes on.
-- **The priority is a different thing.** The switch leaves it alone (the priority class read the same
-  before and after the call), and the budget of workers is the same.
+- **The priority is a different thing.** The switch leaves it alone (the priority class read the
+  same before and after the call), and the budget of workers is the same.
 - **What it gains depends on where the tests spend their time.** 2026-12-25, two other projects,
   three runs each way in turns on a busy machine: tests that run inside the pytest process went from
   a median of 55 s to 19 s (1,733 tests) and from 58 s to 21 s (1,210 tests); 188 tests that spend
