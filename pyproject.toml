@@ -38,8 +38,7 @@ repo_tasks_ledger = "repo_tasks_pytest.plugin"
 # so its contents are public API in a way no other group's are. Named for its owner so it doesn't
 # read as "the quality tier" and get folded into dev like everything else was.
 repo-tasks-quality = [
-  "basedpyright>=1.39.10",
-  # The successor to basedpyright, whose maintainer put it in maintenance mode on 2026-11-24. Capped
+  # The type checker. Capped
   # below 1.6 because the shipped `pyrefly-base.toml` carries `required-version = ">=1.5.3,<1.6"`:
   # 1.6 adds error kinds the file cannot name yet, and a floating pin would fail every consumer's
   # type step on the day it released. See contributing/type-checker-selection.md.

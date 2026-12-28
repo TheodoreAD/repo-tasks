@@ -5,15 +5,15 @@ run with a `FAIL` line naming it (see `FailureNoteLocal`).
 
     ruff check . | ok | 0.0s | All checks passed!
     ruff format . | ok | 0.0s | 1 file reformatted
-    basedpyright | ok | 2.5s | 0 errors, 0 warnings, 0 notes
+    pyrefly | ok | 2.5s | 0 errors, 0 warnings, 0 notes
     pytest | ok | 1.4s | 592 passed in 1.30s
     quality.check | PASS | 15 steps | 4.4s
 
 and on a failure, the command's output replayed whole between its line and the verdict:
 
-    basedpyright | FAIL | exit=1 | 3.1s
-    <everything basedpyright printed>
-    FAIL | basedpyright | exit=1 (output above)
+    pyrefly | FAIL | exit=1 | 3.1s
+    <everything pyrefly printed>
+    FAIL | pyrefly | exit=1 (output above)
 
 `contributing/quality-gate.md` carries the decisions; the short version of each is here because
 this file is where someone lands when the output surprises them.
@@ -185,13 +185,13 @@ class _Ordered(Local):
     a traceback above its own `pytest` header, so the wrong step looked as if it had failed."""
 
     # pyrefly: ignore[missing-override-decorator]
-    def start(self, command: str, shell: str, env: dict[str, str]) -> None:  # pyright: ignore[reportImplicitOverride]
+    def start(self, command: str, shell: str, env: dict[str, str]) -> None:
         sys.stdout.flush()
         sys.stderr.flush()
         super().start(command, shell, env)
 
     # pyrefly: ignore[missing-override-decorator]
-    def send_interrupt(self, interrupt: KeyboardInterrupt) -> None:  # pyright: ignore[reportImplicitOverride]
+    def send_interrupt(self, interrupt: KeyboardInterrupt) -> None:
         _interrupts.append(interrupt)
         super().send_interrupt(interrupt)
 
@@ -213,7 +213,7 @@ class FailureNoteLocal(_Ordered):
     `warn=True` caller owns its exit code, as there."""
 
     # pyrefly: ignore[missing-override-decorator]
-    def run(self, command: str, **kwargs: object) -> Result:  # pyright: ignore[reportImplicitOverride]
+    def run(self, command: str, **kwargs: object) -> Result:
         if not kwargs.get("echo") or "hide" in kwargs:
             return super().run(command, **kwargs)
         result = super().run(command, **{**kwargs, "warn": True})
@@ -236,11 +236,11 @@ class ReportingLocal(_Ordered):
     Anything else — an internal `hide=True` query, or a caller that named `hide` itself — is passed
     to `Local` untouched, so this class changes nothing about how those commands behave."""
 
-    # No `@typing.override`: it lands in 3.12 and this package's floor is 3.11 (pyrightconfig.json,
+    # No `@typing.override`: it lands in 3.12 and this package's floor is 3.11 (pyrefly.toml,
     # pyproject's requires-python), so the decorator would not import on the oldest interpreter the
     # gate type-checks against.
     # pyrefly: ignore[missing-override-decorator]
-    def run(self, command: str, **kwargs: object) -> Result:  # pyright: ignore[reportImplicitOverride]
+    def run(self, command: str, **kwargs: object) -> Result:
         # Raw kwargs, before invoke folds them into config defaults: membership is the signal, and
         # `hide=False` has to stay distinguishable from an absent `hide`.
         if not kwargs.get("echo") or "hide" in kwargs:

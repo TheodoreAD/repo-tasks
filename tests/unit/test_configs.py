@@ -3,7 +3,6 @@ installed-package source, exercised via the default no-source-override path) plu
 --source local: override, which is also what the two-primitive authoring workflow
 (configs.pull --source local:<path>, then configs-promote) actually relies on."""
 
-import re
 import shutil
 import tomllib
 from pathlib import Path
@@ -25,36 +24,26 @@ _MINIMAL_PYPROJECT = '[project]\nname = "x"\nversion = "0.1.0"\n\n[dependency-gr
 
 def test_pull_materializes_every_underived_file_verbatim_from_installed_package(c, tmp_cwd):
     configs.pull.body(c, source=None)
-    # Verbatim for everything `_derive_for_project` does not touch, pyrightconfig.json's `include`
-    # among it: that used to be filtered per consumer to the entries that existed (a literal path
-    # that doesn't exist is a hard basedpyright error), which made root and package diverge and let
-    # `configs.promote` ship the narrowed list back as canonical. The shipped globs tolerate
-    # absence, so nothing about `include` is resolved any more.
+    # Verbatim for everything `_derive_for_project` does not touch.
     for name in configs._CONFIG_FILES:
         pulled = (tmp_cwd / name).read_text(encoding="utf-8")
         canonical = (configs._source_dir(None) / name).read_text(encoding="utf-8")
         assert pulled == configs._derive_for_project(name, canonical, tmp_cwd)
-        if name not in {"pyrightconfig.json", "pytest.ini"}:
+        if name != "pytest.ini":
             assert pulled == canonical
 
 
-def test_pull_derives_python_version_from_the_consumers_requires_python(c, tmp_cwd, write_pyproject):
+def test_pull_writes_a_pyrefly_toml_with_the_consumers_floor(c, tmp_cwd, write_pyproject):
     write_pyproject(tmp_cwd, version=None, requires_python=">=3.13")
     configs.pull.body(c, source=None)
-    assert '"pythonVersion": "3.13",' in (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
+    assert 'python-version = "3.13"' in (tmp_cwd / "pyrefly.toml").read_text(encoding="utf-8")
 
 
-def test_pull_omits_python_version_entirely_when_the_consumer_declares_no_floor(c, tmp_cwd, write_pyproject):
-    # Not "fall back to repo-tasks' own floor": that is the failure the shipped ruff.toml's
-    # `target-version` pin was deleted for — a floor nobody in that project chose. With the key
-    # absent basedpyright infers the interpreter it finds, which is what it did before this
-    # derivation existed, and a package with no `requires-python` is broken independently of us.
-    write_pyproject(tmp_cwd, version=None)
+def test_pull_names_a_retired_config_the_repo_still_has_and_leaves_it(c, tmp_cwd, capsys):
+    (tmp_cwd / "pyrightconfig.json").write_text("{}\n", encoding="utf-8")
     configs.pull.body(c, source=None)
-    text = (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
-    assert "pythonVersion" not in text
-    # The removal must not strand a comma or leave the JSON otherwise unparseable.
-    assert '"typeCheckingMode": "recommended",\n' in text
+    assert "pyrightconfig.json is no longer read" in capsys.readouterr().out
+    assert (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8") == "{}\n"
 
 
 def _lock(tmp_cwd: Path, *extra: str, dependencies: str = 'dependencies = [{ name = "anyio" }]') -> None:
@@ -92,12 +81,6 @@ def test_anyio_behind_a_group_nobody_syncs_does_not_count(c, tmp_cwd, write_pypr
     assert ("anyio_mode = auto" in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")) is expected
 
 
-def test_the_shipped_type_checker_reads_a_src_project_from_its_source(c, tmp_cwd):
-    # With `extraPaths` set, basedpyright stops adding `src` itself and reads the installed copy.
-    configs.pull.body(c, source=None)
-    assert '"extraPaths": [".", "src"],' in (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
-
-
 def test_pull_drops_anyio_mode_when_the_consumer_has_no_lock(c, tmp_cwd):
     # The shipped `addopts` carries --strict-config, so an unrecognised key is exit 4 with no test
     # executed rather than a warning — this is the branch that keeps a global-uv-tool consumer's
@@ -113,21 +96,16 @@ def test_project_resolves_anyio_is_not_fooled_by_a_prefixed_package_name(tmp_cwd
     assert configs._project_resolves_anyio(tmp_cwd) is False
 
 
-def test_restore_derived_lines_keeps_the_packages_own_python_version():
-    # The promote guard. A root copy pulled in a repo whose floor is 3.13 must not carry that 3.13
-    # back into the packaged placeholder every consumer then derives from.
-    package = '{\n  "pythonVersion": "3.11",\n  "reportAny": "error"\n}\n'
-    root = '{\n  "pythonVersion": "3.13",\n  "reportAny": "warning"\n}\n'
-    restored = configs.restore_derived_lines(root, package)
-    assert restored == '{\n  "pythonVersion": "3.11",\n  "reportAny": "warning"\n}\n'
+def test_restore_derived_lines_keeps_everything_but_the_derived_line():
+    package = "[pytest]\nanyio_mode = auto\naddopts = -ra\n"
+    root = "[pytest]\nanyio_mode = auto\naddopts = -q\n"
+    assert configs.restore_derived_lines(root, package) == root
 
 
 def test_restore_derived_lines_refuses_when_one_side_lacks_the_line_entirely():
-    # Presence differing means the promoting repo declares no floor while the package does; nothing
+    # Presence differing means the promoting repo resolves no AnyIO while the package does; nothing
     # here knows where in the file the missing line belongs, so the caller has to refuse.
-    root = '{\n  "reportAny": "error"\n}\n'
-    package = '{\n  "pythonVersion": "3.11",\n  "reportAny": "error"\n}\n'
-    assert configs.restore_derived_lines(root, package) is None
+    assert configs.restore_derived_lines("[pytest]\n", "[pytest]\nanyio_mode = auto\n") is None
 
 
 def test_restore_derived_lines_leaves_an_underived_file_untouched():
@@ -135,55 +113,8 @@ def test_restore_derived_lines_leaves_an_underived_file_untouched():
     assert configs.restore_derived_lines(text, "line-length = 100\n") == text
 
 
-def test_shipped_pyright_include_entries_tolerate_absence():
-    # Every entry must be a glob in its last segment — `tests*`, not `tests` or `tests/**`: only
-    # that shape exits 0 when nothing matches (measured against basedpyright 1.39.10), and it is
-    # the entire reason pull can be verbatim. A literal entry would exit 3 in any consumer that
-    # lacks the path.
-    text = (configs._source_dir(None) / "pyrightconfig.json").read_text(encoding="utf-8")
-    include = re.search(r'"include":\s*\[([^\]]*)\]', text)
-    assert include is not None
-    entries: list[str] = re.findall(r'"([^"]+)"', include.group(1))
-    assert entries
-    for entry in entries:
-        # Split, not one composite assertion: the two halves fail for different reasons — a literal
-        # entry (exit 3 where the path is absent) versus a nested one (the glob stops anchoring) —
-        # and a combined assert reports neither.
-        assert entry.endswith("*"), entry
-        assert "/" not in entry, entry
-
-
-def test_the_derivation_can_find_the_shipped_include_line():
-    """The guard that keeps `extra-include` from silently doing nothing: `_extend_include` edits the
-    line only if `_INCLUDE_RE` matches it, so a reformatted shipped file would pull unchanged."""
-    text = (configs._source_dir(None) / "pyrightconfig.json").read_text(encoding="utf-8")
-    assert configs.include_entries(text) == ["src*", "tests*", "tasks*"]
-
-
-def test_pull_appends_declared_extra_include_entries(c, tmp_cwd):
-    (tmp_cwd / "repo-tasks.toml").write_text('[pyright]\nextra-include = ["template*"]\n', encoding="utf-8")
-    configs.pull.body(c, source=None)
-    text = (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
-    assert '"include": ["src*", "tests*", "tasks*", "template*"],\n' in text
-    assert configs.include_entries(text) == ["src*", "tests*", "tasks*", "template*"]
-
-
-def test_pull_leaves_include_byte_identical_without_a_declaration(c, tmp_cwd):
-    configs.pull.body(c, source=None)
-    assert '"include": ["src*", "tests*", "tasks*"],\n' in (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
-
-
-def test_restore_derived_lines_keeps_the_packages_own_include():
-    """The promote guard for the new derived line: a repo declaring extra trees must not ship them
-    back as every consumer's `include`, the bug that made `include` verbatim in the first place."""
-    package = '{\n  "include": ["src*", "tests*"],\n  "reportAny": "error"\n}\n'
-    root = '{\n  "include": ["src*", "tests*", "template*"],\n  "reportAny": "warning"\n}\n'
-    restored = configs.restore_derived_lines(root, package)
-    assert restored == '{\n  "include": ["src*", "tests*"],\n  "reportAny": "warning"\n}\n'
-
-
 def _include_repo(tmp_cwd: Path, include: str, toml: str, *files: str) -> MockContext:
-    (tmp_cwd / "pyrightconfig.json").write_text(f'{{\n  "include": [{include}],\n}}\n', encoding="utf-8")
+    (tmp_cwd / "pyrefly.toml").write_text(f"project-includes = [{include}]\n", encoding="utf-8")
     if toml:
         (tmp_cwd / "repo-tasks.toml").write_text(toml, encoding="utf-8")
     listing = "".join(f"{file}\n" for file in files)
@@ -204,32 +135,20 @@ def test_check_include_names_an_uncovered_tree_and_the_line_that_fixes_it(tmp_cw
         configs.check_include.body(c)
     out = capsys.readouterr().out
     assert "template: 2 tracked .py file(s), never checked" in out
-    assert '[pyright] extra-include = ["template*"]' in out
+    assert 'add ["template*"] to project-includes in pyrefly.toml' in out
     # And the opt-out, since a probe script under plans/ is the other common finding.
-    assert '[pyright] unchecked = ["template*"]' in out
-    assert "inv configs.pull" in out
-
-
-def test_check_include_says_when_a_declared_tree_is_not_pulled_yet(tmp_cwd, capsys):
-    """It reads the file in effect, so the pending state is visible rather than reported as a gap
-    the user has already declared."""
-    c = _include_repo(tmp_cwd, '"src*"', '[pyright]\nextra-include = ["template*"]\n', "template/tasks.py")
-    with pytest.raises(Exit):
-        configs.check_include.body(c)
-    out = capsys.readouterr().out
-    assert "declared in repo-tasks.toml but not pulled yet" in out
-    assert "extra-include = [" not in out  # nothing new to declare
+    assert '[typecheck] unchecked = ["template*"]' in out
 
 
 def test_check_include_does_not_fail_on_a_tree_left_unchecked_by_declaration(tmp_cwd, capsys):
-    c = _include_repo(tmp_cwd, '"src*"', '[pyright]\nunchecked = ["plans*"]\n', "src/a.py", "plans/probe/x.py")
+    c = _include_repo(tmp_cwd, '"src*"', '[typecheck]\nunchecked = ["plans*"]\n', "src/a.py", "plans/probe/x.py")
     configs.check_include.body(c)
     assert "plans: 1 tracked .py file(s), unchecked by declaration" in capsys.readouterr().out
 
 
-def test_check_include_noops_without_a_pyrightconfig(tmp_cwd, capsys):
+def test_check_include_noops_without_a_pyrefly_toml(tmp_cwd, capsys):
     configs.check_include.body(MockContext())
-    assert "no pyrightconfig.json" in capsys.readouterr().out
+    assert "no pyrefly.toml" in capsys.readouterr().out
 
 
 def _drifted_names() -> list[str]:
@@ -248,13 +167,6 @@ def test_pull_in_an_empty_repo_writes_the_bases_and_the_stubs_that_extend_them(c
     # None of the old root copies: those would be a second file to keep in step with the base.
     assert not (tmp_cwd / "pyrefly-base.toml").exists()
     assert not (tmp_cwd / "biome-base.json").exists()
-
-
-def test_pull_never_writes_a_pyrefly_toml_because_having_one_is_what_adopts_pyrefly(c, tmp_cwd):
-    configs.pull.body(c, source=None)
-
-    assert not (tmp_cwd / "pyrefly.toml").exists()
-    assert (tmp_cwd / ".repo-tasks" / "pyrefly-base.toml").is_file()
 
 
 @pytest.mark.parametrize("name", ["ruff.toml", "dprint.json", "pyrefly.toml"])
@@ -417,8 +329,8 @@ def test_diff_reports_up_to_date_when_matching(c, tmp_cwd, capsys):
 
 
 def test_diff_applies_the_same_derivation_so_a_derived_file_never_reports_drift(c, tmp_cwd, capsys):
-    # The invariant the whole derivation rests on. `pull` writes a pyrightconfig.json and pytest.ini
-    # that differ from the packaged copies by construction, so a `diff` comparing against those
+    # The invariant the whole derivation rests on. `pull` writes a pytest.ini
+    # that differs from the packaged copy by construction, so a `diff` comparing against those
     # copies would report drift forever and the next `pull` would "fix" nothing. Both declarations
     # are non-default here (3.13, and a lock with AnyIO) so the test fails if either side silently
     # falls back to the packaged text.
@@ -432,7 +344,7 @@ def test_diff_applies_the_same_derivation_so_a_derived_file_never_reports_drift(
     configs.pull.body(c, source=None)
     configs.diff.body(c, source=None)
     assert "up to date" in capsys.readouterr().out
-    assert '"pythonVersion": "3.13",' in (tmp_cwd / "pyrightconfig.json").read_text(encoding="utf-8")
+    assert 'python-version = "3.13"' in (tmp_cwd / "pyrefly.toml").read_text(encoding="utf-8")
     assert "anyio_mode = auto" in (tmp_cwd / "pytest.ini").read_text(encoding="utf-8")
 
 
@@ -656,7 +568,7 @@ def _dev_names(text: str, table: str = "dependency-groups") -> set[str]:
 
 def _table(text: str, dotted: str) -> dict[str, object]:
     """One table out of a parsed pyproject, by dotted path — `tomllib` returns `Any` and this repo's
-    pyright config rejects that, so the cast happens once here instead of at every call site."""
+    type check rejects that, so the cast happens once here instead of at every call site."""
     node = cast(dict[str, object], tomllib.loads(text))
     for segment in dotted.split("."):
         node = cast(dict[str, object], node[segment])
@@ -736,7 +648,7 @@ def test_ensure_deps_ignores_a_dev_array_outside_dependency_groups(tmp_cwd):
     configs.ensure_deps.body(MockContext(run=Result(exited=1)))
     text = (tmp_cwd / "pyproject.toml").read_text(encoding="utf-8")
     assert _dev_names(text, "tool.pdm.dev-dependencies") == {"something-else"}
-    assert "basedpyright" in _dev_names(text)
+    assert "pyrefly" in _dev_names(text)
 
 
 # The shape the old splice produced: entries written inside the `"a[store]"` string.

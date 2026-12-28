@@ -23,7 +23,7 @@ roots = ["config/herdr-app"]
 
 [DECISION: **roots are declared, not found.** A scan for `package.json` finds the one inside a
 vendored upstream tree, a test fixture or a docs theme, and puts a repo's gate in charge of code it
-does not own. `[pyright] unchecked` is a declaration for the same reason, and
+does not own. `[typecheck] unchecked` is a declaration for the same reason, and
 [`consumer-sweep.md`](consumer-sweep.md) records three derived lists that each assumed a path shape
 some consumer lacked.]
 

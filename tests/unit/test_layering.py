@@ -67,7 +67,7 @@ def test_no_shipped_base_names_a_path_relative_to_the_repo_root(layer):
 def test_no_shipped_base_says_what_a_repo_checks(layer):
     """A base holds no include list, which differs per repo and which a tool resolves against the
     wrong directory — the Biome base whose `files.includes` matched nothing while a file was broken
-    (measured 2026-12-21), and the basedpyright child that analysed zero files. What is checked is the
+    (measured 2026-12-21), and a type checker child that analysed zero files. What is checked is the
     repo's own file's to say."""
     data = layering.parse_config(layer, layering.packaged_text(layer.base)) or {}
     files = cast(dict[str, object], data.get("files", {}))
@@ -113,10 +113,9 @@ def test_biome_spells_the_path_with_a_dot_slash_or_dot_dot_because_a_bare_one_fa
     assert layering.base_reference(RUFF, Path("ruff.toml")) == ".repo-tasks/ruff-base.toml"
 
 
-def test_pyrefly_has_no_stub_because_having_a_pyrefly_toml_is_what_adopts_it():
-    assert PYREFLY.seeded_by_pull is False
-    with pytest.raises(ValueError, match=r"typecheck\.adopt"):
-        layering.stub_text(PYREFLY, Path("pyrefly.toml"))
+def test_the_pyrefly_stub_extends_the_base():
+    stub = layering.stub_text(PYREFLY, Path("pyrefly.toml"))
+    assert 'extends = ".repo-tasks/pyrefly-base.toml"' in stub
 
 
 @pytest.mark.parametrize(
@@ -230,17 +229,18 @@ def test_migrate_names_what_an_edited_file_dropped_from_the_base(tmp_cwd, capsys
     assert "only in the base" in capsys.readouterr().out
 
 
-def test_migrate_writes_the_stub_where_the_file_is_absent_but_never_a_pyrefly_toml(tmp_cwd):
+def test_migrate_writes_the_stub_where_the_file_is_absent(tmp_cwd):
     c = _context()
     _pulled(c, tmp_cwd)
     (tmp_cwd / "ruff.toml").unlink()
     (tmp_cwd / "dprint.json").unlink()
+    (tmp_cwd / "pyrefly.toml").unlink()
 
     configs.migrate.body(c)
 
     assert layering.extends_base(RUFF, Path("ruff.toml"))
     assert layering.extends_base(DPRINT, Path("dprint.json"))
-    assert not (tmp_cwd / "pyrefly.toml").exists()
+    assert layering.extends_base(PYREFLY, Path("pyrefly.toml"))
 
 
 def test_migrate_is_idempotent_and_the_second_run_changes_nothing(tmp_cwd, capsys):
@@ -298,17 +298,6 @@ def test_migrate_keeps_an_old_root_base_somebody_edited(tmp_cwd, capsys):
 
     assert (tmp_cwd / "pyrefly-base.toml").read_text(encoding="utf-8") == "# edited\n"
     assert "differs from what was shipped" in capsys.readouterr().out
-
-
-def test_migrate_leaves_a_repo_that_has_not_adopted_pyrefly_alone(tmp_cwd, capsys):
-    c = _context()
-    _pulled(c, tmp_cwd)
-    capsys.readouterr()
-
-    configs.migrate.body(c)
-
-    assert not (tmp_cwd / "pyrefly.toml").exists()
-    assert "adopted deliberately" in capsys.readouterr().out
 
 
 def test_migrate_points_a_javascript_roots_biome_json_at_the_new_base(tmp_cwd):

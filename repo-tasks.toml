@@ -12,7 +12,7 @@
 # here — see contributing/consumer-sweep.md. Where the checkouts live is machine-local and comes from
 # $REPO_TASKS_PROJECTS_ROOT, defaulting to the parent of this repo's main checkout.
 
-[pyright]
+[typecheck]
 # plans/ holds a plan's evidence scripts: probes rather than product code, deleted with the plan
 # when it retires, and not written to pass the gate's type check. `inv configs.check-include`
 # reports it as unchecked by declaration instead of as a gap.

@@ -102,7 +102,7 @@ def _runner_finding(c: Context) -> Finding:
     failure `contributing/quality-gate.md` records as "nothing says so"."""
     installed: object
     try:
-        installed = c.config["runners"]["local"]  # pyright: ignore[reportAny]
+        installed = c.config["runners"]["local"]
     except KeyError:
         installed = None
     if installed is ReportingLocal:

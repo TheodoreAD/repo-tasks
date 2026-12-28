@@ -8,12 +8,9 @@ can extend another file:
   `.repo-tasks/<tool>-base.<ext>` and overwritten by every pull; the tool's own canonical file in the
   repo (`ruff.toml`, `dprint.json`, `biome.json`, `pyrefly.toml`) is the repo's, extends the base, and is
   never overwritten. A pull writes the file only where it is absent.
-- **Copied** — pyrightconfig.json, pytest.ini, zizmor.yml and .editorconfig, which cannot extend
-  anything. Written to the repo root, verbatim but for three lines, each derived from something the
-  consumer itself declares: pyrightconfig.json's `pythonVersion` from its `requires-python` and its
-  `include` extended by `repo-tasks.toml`'s `[pyright] extra-include`, and pytest.ini's `anyio_mode`
-  from whether its lock resolves AnyIO (see `_derive_for_project`). Everything else is byte-identical to
-  the package copy.
+- **Copied** — pytest.ini, zizmor.yml and .editorconfig, which cannot extend anything. Written to
+  the repo root, verbatim but for one line derived from something the consumer itself declares:
+  pytest.ini's `anyio_mode`, from whether its lock resolves AnyIO (see `_derive_for_project`).
 
 `pull`/`diff` read from the installed package by default, or from `--source git:<url>`/`local:<path>`
 to stage a candidate from elsewhere instead. The reverse direction — promoting a repo's own tuned
@@ -59,22 +56,14 @@ from .layering import (
 )
 from .layering import migrate as migrate_layering
 from .nextsteps import next_steps
-from .projects import (
-    locked_dev_packages,
-    pyright_extra_include,
-    pyright_unchecked,
-    python_floor,
-    tracked_files,
-)
+from .projects import locked_dev_packages, tracked_files, typecheck_unchecked
 from .refusal import Refusal
-from .typecheck import PYREFLY_CONFIG, project_includes, uses_pyrefly
+from .typecheck import PYREFLY_CONFIG, project_includes
 
 # The files copied whole into the repo root. The layered four are not here: they are `layering.py`'s,
 # written into `.repo-tasks/` and extended by a repo-owned file. A file belongs in this list only because
-# its tool cannot extend another (pytest, zizmor, editorconfig) or because the extension does not carry
-# what matters (pyright's `include`); see contributing/config-layering.md.
+# its tool cannot extend another (pytest, zizmor, editorconfig); see contributing/config-layering.md.
 _CONFIG_FILES = [
-    "pyrightconfig.json",
     "pytest.ini",
     "zizmor.yml",
     ".editorconfig",
@@ -167,31 +156,9 @@ def _staged_source(source: str | None) -> Generator[Path]:
             shutil.rmtree(src_dir, ignore_errors=True)
 
 
-# The lines in the shipped configs that are correct for some consumers and wrong for others. Each
-# is anchored to a whole line including its newline, so removing one leaves no blank behind and no
-# dangling comma in the JSON (each sits between other keys, never last).
-_PYTHON_VERSION_RE = re.compile(r'^(?P<indent>[ \t]*)"pythonVersion": "[^"]*",\n', re.MULTILINE)
+# A line in the shipped pytest.ini that is correct for some consumers and wrong for others. Anchored
+# to a whole line including its newline, so removing it leaves no blank behind.
 _ANYIO_MODE_RE = re.compile(r"^anyio_mode = auto\n", re.MULTILINE)
-# pyrightconfig.json's `include`, which the shipped file keeps on one line. Extended rather than
-# removed: a consumer's `[pyright] extra-include` entries are appended to the shipped globs.
-_INCLUDE_RE = re.compile(r'^(?P<indent>[ \t]*)"include": \[(?P<items>[^\]\n]*)\],\n', re.MULTILINE)
-
-
-def _extend_include(text: str, extra: list[str]) -> str:
-    """`text` with `extra` appended to its `include` line, each JSON-quoted. Unchanged when there
-    is nothing to add, so a consumer declaring nothing gets the shipped line byte for byte."""
-    if not extra:
-        return text
-    added = ", ".join(json.dumps(entry) for entry in extra)
-    return _INCLUDE_RE.sub(lambda m: f'{m["indent"]}"include": [{m["items"]}, {added}],\n', text, count=1)
-
-
-def include_entries(text: str) -> list[str] | None:
-    """The `include` globs a pyrightconfig.json's text declares, or None when the line is not in
-    the shape the shipped file writes. Read with the derivation's own pattern rather than a JSON
-    parser, since the file carries comments."""
-    match = _INCLUDE_RE.search(text)
-    return cast(list[str], json.loads(f"[{match['items']}]")) if match else None
 
 
 def _project_resolves_anyio(root: Path) -> bool:
@@ -210,47 +177,33 @@ def _project_resolves_anyio(root: Path) -> bool:
 
 
 def _derive_for_project(name: str, text: str, root: Path) -> str:
-    """A canonical config file's text with its per-consumer lines resolved against `root`.
+    """A canonical config file's text with its per-consumer line resolved against `root`.
 
     Derivation, not preservation: the result stays fully determined by the packaged copy plus
     something the project itself declares, so `diff` applies this same function before comparing and
     a correctly-derived file never reports drift — and "why does this repo's config differ" keeps
     one answer. A pull that preserved hand-edits would give that question two, and leave `diff`
     nothing to check against. Every other shipped file is still copied verbatim."""
-    if name == "pyrightconfig.json":
-        text = _extend_include(text, pyright_extra_include(root))
-        floor = python_floor(root)
-        if floor is None:
-            return _PYTHON_VERSION_RE.sub("", text)
-        return _PYTHON_VERSION_RE.sub(lambda m: f'{m.group("indent")}"pythonVersion": "{floor}",\n', text)
     if name == "pytest.ini" and not _project_resolves_anyio(root):
         return _ANYIO_MODE_RE.sub("", text)
     return text
 
 
 def restore_derived_lines(root_text: str, package_text: str) -> str | None:
-    """`root_text` with every derived line put back to the packaged copy's own value — or None when
-    the two disagree about whether such a line is present at all. `include` is one of them since
-    consumers can extend it: without restoring it, promoting from a repo that declares
-    `[pyright] extra-include` would ship its trees as everyone's, the bug that made `include` verbatim
-    in the first place.
+    """`root_text` with the derived line put back to the packaged copy's own value — or None when
+    the two disagree about whether such a line is present at all.
 
     The guard for the promote direction (`configs.promote` in this repo's tasks.py). `pull` resolves
-    those lines against whatever the repo running it declares, so promoting a root file verbatim
-    would ship *this* repo's floor, and its AnyIO situation, to every consumer as the new canonical
-    value — reintroducing "one repo decides everyone's floor", the exact bug the derivation exists
-    to end, by the back door. Everything else in the file promotes normally.
+    that line against whatever the repo running it declares, so promoting a root file verbatim would
+    ship *this* repo's AnyIO situation to every consumer as the new canonical value. Everything else
+    in the file promotes normally.
 
-    None rather than a guess when a line is present on one side only: that means the promoting repo
-    declares no floor (or no AnyIO) while the package declares one, and nothing here knows where in
-    the file to re-insert the missing line. The caller refuses and says so."""
-    for pattern in (_PYTHON_VERSION_RE, _ANYIO_MODE_RE, _INCLUDE_RE):
-        root_match = pattern.search(root_text)
-        package_match = pattern.search(package_text)
-        if (root_match is None) != (package_match is None):
-            return None
-        if root_match is not None and package_match is not None:
-            root_text = root_text[: root_match.start()] + package_match.group(0) + root_text[root_match.end() :]
+    None rather than a guess when the line is present on one side only: nothing here knows where in
+    the file to re-insert it. The caller refuses and says so."""
+    root_match = _ANYIO_MODE_RE.search(root_text)
+    package_match = _ANYIO_MODE_RE.search(package_text)
+    if (root_match is None) != (package_match is None):
+        return None
     return root_text
 
 
@@ -484,7 +437,6 @@ def _unconstrained_quality_deps() -> list[str]:
 _GATE_TOOL_DISTRIBUTIONS = {
     "act": "act-bin",
     "actionlint": "actionlint-py",
-    "basedpyright": "basedpyright",
     "dprint": "dprint-py",
     "hadolint": "hadolint-py",
     "pyrefly": "pyrefly",
@@ -573,9 +525,11 @@ _REPORTED_LINES = 6
 _SHADOWED_TABLES = (
     ("ruff", "ruff.toml"),
     ("pytest", "pytest.ini"),
-    ("basedpyright", "pyrightconfig.json"),
-    ("pyright", "pyrightconfig.json"),
+    ("pyrefly", "pyrefly.toml"),
 )
+
+# Files an earlier release wrote that nothing reads now, with what replaced each.
+_RETIRED_FILES = (("pyrightconfig.json", "pyrefly.toml"),)
 
 
 def _report_dropped_lines(name: str, before: str, after: str) -> None:
@@ -603,6 +557,12 @@ def _report_shadowed_tables(root: Path) -> None:
             print(f"[configs.pull] pyproject.toml's [tool.{tool}] is ignored: {name} takes precedence over it")
 
 
+def _report_retired_files(root: Path) -> None:
+    for name, successor in _RETIRED_FILES:
+        if (root / name).exists():
+            print(f"[configs.pull] {name} is no longer read by anything here ({successor} replaced it): delete it")
+
+
 def _write_file(path: Path, text: str) -> None:
     """Write `text` as UTF-8 with LF, creating the folder. Bytes, not `write_text`: on Windows text
     mode turns every "\\n" into "\\r\\n", so a pull rewrote all seven files and `git status` showed
@@ -626,12 +586,11 @@ def pull(c: Context, source: str | None = None):
 
     The bases (ruff-base.toml, dprint-base.json, pyrefly-base.toml, and biome-base.json where this
     repo declares a JavaScript root) go to `.repo-tasks/` and are overwritten. Each tool's own file
-    (ruff.toml, dprint.json, biome.json) is written only where it is absent, as a stub extending its
-    base, and is never overwritten: it is the repo's. pyrefly.toml is not written at all, since having
-    one is what adopts pyrefly (`inv typecheck.adopt`). A repo-owned file that does not extend its base
-    is reported, with `inv configs.migrate` as the next step. Pyrightconfig.json, pytest.ini,
-    zizmor.yml and .editorconfig, which cannot extend anything, are written to the root, overwriting,
-    verbatim except for the lines `_derive_for_project` resolves against what this project declares."""
+    (ruff.toml, dprint.json, pyrefly.toml, biome.json) is written only where it is absent, as a stub
+    extending its base, and is never overwritten: it is the repo's. A repo-owned file that does not
+    extend its base is reported, with `inv configs.migrate` as the next step. pytest.ini, zizmor.yml
+    and .editorconfig, which cannot extend anything, are written to the root, overwriting, verbatim
+    except for the line `_derive_for_project` resolves against what this project declares."""
     with _staged_source(source) as src_dir:
         for name in base_files():
             path = Path(REPO_TASKS_DIR) / name
@@ -649,7 +608,7 @@ def pull(c: Context, source: str | None = None):
             _report_dropped_lines(name, before, derived)
     for layer in _layers():
         for root_file in root_files(layer):
-            if layer.seeded_by_pull and not root_file.exists():
+            if not root_file.exists():
                 _write_file(root_file, stub_text(layer, root_file))
                 print(f"[configs.pull] {root_file.as_posix()} written, extending {layer.base_path} (it is yours now)")
     inactive = inactive_layering()
@@ -657,6 +616,7 @@ def pull(c: Context, source: str | None = None):
     if inactive:
         next_steps(_MIGRATE_STEP)
     _report_shadowed_tables(Path())
+    _report_retired_files(Path())
 
 
 def drifted_config_files(source: str | None) -> list[tuple[str, str, str]]:
@@ -688,7 +648,7 @@ def drifted_config_files(source: str | None) -> list[tuple[str, str, str]]:
         (root_file.as_posix(), "", stub_text(layer, root_file))
         for layer in _layers()
         for root_file in root_files(layer)
-        if layer.seeded_by_pull and not root_file.exists()
+        if not root_file.exists()
     )
     return drift
 
@@ -778,7 +738,7 @@ def diff(c: Context, source: str | None = None):
 
     All of it in one command deliberately: a consumer snapshots the shipped config files and the
     dependency manifest at the same moment and drifts from both the same way, so the check that
-    already reports a stale pyrightconfig.json is the one place a stale dev group should surface
+    already reports a stale pytest.ini is the one place a stale dev group should surface
     too — rather than being discovered from a gate step's exit 127 hours later in CI.
 
     The constraint half was added 2026-09-06, after the name-only comparison let a real fix reach
@@ -821,9 +781,9 @@ def migrate(c: Context):
     second run changes nothing.
 
     Per file: a root file that equals the shipped copy becomes the stub; an absent one is written as
-    the stub (not pyrefly's, which `inv typecheck.adopt` writes); a pyrefly.toml or biome.json that
-    already extended the old root-level base is pointed at the new one, and that base removed if
-    nobody edited it; a file with local edits is **left untouched** and the settings that differ from
+    the stub; a pyrefly.toml or biome.json that already extended the old root-level base is pointed
+    at the new one, and that base removed if nobody edited it; a file
+    with local edits is **left untouched** and the settings that differ from
     the base are listed so they can be moved by hand, and the task then exits 1. Needs the bases
     already in `.repo-tasks/` (`inv configs.pull`). Never touches `.gitignore`, but says when it
     would hide `.repo-tasks/`. See contributing/config-layering.md."""
@@ -919,64 +879,41 @@ def _dev_array(text: str) -> _DevArray | None:
     return _DevArray(key_start=key.start("key"), items_start=key.end(), items_end=closing)
 
 
-_PYRIGHT_CONFIG = Path("pyrightconfig.json")
-
-
-def _checked_trees() -> list[str] | None:
-    """The top-level globs the type checker in effect scans, or None when there is nothing to read
-    yet (said so, not failed: a repo with neither config has not pulled). A repo that has adopted
-    pyrefly is read from its own `pyrefly.toml`; any other from the shipped pyrightconfig.json."""
-    if uses_pyrefly():
-        trees = project_includes()
-        if trees is None:
-            raise Exit(f"[configs.check-include] {PYREFLY_CONFIG} has no `project-includes` array to read", code=1)
-        return trees
-    if not _PYRIGHT_CONFIG.exists():
-        print("[configs.check-include] no pyrightconfig.json — nothing to check (`inv configs.pull` writes one)")
-        return None
-    trees = include_entries(_PYRIGHT_CONFIG.read_text(encoding="utf-8"))
-    if trees is None:
-        raise Exit("[configs.check-include] pyrightconfig.json has no one-line `include` array to read", code=1)
-    return trees
-
-
-def _report_uncovered_in_owned_list(uncovered: dict[str, int]) -> NoReturn:
-    """The advice for a repo that owns its `project-includes`: nothing to pull, so the fix is one
-    edit to that list, or a waiver for a tree left out on purpose."""
+def _report_uncovered(uncovered: dict[str, int]) -> NoReturn:
+    """`project-includes` is the repo's own list, so there is nothing to pull: the fix is one edit to
+    it, or a waiver for a tree left out on purpose."""
     for segment, count in sorted(uncovered.items()):
         print(f"[configs.check-include] {segment}: {count} tracked .py file(s), never checked")
     missing = [f"{segment}*" for segment in sorted(uncovered)]
     next_steps(
         f"to check them: add {json.dumps(missing)} to project-includes in {PYREFLY_CONFIG}",
-        f"or, for any left out on purpose: [pyright] unchecked = {json.dumps(missing)} in repo-tasks.toml",
+        f"or, for any left out on purpose: [typecheck] unchecked = {json.dumps(missing)} in repo-tasks.toml",
     )
     raise Exit(code=1)
 
 
 @task(name="check-include")
 def check_include(c: Context):
-    """Report tracked Python that no type-checker include entry covers — code the checker never
-    reads, and nothing else says so. Reads pyrefly.toml's `project-includes` where this repo has
-    adopted pyrefly, pyrightconfig.json's `include` otherwise. Reads only; exits nonzero when
-    anything is uncovered.
+    """Report tracked Python that no entry of pyrefly.toml's `project-includes` covers — code the
+    checker never reads, and nothing else says so. Reads only; exits nonzero when anything is
+    uncovered.
 
-    `include` is a list of top-level globs by decision (contributing/file-discovery.md), so a new
-    top-level tree is silently unchecked until someone adds it. Found twice: `examples/` here until
-    it moved under `tests/fixtures/`, and `scaffoldapy`'s `template/`, unchecked since it was
-    written. Matching is `fnmatch` on each file's first path segment, which is exactly how the
-    shipped top-level globs select.
+    The list is top-level globs by decision (contributing/file-discovery.md), so a new top-level tree
+    is silently unchecked until someone adds it. Matching is `fnmatch` on each file's first path
+    segment, which is exactly how the top-level globs select.
 
     Not in `quality.check`, settled 2026-09-26: a finding here is fixed by a declaration, not a code
-    change, and the fix is named — `[pyright] extra-include` in `repo-tasks.toml`, then
-    `inv configs.pull`. It reads the file actually in effect rather than what a pull would write, so
-    an entry declared but not yet pulled is reported as exactly that.
+    change, and the fix is named.
 
-    A tree left unchecked on purpose is declared in `[pyright] unchecked` and reported as such
+    A tree left unchecked on purpose is declared in `[typecheck] unchecked` and reported as such
     without failing — needed on this repo's first run, where `plans/` holds a plan's probe script."""
-    entries = _checked_trees()
-    if entries is None:
+    if not Path(PYREFLY_CONFIG).is_file():
+        print(f"[configs.check-include] no {PYREFLY_CONFIG} — nothing to check (`inv configs.pull` writes one)")
         return
-    unchecked = pyright_unchecked()
+    entries = project_includes()
+    if entries is None:
+        raise Exit(f"[configs.check-include] {PYREFLY_CONFIG} has no `project-includes` array to read", code=1)
+    unchecked = typecheck_unchecked()
     uncovered: dict[str, int] = {}
     waived: dict[str, int] = {}
     for file in tracked_files(c, "*.py"):
@@ -987,28 +924,9 @@ def check_include(c: Context):
         bucket[segment] = bucket.get(segment, 0) + 1
     for segment, count in sorted(waived.items()):
         print(f"[configs.check-include] {segment}: {count} tracked .py file(s), unchecked by declaration")
-    if not uncovered:
-        print(f"[configs.check-include] every other tracked .py is covered by {entries}")
-        return
-    if uses_pyrefly():
-        _report_uncovered_in_owned_list(uncovered)
-    declared = set(pyright_extra_include())
-    for segment, count in sorted(uncovered.items()):
-        state = "declared in repo-tasks.toml but not pulled yet" if f"{segment}*" in declared else "never checked"
-        print(f"[configs.check-include] {segment}: {count} tracked .py file(s), {state}")
-    missing = [f"{segment}*" for segment in sorted(uncovered) if f"{segment}*" not in declared]
-    if not missing:
-        next_steps("inv configs.pull")
-        raise Exit(code=1)
-    # Both keys, not just the one that checks the tree: the first consumer run found a `plans/`
-    # probe script in three repos out of five, where leaving it out is the right answer and a
-    # suggestion naming only `extra-include` would have turned the gate red on it.
-    entries_toml = ", ".join(json.dumps(entry) for entry in missing)
-    next_steps(
-        f"to check them: add [pyright] extra-include = [{entries_toml}] to repo-tasks.toml, then inv configs.pull",
-        f"or, for any left out on purpose: [pyright] unchecked = [{entries_toml}] (nothing to pull)",
-    )
-    raise Exit(code=1)
+    if uncovered:
+        _report_uncovered(uncovered)
+    print(f"[configs.check-include] every other tracked .py is covered by {entries}")
 
 
 @task
@@ -1055,13 +973,12 @@ def ensure_deps(c: Context):
             # repo_tasks is deliberately never added to this project's own dependencies (see
             # ensure_deps' docstring) — it's only ever resolvable via the globally-installed
             # `repo-tasks` tool, invisible to a type checker that only sees this project's own
-            # venv, hence the pyright suppression. Same shape scaffoldapy's own template/tasks.py
-            # uses, for the same reason.
-            tasks_content = 'from repo_tasks import ns  # pyright: ignore[reportMissingImports]\n\n__all__ = ["ns"]\n'
+            # venv. The shipped base reads it as `Any` there (`ignore-missing-imports`).
+            tasks_content = 'from repo_tasks import ns\n\n__all__ = ["ns"]\n'
             tasks_py.write_text(tasks_content, encoding="utf-8", newline="\n")
             print("[configs.ensure-deps] created tasks.py")
         # A repo with no pyproject.toml also has none of the canonical tool configs
-        # (ruff.toml/dprint.json/pyrightconfig.json/pytest.ini/.editorconfig) — `inv quality.check`
+        # (ruff.toml/dprint.json/pyrefly.toml/pytest.ini/.editorconfig) — `inv quality.check`
         # needs those to actually run, not just the dependencies.
         pull(c, source=None)
         return
@@ -1100,7 +1017,9 @@ def ensure_deps(c: Context):
         # Rebuild the whole array in the one multi-line shape dprint accepts — this runs before
         # any venv exists, so there is no formatter available afterwards to clean it up.
         pyproject_path.write_text(
-            text[: array.key_start] + f"dev = [\n{insertion}]" + text[array.items_end + 1 :], encoding="utf-8"
+            text[: array.key_start] + f"dev = [\n{insertion}]" + text[array.items_end + 1 :],
+            encoding="utf-8",
+            newline="\n",
         )
         return
     pyproject_path.write_text(

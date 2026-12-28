@@ -247,35 +247,17 @@ def docs_pages(root: Path = _CWD) -> dict[str, str]:
     return {source: str(place) for source, place in cast(dict[str, object], docs.get("pages", {})).items()}
 
 
-def pyright_extra_include(root: Path = _CWD) -> list[str]:
-    """Top-level trees this repo asks basedpyright to check beyond the shipped `include` —
-    `repo-tasks.toml`'s `[pyright] extra-include`, empty when the file or the key is absent.
-
-    **Added to the shipped list, never replacing it**, which is what `extra-` says: the shipped
-    `["src*", "tests*", "tasks*"]` is what every consumer shares, and a repo declares only what it
-    has beyond that — `scaffoldapy`'s `template/`, whose literal Python basedpyright never saw. Each
-    entry lands in `include` verbatim, so the shipped entries' rule applies: end it in `*`
-    (`template*`), since a literal path that stops existing is a hard basedpyright error rather than
-    a no-op. Settled 2026-09-26 over deriving `include` from every tracked tree, which would leave a
-    deliberately untyped tree no opt-out."""
-    return _pyright_setting("extra-include", root)
-
-
-def pyright_unchecked(root: Path = _CWD) -> list[str]:
+def typecheck_unchecked(root: Path = _CWD) -> list[str]:
     """Top-level trees this repo leaves unchecked on purpose — `repo-tasks.toml`'s
-    `[pyright] unchecked`, globs matched against a tracked file's first path segment.
+    `[typecheck] unchecked`, globs matched against a tracked file's first path segment.
 
     The opt-out `configs.check-include` needs to be right on correct input. Its first run found one:
-    this repo's `plans/` holds a plan's evidence script, which is a probe rather than product code,
-    is deleted when the plan retires, and would add ten basedpyright errors if it were covered. A
-    tree listed here is reported as unchecked by declaration instead of failing the check."""
-    return _pyright_setting("unchecked", root)
-
-
-def _pyright_setting(key: str, root: Path) -> list[str]:
+    this repo's `plans/` holds a plan's evidence script, which is a probe rather than product code
+    and is deleted when the plan retires. A tree listed here is reported as unchecked by declaration
+    instead of failing the check."""
     data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
-    pyright = cast(dict[str, object], data.get("pyright", {}))
-    return [str(entry) for entry in cast(list[object], pyright.get(key, []))]
+    typecheck = cast(dict[str, object], data.get("typecheck", {}))
+    return [str(entry) for entry in cast(list[object], typecheck.get("unchecked", []))]
 
 
 def mode(root: Path = _CWD) -> str:
@@ -297,7 +279,7 @@ def javascript_roots(root: Path = _CWD) -> list[str]:
 
     **Declared, never derived.** A scan for `package.json` would find the one inside a vendored
     upstream tree, a fixture or a docs theme, and hold a repo's gate hostage to code it does not own
-    — the same reason `[pyright] unchecked` is a declaration and not a guess. Each root is a folder
+    — the same reason `[typecheck] unchecked` is a declaration and not a guess. Each root is a folder
     with its own `package.json`, lockfile and tool config, so what a root checks stays that folder's
     business and only the discovery is shared."""
     data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
@@ -494,7 +476,7 @@ def security_caller_declined(root: Path = _CWD) -> str | None:
     no way to tell a settled question from a forgotten one, which is the state the key exists to
     end — until 2026-09-29 a consumer that had decided against the caller (agent-skills, whose lock
     ships nothing to anyone) was reported as missing one on every run, and only its own plan said
-    why. Same shape as `[pyright] unchecked`: a deliberate gap is reported as deliberate rather than
+    why. Same shape as `[typecheck] unchecked`: a deliberate gap is reported as deliberate rather than
     as drift."""
     data = _load_toml(root / _REPO_TASKS_TOML) if (root / _REPO_TASKS_TOML).exists() else {}
     security = cast(dict[str, object], data.get("security", {}))
@@ -573,7 +555,7 @@ def python_floor(root: Path = _CWD) -> str | None:
     no `requires-python` at all.
 
     One reader, because three things now target the same declaration and must not disagree about
-    what it says: the `pythonVersion` `configs.pull` derives into a consumer's pyrightconfig.json,
+    what it says: the `python-version` of the `pyrefly.toml` `configs.pull` writes,
     the interpreter `venv.recreate` builds against, and ruff's own inference (which reads
     `requires-python` directly and needs nothing from here). A project's declared floor is a project
     fact, so it lives with the rest of discovery rather than in whichever module needed it first."""

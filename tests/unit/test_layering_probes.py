@@ -198,7 +198,7 @@ def test_pyrefly_with_the_tests_tier_applied_is_loading_the_base(tmp_cwd):
     assert _probe(MockContext(run={_PYREFLY: Result(stdout=_PYREFLY_LOADED)}), "pyrefly").level == "ok"
 
 
-def test_a_pyrefly_child_whose_includes_match_nothing_fails_here_where_basedpyright_exited_zero(tmp_cwd):
+def test_a_pyrefly_child_whose_includes_match_nothing_fails_here_rather_than_exiting_zero(tmp_cwd):
     _repo(tmp_cwd, "pyrefly")
     nothing = Result(stderr="No Python files matched pattern `C:\\repo\\nope*`", exited=1)
 
@@ -264,7 +264,7 @@ _BIOME_LOADED = (
 def _biome_repo(tmp_cwd: Path) -> None:
     (tmp_cwd / "repo-tasks.toml").write_text('[javascript]\nroots = ["app"]\n', encoding="utf-8")
     configs.pull.body(MockContext(run=True), source=None)
-    for stale in ("ruff.toml", "dprint.json"):
+    for stale in ("ruff.toml", "dprint.json", "pyrefly.toml"):
         (tmp_cwd / stale).unlink()
     (tmp_cwd / "app" / "node_modules" / ".bin").mkdir(parents=True)
     (tmp_cwd / "app" / "node_modules" / "dep").mkdir()

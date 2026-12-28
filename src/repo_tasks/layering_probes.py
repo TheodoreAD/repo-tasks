@@ -4,7 +4,7 @@ Not whether `.repo-tasks/ruff-base.toml` exists, and not whether `ruff.toml` say
 true while the tool reads neither, and three such cases were measured on 2026-12-21 (the probes are
 described in `contributing/config-layering.md`):
 
-1. A child holding only `extends` analysed **zero files** and exited 0 (basedpyright, the case that
+1. A child holding only `extends` analysed **zero files** and exited 0 (a type checker, the case that
    decided pyrefly's base carries no `project-includes`). For pyrefly the same shape is a hard error,
    `No Python files matched pattern`, and `pyrefly dump-config` surfaces it without checking anything.
 2. A Biome base whose `files.includes` was written for its own directory (`../src/**`) matched
@@ -85,7 +85,7 @@ def _lookup(data: dict[str, object], path: tuple[str, ...]) -> object:
     for key in path:
         if not isinstance(node, dict) or key not in node:
             return _MISSING
-        node = node[key]  # pyright: ignore[reportUnknownVariableType]
+        node = node[key]
     return node
 
 
@@ -218,8 +218,7 @@ def _pyrefly(c: Context, root_file: Path) -> Probe:
     `matches` resolves against the base's own directory, so `tests/**` written there became
     `.repo-tasks/tests/**` and never applied, while `../tests/**` prints as `<repo>\\tests\\**\\*`. So the
     report is read for where it points. A child whose `project-includes` match nothing is not silent
-    here: `dump-config` exits 1 with "No Python files matched pattern", where basedpyright reported
-    `0 errors` and exit 0 for the same shape."""
+    here: `dump-config` exits 1 with "No Python files matched pattern"."""
 
     def tests_tier_applies(report: str) -> bool:
         matches = re.findall(r"""^\s*matches = ['"]([^'"\n]+)['"]""", report, re.MULTILINE)

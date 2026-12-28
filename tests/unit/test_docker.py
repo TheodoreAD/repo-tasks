@@ -19,7 +19,7 @@ def _stub_image(**overrides):
         "group": "sample-service",
     }
     defaults.update(overrides)
-    return DockerImage(**defaults)  # pyright: ignore[reportArgumentType]
+    return DockerImage(**defaults)
 
 
 def _stub(monkeypatch, image=None, version="1.2.3"):
@@ -146,7 +146,7 @@ def test_check_narrows_to_one_project(c, monkeypatch):
 @pytest.mark.parametrize("task_name", ["check", "build", "push", "release", "login", "logout"])
 def test_tasks_no_op_cleanly_with_zero_images(c, monkeypatch, capsys, task_name):
     monkeypatch.setattr(docker, "discover_docker_images", lambda c: [])
-    getattr(docker, task_name).body(c)  # pyright: ignore[reportAny]
+    getattr(docker, task_name).body(c)
     c.run.assert_not_called()
     assert "nothing to do" in capsys.readouterr().out
 

@@ -46,7 +46,7 @@ _ = venv_module.expose_project_venv()
 # should ever need to depend on by name (see configure.py). Mirrors power-user-linux-setup's own
 # `namespace = Collection(setup.setup, ...)` pattern for its single top-level entrypoint. Passed
 # to the constructor, not `ns.add_task()` — invoke's `@task` decorator has no type stub, so
-# pyright falls back to the plain undecorated function signature for anything decorated with it;
+# a type checker falls back to the plain undecorated function signature for anything decorated with it;
 # the constructor's `*args: Any` tolerates that, `add_task`'s `task: Task` parameter doesn't.
 #
 # `tasklist.show` is `inv help`, and the collection's default task: it is what a bare `inv` runs. A

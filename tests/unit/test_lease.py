@@ -291,7 +291,7 @@ def test_a_request_larger_than_the_machine_is_refused_without_waiting(machine: M
 def test_a_holder_that_is_gone_holds_nothing(machine: Machine):
     """Closing the file without removing it is what a killed process leaves: the file, unlocked."""
     first = machine.ask("a", 8000)
-    first._handle.close()  # pyright: ignore[reportPrivateUsage]
+    first._handle.close()
     assert first.path.exists()
     machine.ask("b", 8000).close()
     assert not first.path.exists()
@@ -299,7 +299,7 @@ def test_a_holder_that_is_gone_holds_nothing(machine: Machine):
 
 def test_a_lease_past_its_end_is_not_counted(machine: Machine):
     hung = machine.ask("a", 8000, minutes=1)
-    machine.now += 60 + lease._GRACE + 1  # pyright: ignore[reportPrivateUsage]
+    machine.now += 60 + lease._GRACE + 1
     machine.ask("b", 8000).close()
     hung.close()
 

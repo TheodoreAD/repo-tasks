@@ -42,7 +42,7 @@ from .requirements import composes
 from .runner import every, interrupted, take_failed, verdict
 from .testing import related as related_tests
 from .testing import reserve_for_gate, unit, untested_modules
-from .typecheck import config_problems, uses_pyrefly
+from .typecheck import config_problems
 
 
 def _nothing_to_check(task_name: str, what: str) -> None:
@@ -107,58 +107,50 @@ def format_apply(c: Context):
 
 @task(help={"python_version": "Check against this Python instead of the config's (e.g. 3.13)"})
 def type_check(c: Context, python_version: str | None = None):
-    """Run the type checker this repo has a config for: pyrefly where there is a `pyrefly.toml`
-    (`inv typecheck.adopt` creates one), basedpyright otherwise.
+    """Run pyrefly against this repo's `pyrefly.toml`. No-ops cleanly on a repo with no Python.
 
-    Which checker runs is decided by the config the repo has, not by a flag, so adopting is one
-    commit in one repo and a repo that has not adopted is untouched by the package moving on. See
-    `typecheck.py` for what a pyrefly repo's file is checked for before it runs.
+    See `typecheck.py` for what the file is checked for before pyrefly runs.
 
-    The version checked normally comes from the config — `pyrefly.toml`'s `python-version`, which
-    this task compares with `requires-python` first, or pyrightconfig.json's `pythonVersion`, which
-    `configs.pull` derives. `--python-version` overrides it for one run, which is the escape hatch
-    for a repo running a Python matrix in CI and wanting each entry checked. Verified against
-    basedpyright 1.39.10 that the flag beats the config file, it does not merely fill in for an
-    absent value; pyrefly's `--python-version` is the same flag by the same name.
+    The version checked comes from `pyrefly.toml`'s `python-version`, which this task compares with
+    `requires-python` first. `--python-version` overrides it for one run, which is the escape hatch
+    for a repo running a Python matrix in CI and wanting each entry checked.
 
     Nothing wires this into the shipped workflow, and that is deliberate — static analysis checks
     source against the *declared floor*, and the floor is one value however many interpreters the
     tests run on. A second version only catches a `sys.version_info`-gated branch, which is real but
     too narrow to pay for everywhere. See plans/2026-08-29-python-floor-in-the-shipped-configs.md."""
-    if uses_pyrefly():
-        require_tool("pyrefly")
-        if problems := config_problems():
-            for problem in problems:
-                print(f"[quality.type-check] {problem}")
-            next_steps("inv typecheck.check-config   # the same findings, without running pyrefly")
-            raise Exit(code=1)
-        override = f" --python-version {python_version}" if python_version else ""
-        c.run(f"pyrefly check{override}", echo=True)
+    if not tracked_files(c, "*.py"):
+        _nothing_to_check("type-check", "*.py file")
         return
-    require_tool("basedpyright")
-    override = f" --pythonversion {python_version}" if python_version else ""
-    c.run(f"basedpyright{override}", echo=True)
+    require_tool("pyrefly")
+    if problems := config_problems():
+        for problem in problems:
+            print(f"[quality.type-check] {problem}")
+        next_steps("inv typecheck.check-config   # the same findings, without running pyrefly")
+        raise Exit(code=1)
+    override = f" --python-version {python_version}" if python_version else ""
+    c.run(f"pyrefly check{override}", echo=True)
 
 
 @task
 def verify_types(c: Context):
-    """Report basedpyright's type-completeness for each package under src/ — how much of the
-    published API a consumer sees with a known type.
+    """Report pyrefly's type coverage of the public surface of each package under src/ — how much of
+    what a consumer imports has a known type.
 
     A diagnostic, not a gate step, and deliberately does not propagate its exit code:
-    `--verifytypes` exits non-zero at anything short of 100%, which every real package is, so
-    gating on it would mean either permanent red or a committed baseline number — and a baseline is
-    what `contributing/type-checking.md` already rejected for this repo. Run it when working on the
-    typed surface; `tests/unit/test_types.py` is what actually pins the signatures that matter.
+    `pyrefly coverage check` exits non-zero at anything short of 100%, which every real package is,
+    so gating on it would mean either permanent red or a committed baseline number — and a baseline
+    is what `contributing/type-checking.md` already rejected for this repo. Run it when working on
+    the typed surface; `tests/unit/test_types.py` is what actually pins the signatures that matter.
 
     No-ops cleanly where there is no src/ layout to inspect."""
     src = Path("src")
     if not src.is_dir():
         print("[quality.verify-types] no src directory — nothing to do")
         return
-    require_tool("basedpyright")
+    require_tool("pyrefly")
     for package in sorted(p for p in src.iterdir() if p.is_dir() and (p / "__init__.py").exists()):
-        c.run(f"basedpyright --verifytypes {package.name}", echo=True, warn=True)
+        c.run(f"pyrefly coverage check --public-only src/{package.name}", echo=True, warn=True)
 
 
 @task

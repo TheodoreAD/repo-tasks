@@ -231,7 +231,7 @@ def test_the_runners_flush_this_processs_buffers_before_a_command_starts(
 
     class Spy(io.StringIO):
         # pyrefly: ignore[missing-override-decorator]
-        def flush(self) -> None:  # pyright: ignore[reportImplicitOverride]
+        def flush(self) -> None:
             flushed.append("flush")
             super().flush()
 
@@ -313,8 +313,8 @@ def test_two_report_lines_differing_only_in_the_clock_are_the_same_line():
     """The regression `_fields` exists for, asserted rather than trusted: the tests above pinned
     `0.0s`, which held on an idle machine for a day and then failed one CI interpreter on `0.1s`
     while three others passed the same commit."""
-    idle = "basedpyright | ok | 0.0s | 0 errors, 0 warnings, 0 notes"
-    loaded = "basedpyright | ok | 12.3s | 0 errors, 0 warnings, 0 notes"
+    idle = "pyrefly | ok | 0.0s | 0 errors, 0 warnings, 0 notes"
+    loaded = "pyrefly | ok | 12.3s | 0 errors, 0 warnings, 0 notes"
     assert _fields(idle) == _fields(loaded)
 
 
@@ -322,7 +322,7 @@ def test_a_line_with_no_duration_is_not_accepted_as_a_report_line():
     """Otherwise `_fields` would launder a genuinely broken line into a passing assertion, which is
     the way a loosened matcher usually goes wrong."""
     with pytest.raises(AssertionError):
-        _fields("basedpyright | ok | not-a-duration | 0 errors")
+        _fields("pyrefly | ok | not-a-duration | 0 errors")
 
 
 @pytest.mark.parametrize("warn", [False, True], ids=["raises", "warns"])

@@ -64,7 +64,7 @@ def test_bumpversion_config_rewrites_the_lock_anchored_on_the_project_name_and_c
     assert 'pre_commit_hooks = ["uv lock --check"]' in config
     # The generated file is TOML bump-my-version has to parse: the `\n` must survive as a real
     # newline, which only a basic (double-quoted) string gives.
-    files: list[dict[str, str]] = tomllib.loads(config)["tool"]["bumpversion"]["files"]  # pyright: ignore[reportAny]
+    files: list[dict[str, str]] = tomllib.loads(config)["tool"]["bumpversion"]["files"]
     lock_entry = next(f for f in files if f["filename"] == _absolute("uv.lock"))
     assert lock_entry["search"] == 'name = "sample"\nversion = "{current_version}"'
 
@@ -229,7 +229,7 @@ def test_bumpversion_config_declares_the_rc_scheme():
     project = projects.PythonProject(name="sample", path=Path(), version="0.1.0")
     chart = projects.HelmChart(name="sample-chart", path=Path("chart"), registry=None, group="sample")
     config = version._bumpversion_config(project, charts=[chart], tag=True)
-    data = tomllib.loads(config)["tool"]["bumpversion"]  # pyright: ignore[reportAny]
+    data = tomllib.loads(config)["tool"]["bumpversion"]
     assert data["parts"]["pre_l"] == {"values": ["rc", "final"], "optional_value": "final"}
     assert data["parts"]["pre_n"] == {"first_value": "1"}
     assert data["parts"]["dev_l"] == {"values": ["final", "dev"], "optional_value": "final"}
@@ -239,7 +239,7 @@ def test_bumpversion_config_declares_the_rc_scheme():
         "{major}.{minor}.{patch}.{dev_l}{dev_n}",
         "{major}.{minor}.{patch}",
     ]
-    files: list[dict[str, object]] = data["files"]  # pyright: ignore[reportAny]
+    files: list[dict[str, object]] = data["files"]
     # Only the chart entries spell the version as SemVer; pyproject.toml inherits the global.
     semver_forms = [
         "{major}.{minor}.{patch}-{pre_l}.{pre_n}",
