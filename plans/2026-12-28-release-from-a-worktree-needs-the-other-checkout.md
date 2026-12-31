@@ -1,6 +1,6 @@
 ---
-status: idea
-updated: 2026-12-28
+status: landed
+updated: 2026-12-31
 ---
 
 # A release from a second worktree stops on the other checkout's stale develop
@@ -17,6 +17,13 @@ behind every time.
 
 ## Recommended direction
 
-[DEFERRED: where another worktree has `develop`, cut the release branch from `origin/develop`, say
-so, and leave that checkout alone, as `release-finalize` already does for the trunk
-(`contributing/release-flow.md`, "A release from a second worktree"). The same for a hotfix's base.]
+Where another worktree has `develop`, cut the release branch from `origin/develop`, say so, and
+leave that checkout alone, as `release-finalize` already does for the trunk. The same for a hotfix's
+base. Done on 2026-12-31.
+
+## Migrated to
+
+- `src/repo_tasks/gitflow.py`, `_tip_held_elsewhere` and `_at_the_tip_of` — the behaviour.
+- `contributing/release-flow.md`, "A release from a second worktree" — the rule and why.
+- `contributing/git-operations.md`, "A release" — what step 1 runs.
+- Not migrated: the 0.19.0 refusal text, which the new behaviour no longer prints.
