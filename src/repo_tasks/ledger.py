@@ -522,7 +522,10 @@ def _say(line: str) -> None:
 def _waiting_for(ledger: Ledger, label: str, problem: OSError | None) -> str:
     """The line a waiting run says: what keeps it, and who holds the workers."""
     if problem is not None:
-        return f"[ledger] unavailable ({problem}); waiting, not running without a slot [{label}]"
+        return (
+            f"[ledger] cannot write {ledger.directory} ({problem}), which no wait for a slot mends: let this run"
+            f" write that folder (a sandbox has to be given it). Waiting, not running without a slot [{label}]"
+        )
     spent, total = sum(ledger.claimed()), ledger.capacity()
     held = "; ".join(ledger.holding()) or "nobody"
     queue = [pid for _, pid in ledger.waiting()]
