@@ -31,7 +31,7 @@ from .configs import drift_summary
 from .javascript import lock_problems
 from .layering import GITIGNORE_FIX, REPO_TASKS_DIR, gitignore_hides_repo_tasks
 from .layering_probes import layering_probes
-from .ledger import default_ledger
+from .ledger import default_ledger, describe
 from .ledger import enabled as ledger_enabled
 from .nextsteps import next_steps
 from .projects import heavy_tests, javascript_roots, mode, python_floor, selection_rules
@@ -211,11 +211,13 @@ def _ledger_findings() -> list[Finding]:
     shared = default_ledger()
     holders = shared.holders()
     who = "".join(f"; {holder.get('label')} (pid {holder.get('pid')})" for holder in holders)
+    look = shared.warmth()
+    heat = f", {describe(look)}" if look else ""
     return [
         Finding(
             "ok",
             f"capacity ledger on: {sum(shared.claimed())} of {shared.capacity()} workers spent, "
-            f"{len(holders)} holding{who} ({shared.directory})",
+            f"{len(holders)} holding{who}{heat} ({shared.directory})",
         )
     ]
 

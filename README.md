@@ -106,7 +106,7 @@ decoupled from any single repo's own dependency groups — the point of the runt
 uv tool install --with-executables-from invoke 'repo-tasks @ git+https://github.com/TheodoreAD/repo-tasks@main'
 ```
 
-`@main` is the latest release. Name it: the default branch may become `develop`, the work after it.
+`@main` is the latest release. Name it: the default branch is `develop`, the work after it.
 
 `--with-executables-from invoke` is required, not optional — confirmed hands-on that
 `uv tool
@@ -571,6 +571,21 @@ on for every repo. Then `test.unit`, `test.related`, `quality.check`, `precommit
 a `pytest` started by hand, share the machine's workers through `~/.local/state/repo-tasks/ledger`,
 and off Windows run at lower priority. A number in that folder's `capacity` file sets how many
 workers there are.
+
+**The processor's temperature can move that number**, on a machine that says where to read it, in
+`~/.config/repo-tasks/ledger.toml` (under `$XDG_CONFIG_HOME` where set). Without the file, or while
+the sensor cannot be read, the number stays fixed.
+
+```toml
+[warmth]
+url = "http://127.0.0.1:8085/data.json" # LibreHardwareMonitor's web server; without url, a hwmon file
+temperature = "/intelcpu/0/temperature/16" # the sensor's SensorId in that JSON, or the file's path
+line-c = 70 # default
+max-workers = 8 # default
+```
+
+It goes up by one after a minute under `line-c` - 5, down by one at `line-c` - 2 (never under half
+the fixed number), and at `line-c` nothing new is granted. `inv doctor` shows the reading.
 
 **A run never starts without a slot**: it waits as long as it takes, and says what it waits for.
 `[ledger] on-timeout` in `repo-tasks.toml`, or `REPO_TASKS_LEDGER_ON_TIMEOUT`, asks for something

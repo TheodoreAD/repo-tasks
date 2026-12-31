@@ -10,6 +10,9 @@ else does), and a run that cannot use it carries on without.
 - **The budget comes from the OS**: 80% of the logical cores, or of the physical memory at 1 GiB a
   worker, whichever is fewer, at least 1. `REPO_TASKS_LEDGER_CAPACITY`, or a number in the file
   `capacity` of the state directory, overrides it, so one edit retunes every session.
+- **The processor's temperature** moves that number, only on a machine whose own settings name a
+  sensor (`repo_tasks.warmth`): up while it is cool, down while it is warm, nothing new at the line.
+  A number forced by `REPO_TASKS_LEDGER_CAPACITY` is not moved.
 - **A slot is a file** in the state directory, created with `O_EXCL` (atomic on every OS), holding
   the owner's pid, label and the workers it was **granted**; the directory is the ledger of what is
   spent. At most as many slots as the budget has workers, since a run needs one.
@@ -71,6 +74,7 @@ from invoke import Exit
 from repo_tasks_pytest.full_speed import run_at_full_speed
 
 from .projects import ledger_on_timeout
+from .warmth import Look, Warmth, default_warmth
 
 ENABLE_ENV = "REPO_TASKS_LEDGER"
 CAPACITY_ENV = "REPO_TASKS_LEDGER_CAPACITY"
@@ -273,6 +277,7 @@ class Ledger:
         machine: Machine | None = None,
         env: MutableMapping[str, str] | None = None,
         pid: int | None = None,
+        warmth: Warmth | None = None,
     ) -> None:
         self.directory = directory
         self._clock = clock
@@ -280,6 +285,7 @@ class Ledger:
         self._machine = machine
         self._env: MutableMapping[str, str] = os.environ if env is None else env
         self.pid = os.getpid() if pid is None else pid
+        self._warmth = warmth
 
     def now(self) -> float:
         """The ledger's clock, which a wait is measured on, so a test steps one clock and sleeps never."""
@@ -288,15 +294,33 @@ class Ledger:
     # -- the budget -------------------------------------------------------------------------
 
     def capacity(self) -> int:
-        """The workers all runs may spend at once: the environment, else the `capacity` file, else
-        what the OS says (`budget`)."""
+        """The workers all runs may spend at once: the environment, else the fixed number, which is
+        the `capacity` file or what the OS says (`budget`), moved by the processor's temperature where
+        this machine asks for that."""
         if forced := _positive(self._env.get(CAPACITY_ENV)):
             return forced
+        look = self.warmth()
+        return look.level if look else self._fixed()
+
+    def warmth(self) -> Look | None:
+        """What the temperature says now, None where it has no say."""
+        if self._warmth is None or _positive(self._env.get(CAPACITY_ENV)):
+            return None
+        return self._warmth.look(self.directory, self._clock(), self._fixed(), budget(self._detected()))
+
+    def _detected(self) -> Machine:
+        self._machine = self._machine or detect_machine()
+        return self._machine
+
+    def _fixed(self) -> int:
         with contextlib.suppress(OSError):
             if from_file := _positive((self.directory / _CAPACITY_FILE).read_text(encoding="utf-8").strip()):
                 return from_file
-        self._machine = self._machine or detect_machine()
-        return budget(self._machine)
+        return budget(self._detected())
+
+    def _hot(self) -> bool:
+        look = self.warmth()
+        return look is not None and look.hot
 
     def worker_cap(self) -> int:
         """The most workers one run may ask for: half the budget, so two can always share."""
@@ -391,6 +415,11 @@ class Ledger:
         )
         return wanted + self._owed() - max(0, total - sum(self.claimed()))
 
+    def _over_warmth(self) -> int:
+        """The workers out beyond what the temperature now allows."""
+        look = self.warmth()
+        return sum(self.claimed()) - look.level if look else 0
+
     def _runs(self, pid: object) -> bool:
         return isinstance(pid, int) and self._alive(pid)
 
@@ -412,6 +441,10 @@ class Ledger:
             return None
         total = self.capacity()
         holding = self.claimed()
+        if self._hot():
+            if holding:
+                return None
+            want = 1
         if len(holding) >= total:
             return None
         spoken_for = 0 if first or not holding else self._owed()
@@ -447,8 +480,10 @@ class Ledger:
             return None
         current = _workers(mine)
         path = self.directory / str(mine.pop("file"))
-        if not first and current > 1 and (short := self._short()) > 0:
+        if not first and current > 1 and (short := max(self._short(), self._over_warmth())) > 0:
             return self._rewrite(path, mine, max(1, current - short))
+        if self._hot():
+            return current
         ticket = self.enqueue(str(mine.get("label")), first=first)
         try:
             self.reap()
@@ -485,6 +520,8 @@ class Ledger:
             f"directory: {self.directory}",
             f"capacity: {sum(self.claimed())} of {self.capacity()} workers spent",
         ]
+        if look := self.warmth():
+            lines.append(f"  {describe(look)}")
         lines.extend(f"  holding: {held}" for held in self.holding())
         lines.append(f"  waiting: {len(self.waiting())}")
         return lines
@@ -519,6 +556,13 @@ def _say(line: str) -> None:
     print(line, flush=True)
 
 
+def describe(look: Look) -> str:
+    """The temperature's part of a status line."""
+    if look.temperature is None:
+        return "no temperature read, so the fixed number"
+    return f"processor at {look.temperature:.0f} C" + (", nothing new at its line" if look.hot else "")
+
+
 def _waiting_for(ledger: Ledger, label: str, problem: OSError | None) -> str:
     """The line a waiting run says: what keeps it, and who holds the workers."""
     if problem is not None:
@@ -531,6 +575,8 @@ def _waiting_for(ledger: Ledger, label: str, problem: OSError | None) -> str:
     queue = [pid for _, pid in ledger.waiting()]
     ahead = queue.index(ledger.pid) if ledger.pid in queue else 0
     state = f"{spent} of {total} workers spent" + (f", {ahead} ahead in the queue" if ahead else "")
+    if look := ledger.warmth():
+        state += f", {describe(look)}"
     return f"[ledger] waiting for a slot ({state}) [{label}]; held by {held}"
 
 
@@ -747,4 +793,5 @@ def hold_for_the_run(
 
 def default_ledger() -> Ledger:
     """The ledger for this process: the environment and the real home, read now."""
-    return Ledger(state_dir(os.environ, Path.home()))
+    home = Path.home()
+    return Ledger(state_dir(os.environ, home), warmth=default_warmth(dict(os.environ), home, _say))
