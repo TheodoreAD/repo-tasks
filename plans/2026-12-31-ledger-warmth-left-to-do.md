@@ -16,8 +16,9 @@ temperature moves the budget".
 - Turn it on, on the Windows machine only: the file in README.md, "The processor's temperature can
   move that number", at `~/.config/repo-tasks/ledger.toml`. The sensor there read 56 C on 2026-12-31
   (`/intelcpu/0/temperature/16`). The session that built this could not write outside its worktree.
-- It acts only in a checkout that has the code. Every other repository gets it with a release, which
-  is the user's to ask for, and its new pin.
+- Released in 0.21.0 (tag `v0.21.0`, 2026-12-31) and installed as the global tool on the Windows
+  machine. A repository that pins repo-tasks gets it with its new pin; the other machines are not
+  updated from this repo.
 - [UNVERIFIED: the rule under a real load over several minutes; the tests step a made-up sensor.]
 - Once it is on there, a consumer's own warmth rule can only lower what the ledger grants, so it may
   be dropped.
