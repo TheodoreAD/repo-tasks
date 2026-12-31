@@ -1,6 +1,6 @@
 ---
-status: blocked on the user's word to make develop the default branch
-updated: 2026-12-28
+status: in-progress
+updated: 2026-12-31
 ---
 
 # Gitflow for this repository
@@ -24,7 +24,7 @@ me, unless it's in a non-personal repo."
 
 Gitflow is in use. 0.16.0, 0.16.1 and 0.17.0 were released through it, and `develop` holds
 `0.18.0.dev0`. How work comes in: AGENTS.md, "Branches". How a release goes:
-`contributing/release-flow.md`. What is left is the default branch and the close-out.
+`contributing/release-flow.md`. What is left is the close-out.
 
 ## What changes on GitHub
 
@@ -59,31 +59,16 @@ Gitflow is in use. 0.16.0, 0.16.1 and 0.17.0 were released through it, and `deve
 which is what stood before. Merge commits and squashes were allowed already, and there was no
 ruleset.
 
-## The default branch waits
+## The default branch is `develop`
 
-It was `develop` for about twenty minutes on 2026-12-26 and is `main` again. The bootstrap of
-`power-user-linux-setup`, at its tag `stable`, installed repo-tasks from GitHub without a ref, and
-that means the default branch: every fresh machine would have got unreleased work.
+Since 2026-12-31, the user's answer: "yes, make develop default". It waited until nothing installed
+without a ref, since that means the default branch and so unreleased work. Checked that day in the
+published files of the user's repositories: every install names `@main`, a tag or a commit, and the
+global tool installs on the Windows machine and its WSL distro name a tag. Not looked at: other
+machines, where an install made without a ref would follow `develop` on `uv tool upgrade`.
 
-**It moves to `develop` when nothing installs without a ref any more.** Checked 2026-12-27:
-
-- `power-user-linux-setup`: **done**. `bootstrap.sh` at the tag `stable`, read from GitHub, names
-  `@main`.
-- This repository: **done** with pull request 5.
-- `win-configs`: **not done**. `README.md` line 279 has the install command without a ref. A plan is
-  filed there.
-- `agent-skills`, `herdr-tsukimori`, `invoke-stubs` and `scaffoldapy` name a tag or a commit.
-
-**Until then**, what follows the default branch sees `main`:
-
-- `test.related` measures from `origin/HEAD`, so it selects too much and never too little. With
-  `--base origin/develop` it is right.
-- The session tools start a worktree from it (`--base origin/develop` names the other) and count
-  work as merged only when it is in it. A branch merged into `develop` counts as unmerged until the
-  release, so its worktree is kept. `git remote set-head origin develop` in a clone settles both,
-  for that clone alone.
-- Pull requests are opened against it unless a base is named. `ci-v1` and the tags are not affected,
-  and no workflow here is scheduled.
+**To undo:** `gh repo edit --default-branch main`, `git remote set-head origin -a` in every clone,
+and the sentences in AGENTS.md, "Branches", and README.md, "Install".
 
 ## Releases and the repositories that install this
 
@@ -102,8 +87,7 @@ that means the default branch: every fresh machine would have got unreleased wor
 2. **Done.** Pull requests 2 (the release tasks' two gaps), 3 (the fast cores on Windows), 4
    (`--develop-direct`) and 5 (`@main` where there is no tag).
 3. **Done.** The rulesets and settings.
-4. The default branch, once `win-configs` names a ref: `gh repo edit --default-branch develop`,
-   `git remote set-head origin -a` in every clone, and the sentence in AGENTS.md, "Branches".
+4. **Done.** The default branch.
 5. **Done.** The releases: 0.16.0, 0.16.1, 0.17.0.
 6. Close-out: what is still true here goes to contributing/release-flow.md, and this file is
    deleted.

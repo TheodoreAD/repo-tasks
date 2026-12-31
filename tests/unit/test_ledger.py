@@ -531,7 +531,7 @@ def test_a_waiting_run_outlasts_the_timeout_and_a_broken_directory(make, clock, 
     with _hold(waiter, {}, clock, said, want=2, timeout=5, then="wait") as grant:
         assert grant is not None
     assert calls[-1] - calls[0] > 5
-    assert any("unavailable (reap.lock); waiting" in line for line in said)
+    assert any("(reap.lock), which no wait" in line for line in said)
     assert not any("; running" in line or "running anyway" in line for line in said)
 
 
@@ -562,7 +562,8 @@ def test_a_run_that_stops_does_not_run_where_the_directory_cannot_be_written(mak
     said: list[str] = []
     with pytest.raises(SlotTimeoutError), _hold(make(1), {}, clock, said, want=2, timeout=5, then="fail"):
         pytest.fail("ran without a slot")
-    assert any("unavailable (" in line for line in said)
+    directory = tmp_path / "ledger"
+    assert any(line.startswith(f"[ledger] cannot write {directory} (") for line in said)
 
 
 # -- asking again between commands ------------------------------------------------------------------

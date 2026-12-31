@@ -846,21 +846,64 @@ def test_a_hotfix_ships_from_a_worktree_while_the_first_checkout_has_main(lab, m
     assert repo.version("origin/develop") == "0.2.0.dev0"
 
 
+def _state(tree: Path) -> tuple[str, str]:
+    return _git(tree, "branch", "--show-current").stdout, _git(tree, "rev-parse", "HEAD").stdout
+
+
+@pytest.mark.parametrize("kind", ["release", "hotfix"])
+def test_a_start_in_a_worktree_cuts_from_origin_when_the_first_checkouts_base_is_stale(lab, monkeypatch, kind):
+    """Pull requests merged on the host leave the first checkout behind, and it is not this session's to pull."""
+    repo = lab()
+    repo.release()
+    start, base = {"release": (gitflow.release_start, "develop"), "hotfix": (gitflow.hotfix_start, "main")}[kind]
+    tree = _in_a_worktree(repo, monkeypatch, base)
+    before = _state(repo.dev)
+    repo.hub_commit(base, "src/other.py", "x = 1\n")
+    start.body(repo.c, bump="minor" if kind == "release" else "patch")
+    assert current_branch(repo.c).startswith(f"{kind}/")
+    assert (tree / "src" / "other.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert _state(repo.dev) == before
+
+
+def test_the_impact_floor_is_read_from_origin_when_the_first_checkouts_develop_is_stale(lab, monkeypatch):
+    repo = lab()
+    repo.release()
+    _in_a_worktree(repo, monkeypatch, "develop")
+    _git(repo.hub, "fetch", "-q", "origin")
+    _git(repo.hub, "checkout", "-q", "-B", "develop", "origin/develop")
+    _git(repo.hub, "commit", "-q", "--allow-empty", "-m", "change the surface\n\nImpact: major")
+    _git(repo.hub, "push", "-q", "origin", "develop")
+    assert "Impact: major" in _refused(gitflow.release_start, repo.c, bump="patch")
+
+
 @pytest.mark.parametrize("detached", [False, True])
-def test_a_refused_start_puts_a_worktree_back_and_names_where_to_pull(lab, monkeypatch, detached):
+def test_a_refused_start_puts_a_worktree_back(lab, monkeypatch, detached):
     repo = lab()
     tree = _in_a_worktree(repo, monkeypatch, "develop")
     if detached:
         _git(tree, "checkout", "-q", "--detach")
-    before = (current_branch(repo.c), _git(tree, "rev-parse", "HEAD").stdout)
+    before = _state(tree)
+    repo.hub_commit("main", "src/other.py", "x = 1\n")  # shipped, and never carried back into develop
+    assert "does not contain main" in _refused(gitflow.release_start, repo.c, bump="minor")
+    assert _state(tree) == before
+
+
+def test_a_start_is_refused_when_the_held_base_and_origin_have_diverged(lab, monkeypatch):
+    repo = lab()
+    tree = _in_a_worktree(repo, monkeypatch, "develop")
+    before = _state(tree)
     repo.hub_commit("develop", "src/other.py", "x = 1\n")
+    _write(repo.dev / "src" / "local.py", "y = 1\n")
+    _git(repo.dev, "add", "-A")
+    _git(repo.dev, "commit", "-qm", "never pushed")
     refusal = _refused(gitflow.release_start, repo.c, bump="minor")
-    assert (current_branch(repo.c), _git(tree, "rev-parse", "HEAD").stdout) == before
-    pull = re.search(r"run `(git -C [^`]+)`", refusal)
-    assert pull is not None
-    subprocess.run(shlex.split(pull[1]), cwd=tree, check=True, capture_output=True)
+    assert _state(tree) == before
+    (pull,) = _printed(refusal)
+    _follow(repo, [pull])
+    _git(repo.dev, "push", "-q", "origin", "develop")
     gitflow.release_start.body(repo.c, bump="minor")
-    assert repo.read("release/0.1.0", "src/other.py") == "x = 1\n"
+    assert (tree / "src" / "other.py").read_text(encoding="utf-8") == "x = 1\n"
+    assert (tree / "src" / "local.py").read_text(encoding="utf-8") == "y = 1\n"
 
 
 # ---------------------------------------------------------------------------

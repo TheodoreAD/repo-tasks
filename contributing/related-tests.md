@@ -368,6 +368,22 @@ the wrong place regardless: the question is about this machine, not this repo.]
   the directory, overrides it. A run asks for what its xdist flag says, or half the budget for
   `-n auto` (`REPO_TASKS_MAX_WORKERS`), takes what is left, and waits while under a quarter of its
   wish is free. The grant replaces the `-n` value, never raising it, and one worker is `-n 0`.
+- **The temperature moves the budget** where `~/.config/repo-tasks/ledger.toml` names a sensor
+  (`src/repo_tasks/warmth.py`). The user's limit is 70 C, and a fixed number is wrong both ways: a
+  cool machine waits, and a hot one is granted all the same. 7 or 8 workers were above 70 C in 89%
+  of the samples of one day
+  ([`plans/2026-12-25-test-runs-on-the-fast-cores.md`](../plans/2026-12-25-test-runs-on-the-fast-cores.md)).
+  The fixed number is where it starts and what stands while nothing can be read.
+  - [DECISION: a file of this machine's own, not `repo-tasks.toml` or a variable. A sensor id
+    belongs to one machine, and a file reaches sessions that are already open.]
+  - [DECISION: the ledger reads the sensor itself, not a number a caller computes per ask: every
+    repo gets it with no code of its own.]
+  - [DECISION: it may go under the fixed number, to half of it: "within 70 C" cannot be kept by only
+    refusing to add. It stops at half so other load cannot turn every suite into a serial one.]
+  - At the line, a run that finds the ledger empty still starts, on one worker: waiting for a
+    machine that something else keeps hot would look like a hang.
+  - The readings are taken by whoever looks: a waiter every second, a holder between its commands.
+    With nobody waiting for a minute there is nothing to add to, and the number starts anew.
 - **First in line**: `slot(..., first=True)` is queued ahead of every other waiter and does not
   start on less than a quarter of the budget. For the run others wait behind, such as a merge: in
   the game repo a queued merge was once left with one worker for twelve minutes. Nothing in this
@@ -403,7 +419,9 @@ the wrong place regardless: the question is about this machine, not this repo.]
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
 - **A run never starts without a slot** (`"wait"`, the default): no timeout, and a state directory
   that cannot be read or written is said and tried again. It says why it waits, then every 20 s who
-  holds the workers and how many are queued ahead.
+  holds the workers and how many are queued ahead, or, for such a directory, that it cannot be
+  written, with its path: a sandboxed agent was told only "unavailable" and waited until it gave up.
+  It still waits (2026-12-31), the default being the user's.
   - [DECISION: the default since 2026-12-28, the user's choice: "Wait by default: your heat limit
     always holds". It reverses "the ledger is advisory", under which a run past 1800 s, or one with
     a broken ledger, started anyway. The number of workers is the limit on the machine's heat, and
