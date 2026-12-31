@@ -33,3 +33,9 @@ Then what others wait on:
     answers.
 
 Everything else is an idea or blocked, and waits until one of these frees time.
+
+Two things seen at the 0.21.0 release (2026-12-31), both the user's to decide:
+
+- [NEEDS CLARIFICATION: `v0.20.0` is tagged and has no GitHub release. Publish one?]
+- [NEEDS CLARIFICATION: `plans.py scan --mode history` reports private names in history that is
+  already pushed, none added by 0.21.0. Purge, or leave?]
