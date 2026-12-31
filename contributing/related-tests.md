@@ -403,7 +403,9 @@ the wrong place regardless: the question is about this machine, not this repo.]
   children racing for two slots get exactly two, and a killed holder's slot is taken over.
 - **A run never starts without a slot** (`"wait"`, the default): no timeout, and a state directory
   that cannot be read or written is said and tried again. It says why it waits, then every 20 s who
-  holds the workers and how many are queued ahead.
+  holds the workers and how many are queued ahead, or, for such a directory, that it cannot be
+  written, with its path: a sandboxed agent was told only "unavailable" and waited until it gave up.
+  It still waits (2026-12-31), the default being the user's.
   - [DECISION: the default since 2026-12-28, the user's choice: "Wait by default: your heat limit
     always holds". It reverses "the ledger is advisory", under which a run past 1800 s, or one with
     a broken ledger, started anyway. The number of workers is the limit on the machine's heat, and
