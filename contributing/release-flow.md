@@ -129,8 +129,10 @@ Git lets one worktree at a time have a branch, and a repository worked on in sev
 `develop` in the first. So PR mode never needs the checkout of a branch another worktree has:
 
 - **A start** (`release`, `hotfix`, `support-hotfix`) checks out the commit of its base, detached,
-  runs its checks there and cuts the branch. A refusal puts the worktree back where it was, and one
-  about a stale base names the checkout to pull in (`git -C "<path>" pull ...`).
+  runs its checks there and cuts the branch. A refusal puts the worktree back where it was. A base
+  that is only behind origin's is passed over: the branch is cut from `origin/<base>`, the start
+  says so, and the other checkout is not touched. One where each side has commits the other lacks is
+  refused, naming the checkout to merge in (`git -C "<path>" pull --no-rebase ...`).
 - **A finalize** leaves the trunk's own checkout alone, tags `origin/main` by name and says which
   checkout is now behind. After a sync that stops on a conflict, the worktree is back on the release
   branch and not on `main`.
@@ -140,6 +142,11 @@ Git lets one worktree at a time have a branch, and a repository worked on in sev
 with it the branch's name, is read from the files of `develop`, a workspace's included, so they have
 to be in the working tree first; and cutting the branch before the checks would leave one behind
 after every refusal. (2026-12-25)]
+
+[DECISION: a stale base held elsewhere is cut from origin's, not refused. Pull requests merged on
+the host leave that checkout behind every time, and a session held to its own worktree may not pull
+it, so the 0.19.0 and 0.20.0 releases waited for one that could. A checkout of its own that is
+behind is still refused: there the pull is the caller's to run. (2026-12-31)]
 
 ### PR mode is two steps, because it has to be
 

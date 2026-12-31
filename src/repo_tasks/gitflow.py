@@ -105,57 +105,83 @@ def feature_finish(c: Context, name: str, local: bool = False, title: str | None
     )
 
 
-@contextmanager
-def _at_the_tip_of(c: Context, base: str) -> Generator[str]:
-    """Stand on the local `base` while a start reads its version and runs its checks. Yields the `git`
-    that acts on `base`, for the advice a refusal prints.
+def _behind_origin(c: Context, base: str, task_name: str) -> int:
+    """How many commits origin's `base` has that the local one lacks.
 
-    A plain checkout, unless another worktree has the branch, where git refuses a second one: then its
-    commit is checked out detached, which is all that reading files and cutting a branch need. From
-    there a refusal puts the checkout back, since a detached one is a state nobody asked for."""
-    held = held_elsewhere(c, base)
-    if held is None:
-        c.run(f"git checkout {base}", echo=True)
-        yield "git"
-        return
-    print(f"[gitflow] {base} is checked out in {held}, so the branch is cut from its commit without checking it out")
-    before = current_branch(c)
-    if before == "HEAD":  # already detached: only the commit names where to go back to
-        before = c.run("git rev-parse HEAD", hide=True).stdout.strip()
-    c.run(f"git checkout --detach {base}", echo=True)
-    try:
-        yield f'git -C "{held}"'
-    except Exception:
-        c.run(f"git checkout {quote(before)}", echo=True, warn=True)
-        raise
+    It fetches, so it needs the network, but it degrades rather than blocks: with no `origin` there
+    is nothing to be behind, and a failed fetch is reported and counts as nothing, so an offline
+    start still works and says what it could not check."""
+    if "origin" not in c.run("git remote", hide=True).stdout.split():
+        return 0
+    if not c.run(f"git fetch origin {base}", echo=True, warn=True).ok:
+        print(f"[gitflow.{task_name}] could not fetch origin/{base}, so not checking whether {base} is behind it")
+        return 0
+    return int(c.run(f"git rev-list --count {base}..origin/{base}", hide=True).stdout.strip())
 
 
-def _require_base_current(c: Context, base: str, task_name: str, git: str) -> None:
+def _require_base_current(c: Context, base: str, task_name: str) -> None:
     """Refuse to cut a branch from a local base that is behind origin's.
 
     A start task branches off whatever the local base holds, so a clone that had not pulled cut its
     release from an old commit, with nothing saying so. Found writing the gitflow twin test, which
     has to pull before every start. Refusing and printing the pull, rather than fast-forwarding
-    behind the caller's back, is this package's rule for state a task does not own.
-
-    It fetches, so it needs the network, but it degrades rather than blocks: with no `origin` there
-    is nothing to be behind, and a failed fetch is reported and skipped, so an offline start still
-    works and says what it could not check. `git` is `_at_the_tip_of`'s: a pull has to run where the
-    base is checked out."""
-    if "origin" not in c.run("git remote", hide=True).stdout.split():
-        return
-    if not c.run(f"git fetch origin {base}", echo=True, warn=True).ok:
-        print(f"[gitflow.{task_name}] could not fetch origin/{base}, so not checking whether {base} is behind it")
-        return
-    behind = int(c.run(f"git rev-list --count {base}..origin/{base}", hide=True).stdout.strip())
+    behind the caller's back, is this package's rule for state a task does not own."""
+    behind = _behind_origin(c, base, task_name)
     if behind:
         raise Refusal(
             f"{base} is {behind} commit(s) behind origin/{base}, so the branch would be cut from an old commit — "
-            f"run `{git} pull --ff-only origin {base}`, then re-run this"
+            f"run `git pull --ff-only origin {base}`, then re-run this"
         )
 
 
-def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None:
+def _tip_held_elsewhere(c: Context, base: str, held: str, task_name: str) -> str:
+    """The ref to cut from while the worktree at `held` has `base`: origin's where the local branch
+    is only behind it, which pull requests merged on the host leave it after every merge, and where
+    nothing is lost by passing over it. Refused where each side has commits the other lacks, since
+    either one would leave work out."""
+    print(f"[gitflow] {base} is checked out in {held}, so the branch is cut without checking it out")
+    behind = _behind_origin(c, base, task_name)
+    if not behind:
+        return base
+    if not c.run(f"git merge-base --is-ancestor {base} origin/{base}", hide=True, warn=True).ok:
+        raise Refusal(
+            f"{base} and origin/{base} have each commits the other lacks, so a branch cut from either would leave "
+            f'work out — run `git -C "{held}" pull --no-rebase --no-edit origin {base}`, push it, then re-run this'
+        )
+    print(
+        f"[gitflow] cutting from origin/{base}, {behind} commit(s) ahead of {base} there; that checkout is left as is"
+    )
+    return f"origin/{base}"
+
+
+@contextmanager
+def _at_the_tip_of(c: Context, base: str, task_name: str) -> Generator[str]:
+    """Stand on the tip of `base` while a start reads its version and runs its checks. Yields the ref
+    that was checked out, which is what a later check must read in place of `base`.
+
+    A plain checkout of a current `base`, unless another worktree has the branch, where git refuses a
+    second one: then its commit, or origin's, is checked out detached, which is all that reading files
+    and cutting a branch need. From there a refusal puts the checkout back, since a detached one is a
+    state nobody asked for."""
+    held = held_elsewhere(c, base)
+    if held is None:
+        c.run(f"git checkout {base}", echo=True)
+        _require_base_current(c, base, task_name)
+        yield base
+        return
+    tip = _tip_held_elsewhere(c, base, held, task_name)
+    before = current_branch(c)
+    if before == "HEAD":  # already detached: only the commit names where to go back to
+        before = c.run("git rev-parse HEAD", hide=True).stdout.strip()
+    c.run(f"git checkout --detach {tip}", echo=True)
+    try:
+        yield tip
+    except Exception:
+        c.run(f"git checkout {quote(before)}", echo=True, warn=True)
+        raise
+
+
+def _require_impact_floor(c: Context, bump: str, latest: Version | None, tip: str) -> None:
     """Refuse a release whose part is below what the merged work recorded. The record is the
     `Impact:` trailers pr-scribe writes on each squash commit; a repository without them has no floor,
     and neither has one that has never released, since there is nothing yet to be incompatible with."""
@@ -163,7 +189,7 @@ def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None
         return
     if (latest.major, latest.minor) == (0, 0) and next_part() == "patch":
         return  # a repository that stays on 0.0.x by choice: a patch is the only part it has
-    impact = impact_since(c, develop_branch(), tag=f"v{latest.pep440()}")
+    impact = impact_since(c, tip, tag=f"v{latest.pep440()}")
     floor = floor_part(impact, latest)
     if floor is not None and _RANK[bump] < _RANK[floor]:
         raise Refusal(
@@ -173,7 +199,7 @@ def _require_impact_floor(c: Context, bump: str, latest: Version | None) -> None
         )
 
 
-def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, bool]:
+def _release_version(c: Context, bump: str, group: str | None, tip: str) -> tuple[str, bool]:
     """The final version a release cut from develop ships, and whether develop holds a development
     version (which the release branch then leaves by stating its first candidate outright).
 
@@ -185,7 +211,7 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
     current = Version.parse(current_version(c, group=group))
     latest = latest_release(c)
     if not current.is_development:
-        _require_impact_floor(c, bump, latest)
+        _require_impact_floor(c, bump, latest, tip)
         return next_version(current.pep440(), bump, rc=False), False
     base = Version(current.major, current.minor, current.patch)
     if latest is None:
@@ -195,7 +221,7 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
             f"{develop_branch()} holds {current.pep440()}, which is not above the latest release "
             f"v{latest.pep440()} — a sync was not merged. Run `inv semver.set-next` on it, then re-run this"
         )
-    _require_impact_floor(c, bump, latest)
+    _require_impact_floor(c, bump, latest, tip)
     version = next_version(latest.pep440(), bump, rc=False)
     if Version.parse(version).key() < base.key():
         # Name the part that actually reaches the base: with the base raised to a major, `minor` does not.
@@ -213,7 +239,7 @@ def _release_version(c: Context, bump: str, group: str | None) -> tuple[str, boo
     return version, True
 
 
-def _require_trunk_in_develop(c: Context, develop: str) -> None:
+def _require_trunk_in_develop(c: Context, tip: str) -> None:
     """Refuse to cut a release from a develop that does not contain the trunk.
 
     Whatever shipped last (the previous release, a hotfix) reaches develop through its sync pull
@@ -222,12 +248,12 @@ def _require_trunk_in_develop(c: Context, develop: str) -> None:
     trunk finds a merge base that predates the last release and conflicts on the version line (measured
     in `tests/integration/test_gitflow_lab.py`). Both are cheap to see now and expensive at the pull
     request, so it is checked at the start. Skipped without an origin, like the stale-base check."""
-    trunk = trunk_branch()
+    develop, trunk = develop_branch(), trunk_branch()
     if "origin" not in c.run("git remote", hide=True).stdout.split():
         return
     if not c.run(f"git fetch origin {trunk}", echo=True, warn=True).ok:
         return
-    if c.run(f"git merge-base --is-ancestor origin/{trunk} {develop}", hide=True, warn=True).ok:
+    if c.run(f"git merge-base --is-ancestor origin/{trunk} {tip}", hide=True, warn=True).ok:
         return
     raise Refusal(
         f"{develop} does not contain {trunk}: something that shipped never reached it, or reached it squashed. "
@@ -303,14 +329,13 @@ def _first_candidate(c: Context, version: str) -> int:
 
 def _start(c: Context, kind: str, base: str, bump: str, group: str | None, rc: bool) -> str:
     require_clean_tree(c, f"starting a {kind}")  # before any branch exists, so a refusal leaves nothing behind
-    with _at_the_tip_of(c, base) as git:
-        _require_base_current(c, base, f"{kind}-start", git)
+    with _at_the_tip_of(c, base, f"{kind}-start") as tip:
         if kind == "release":
-            _require_trunk_in_develop(c, base)
+            _require_trunk_in_develop(c, tip)
         # The branch is named after the *final* version it will ship, whether or not the bump lands
         # on rc1 first — the rc cycle happens on the branch, the name is what main gets.
         if kind == "release":
-            version, from_development = _release_version(c, bump, group)
+            version, from_development = _release_version(c, bump, group, tip)
         else:
             version, from_development = next_version(current_version(c, group=group), bump, rc=False), False
         pullrequest.require_tag_absent(c, f"v{version}")
@@ -869,8 +894,7 @@ def support_start(c: Context, version: str, base: str):
 
 def _support_hotfix_start(c: Context, support: str, bump: str, group: str | None = None) -> str:
     target = f"support/{support}"
-    with _at_the_tip_of(c, target) as git:
-        _require_base_current(c, target, "support-hotfix-start", git)
+    with _at_the_tip_of(c, target, "support-hotfix-start"):
         version = next_version(current_version(c, group=group), bump, rc=False)
         pullrequest.require_tag_absent(c, f"v{version}")
     branch = f"support-hotfix/{support}/{version}"

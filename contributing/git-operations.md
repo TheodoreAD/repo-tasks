@@ -60,8 +60,8 @@ placeholder. Nothing about versions happens: a feature never touches the version
 | **6. sync**       | on GitHub                            | **merge commit**                                                                                                                                                                                                             | `develop` contains `main`, and holds the next development version (`<ver>` with its minor raised, `.dev0`) |
 
 **When another worktree has `develop` checked out**, step 1 runs `git checkout --detach develop` in
-place of the checkout, and when one has `main`, step 5 skips the checkout and the fast-forward. The
-rest is the same. See
+place of the checkout (`origin/develop` where that `develop` is only behind it), and when one has
+`main`, step 5 skips the checkout and the fast-forward. The rest is the same. See
 [a release from a second worktree](release-flow.md#a-release-from-a-second-worktree).
 
 **What step 1 decides, and refuses.** On a development `develop`, the release is the `--bump` part
